@@ -391,11 +391,14 @@ class MelodiaPlaybackService : MediaSessionService() {
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buildMelodiaLoadControl())
             .setHandleAudioBecomingNoisy(true)
+            // 车机熄屏/长时间后台时保持 CPU 唤醒，避免网络缓冲被系统冻结导致断流
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         val secondaryPlayer = ExoPlayer.Builder(this, MelodiaRenderersFactory(this, usbAudio, secondaryGainState))
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buildMelodiaLoadControl())
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         val audioManager = getSystemService(AudioManager::class.java)
         val sessionId = audioManager?.generateAudioSessionId() ?: AudioManager.ERROR

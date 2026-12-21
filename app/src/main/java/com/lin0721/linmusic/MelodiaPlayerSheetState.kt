@@ -58,6 +58,24 @@ class MelodiaPlayerSheetState(private val scope: CoroutineScope, private val mot
         offsetY = 0f
     }
 
+    // 窗口形态切换时就地接管播放页，不重演上滑动画
+    internal fun openImmediately() {
+        springJobRef[0]?.cancel()
+        isClosing = false
+        backShrinkFraction = 0f
+        isOpen = true
+        offsetY = 0f
+    }
+
+    // 窗口形态切换把播放页交给侧栏面板时就地收起，不重演下滑动画
+    internal fun closeImmediately() {
+        springJobRef[0]?.cancel()
+        isClosing = false
+        backShrinkFraction = 0f
+        isOpen = false
+        offsetY = screenHeightPx
+    }
+
     fun onScreenSizeChanged(heightPx: Float) {
         screenHeightPx = heightPx
     }

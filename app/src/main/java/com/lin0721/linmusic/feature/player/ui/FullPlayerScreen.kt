@@ -1637,8 +1637,9 @@ private fun FullPlayerScreenContent(
 
         FullPlayerSheets(
             songState = effectiveSongDetailState,
-            // 只有平板停靠的侧栏面板需要给弹窗让位，手机全屏/铺开态保持原样
-            panelDocked = onToggleSidebarFullscreen != null && !isSidebarFullscreen,
+            // 平板播放面板占着内容区一侧，停靠与铺开全屏都要给弹窗让位并限宽，
+            // 否则铺开瞬间弹窗会跳回整屏居中的默认布局，与停靠态对不上；手机全屏播放页（无面板）保持原样
+            panelDocked = onToggleSidebarFullscreen != null,
             showQueueSheet = showQueueSheet,
             showMoreOptionsSheet = showMoreOptionsSheet,
             collectSongId = collectSongId,

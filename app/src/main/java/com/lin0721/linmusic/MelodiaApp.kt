@@ -569,15 +569,19 @@ fun MelodiaApp() {
         if (usePanel && playerSheet.isOpen) playerSheet.animateTo(false, 0f)
     }
     // 窗口形态（小窗 ↔ 宽屏）变化时把「正停在播放页」的现场在两种承载方式之间迁移：
-    // 小窗的全屏播放页交给侧栏面板、面板交回全屏播放页，不在切换瞬间闪回首页再重新展开。
-    // 只跟随断点/方向变化；设置里改播放页承载方式时仍按上面的原逻辑收起
+    // 小窗的全屏播放页交给侧栏面板、面板交回全屏播放页。两种承载都是「已展开」的同一个现场，
+    // 迁移必须就地接管：面板直接铺到位、全屏进度同步到位、播放页直接就位，
+    // 否则 DPI/横竖屏切换的瞬间会先回到收起态再动画展开，出现一帧闪回
     LaunchedEffect(windowSizeClass, orientationClass) {
         if (usePanel && playerSheet.isOpen) {
+            panelRise.snapTo(1f)
+            panelFullscreen.snapTo(if (isPanelFullscreen) 1f else 0f)
+            isPanelDocked = true
             isPanelExpanded = true
-            playerSheet.animateTo(false, 0f)
+            playerSheet.closeImmediately()
         } else if (!usePanel && isPanelExpanded) {
             isPanelExpanded = false
-            playerSheet.animateTo(true, 0f)
+            playerSheet.openImmediately()
         }
     }
     val isPanelShown by remember { derivedStateOf { panelRise.value > 0f } }
@@ -634,8 +638,10 @@ fun MelodiaApp() {
     }
 
     val panelWidth = rememberMelodiaPlayerPanelWidth()
-    // 主页面内容层的实际宽度，用于算出播放面板铺满全屏时的卡片宽度
-    var contentLayerWidth by remember { mutableStateOf(0.dp) }
+    // 主页面内容层的实际宽度，用于算出播放面板铺满全屏时的卡片宽度。
+    // 重建后按上次的 dp 值起步（dp 与密度无关，换密度后依然成立），避免首帧以 0 宽排版导致播放页闪一下
+    var contentLayerWidthDpValue by rememberSaveable { mutableFloatStateOf(0f) }
+    val contentLayerWidth = contentLayerWidthDpValue.dp
     // 原始系统栏高度，双卡片模式下两张卡片据此避让；此处在任何 consumeWindowInsets 之外，读到的是完整值
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1111,7 +1117,7 @@ fun MelodiaApp() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { contentLayerWidth = with(density) { it.width.toDp() } }
+                .onSizeChanged { contentLayerWidthDpValue = with(density) { it.width.toDp() }.value }
                 .graphicsLayer {
                     translationX = sidebar.offsetX
                     clip = true

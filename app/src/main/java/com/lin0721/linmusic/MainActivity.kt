@@ -66,7 +66,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.lin0721.linmusic.core.player.ACTION_OPEN_PLAYER_PAGE
@@ -117,6 +119,12 @@ class MainActivity : ComponentActivity() {
 
     // 本次创建时已应用的缩放百分比；偏好里的值与它不一致就重建界面
     private var appliedUiScalePercent = UiScale.DEFAULT_PERCENT
+    // 覆盖配置按创建时的系统密度做快照，车机改密度/分辨率后必须据此判断快照是否过期
+    private var appliedBaseDensityDpi = 0
+    // 当前界面用的动画开关，配置变化时先临时关掉，让布局切换的首帧直接落地
+    private var activeUiMotion: UiMotion? = null
+    // 配置变化计数：横竖屏/密度/尺寸切换后先按无动画落地，避免播放页元素重播进场
+    private val configChangeSignal = mutableStateOf(0)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
@@ -124,26 +132,31 @@ class MainActivity : ComponentActivity() {
         appliedUiScalePercent = runCatching {
             runBlocking { GlobalContext.get().get<SettingsPreferences>().uiScalePercent.first() }
         }.getOrDefault(UiScale.DEFAULT_PERCENT)
+        appliedBaseDensityDpi = newBase.resources.configuration.densityDpi
         val factor = UiScale.toFactor(appliedUiScalePercent)
         if (factor != 1f) applyOverrideConfiguration(newBase.resources.configuration.scaledBy(factor))
     }
 
-    // 覆盖配置里的密度与 dp 尺寸是创建时的绝对快照，缩放不是 100% 时必须重建才能按新配置重算；
-    // 缩放为 100% 时不设覆盖配置，资源随框架直接换新密度，只有框架没落地时才兜底重建
+    // 未做缩放覆盖时，密度/尺寸变化由 configChanges 直接消化（Compose 按新密度重算），不重建界面；
+    // 只有应用了缩放覆盖配置时才必须重建：覆盖配置是创建时的绝对快照，密度或窗口尺寸变了就得按新基准重算
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // 抢在下一次重组之前关掉动画：横竖屏/密度切换引起的排版替换要直接落地，不能播进场动画
+        activeUiMotion?.enabled = false
+        configChangeSignal.value++
         val systemTag = newConfig.locales.get(0)?.toLanguageTag() ?: Locale.getDefault().toLanguageTag()
         lifecycleScope.launch {
             val language = runCatching { settingsPreferences.appLanguage.first() }.getOrDefault(AppLanguage.SYSTEM)
             AppI18n.update(language, systemTag)
         }
-        val scaleNeedsRebuild = appliedUiScalePercent != UiScale.DEFAULT_PERCENT
-        val densityPending = !scaleNeedsRebuild && resources.configuration.densityDpi != newConfig.densityDpi
-        if (scaleNeedsRebuild || densityPending) {
+        val scaleSnapshotStale = appliedUiScalePercent != UiScale.DEFAULT_PERCENT
+        // 兜底：框架没把新密度落到当前 Resources 上时只能重建
+        val densityNotApplied = resources.configuration.densityDpi != newConfig.densityDpi
+        if (scaleSnapshotStale || densityNotApplied) {
             AppLogger.i(
                 "MainActivity",
-                "窗口配置变化后重建界面：缩放 $appliedUiScalePercent%，窗口密度 ${newConfig.densityDpi}" +
-                    if (scaleNeedsRebuild) "（缩放覆盖配置需重算）" else "（框架未落地新密度）"
+                "窗口配置变化后重建界面：缩放 $appliedUiScalePercent%（创建时基准密度 $appliedBaseDensityDpi），" +
+                    "新密度 ${newConfig.densityDpi}，当前资源密度 ${resources.configuration.densityDpi}"
             )
             recreate()
         }
@@ -190,13 +203,20 @@ class MainActivity : ComponentActivity() {
         val initialDark = initialThemeSettings.mode.isDark(initialSystemDark)
         skinRepository.updateSystemDark(initialSystemDark)
         val initialSkin = runCatching { runBlocking { skinRepository.load(initialThemeSettings.skinId(initialDark), initialDark) } }.getOrNull()
+        // 首帧即按已存引导状态渲染：重建（DPI / 分辨率 / 横竖屏）时不再先铺一帧黑底再进主界面
+        val initialOnboardingCompleted = runCatching {
+            runBlocking { userPreferences.onboardingCompleted.first() }
+        }.getOrDefault(true)
+        // 带 savedInstanceState 进来即「重建恢复」：播放页等界面元素的进场动画必须首帧直接落地，
+        // 否则位移/透明度/缩放会从起点重播一遍，看起来像切换后又推拉进场
+        val isRestorePath = savedInstanceState != null
 
         setContent {
             val currentStrings by AppI18n.stringsFlow.collectAsState()
             val themeSettings by settingsPreferences.themeSettings.collectAsState(initial = initialThemeSettings)
             val onboardingCompleted by remember {
                 userPreferences.onboardingCompleted.map<Boolean, Boolean?> { it }
-            }.collectAsState(initial = null)
+            }.collectAsState(initial = initialOnboardingCompleted)
             val systemDark = isSystemInDarkTheme()
             LaunchedEffect(systemDark) { skinRepository.updateSystemDark(systemDark) }
             val activeSkinFlow = remember { skinRepository.activeSkin.withBackdrop(skinImageCodec) }
@@ -204,8 +224,20 @@ class MainActivity : ComponentActivity() {
             val uiAnimationsEnabled by settingsPreferences.uiAnimationsEnabled.collectAsState(initial = true)
             val predictiveBackEnabled by settingsPreferences.predictiveBackEnabled.collectAsState(initial = false)
             val isPredictiveBackEnabled = predictiveBackEnabled && uiAnimationsEnabled && Build.VERSION.SDK_INT >= 34
-            val uiMotion = remember { UiMotion() }
-            LaunchedEffect(uiAnimationsEnabled) { uiMotion.enabled = uiAnimationsEnabled }
+            // 重建恢复时先以「动画关闭」起步：所有走 UiMotion 的过渡规格退化为 snap，首帧直接落到终点
+            val configChangeTicks by configChangeSignal
+            val uiMotion = remember {
+                UiMotion(initialEnabled = !isRestorePath).also { activeUiMotion = it }
+            }
+            LaunchedEffect(uiAnimationsEnabled, configChangeTicks) {
+                if (isRestorePath || configChangeTicks > 0) {
+                    // 恢复出来的首帧、以及配置变化那一帧按无动画落地，之后再恢复正常交互动画
+                    uiMotion.enabled = false
+                    withFrameNanos { }
+                    withFrameNanos { }
+                }
+                uiMotion.enabled = uiAnimationsEnabled
+            }
             val currentAccountPlatform by userPreferences.currentPlatform.collectAsState(initial = MusicPlatform.NETEASE)
             val pluginLayouts by pluginRepository.layouts.collectAsState()
             val resolvedFonts by fontRepository.resolvedFonts.collectAsState()
