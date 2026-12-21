@@ -78,7 +78,7 @@ import com.lin0721.linmusic.core.ui.theme.ForYouRoamingColor
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
-import com.lin0721.linmusic.core.ui.theme.RadiusCompact
+import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
 import com.lin0721.linmusic.feature.home.data.PersonalizedPlaylist
 import com.lin0721.linmusic.feature.home.domain.ToplistInfo
 import com.lin0721.linmusic.feature.home.domain.pickHotlist
@@ -300,7 +300,7 @@ private fun ForYouCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(RadiusCompact))
+                .clip(RoundedCornerShape(InfoCardRadius))
                 .background(cardColor)
         ) {
             when (val artwork = entry.artwork) {

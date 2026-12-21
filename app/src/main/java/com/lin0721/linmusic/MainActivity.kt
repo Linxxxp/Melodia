@@ -28,6 +28,7 @@ import com.lin0721.linmusic.core.preferences.ThemeMode
 import com.lin0721.linmusic.core.preferences.ThemeSettings
 import com.lin0721.linmusic.core.ui.skin.SkinImageCodec
 import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.i18n.AppLanguage
 import com.lin0721.linmusic.core.i18n.LocalStrings
 import com.lin0721.linmusic.core.ui.font.FontRepository
@@ -127,7 +128,8 @@ class MainActivity : ComponentActivity() {
         if (factor != 1f) applyOverrideConfiguration(newBase.resources.configuration.scaledBy(factor))
     }
 
-    // 覆盖配置里的 dp 尺寸是创建时的快照，旋转等配置变化后会过期，重建以按新配置重新换算
+    // 覆盖配置里的密度与 dp 尺寸是创建时的绝对快照，缩放不是 100% 时必须重建才能按新配置重算；
+    // 缩放为 100% 时不设覆盖配置，资源随框架直接换新密度，只有框架没落地时才兜底重建
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val systemTag = newConfig.locales.get(0)?.toLanguageTag() ?: Locale.getDefault().toLanguageTag()
@@ -135,7 +137,16 @@ class MainActivity : ComponentActivity() {
             val language = runCatching { settingsPreferences.appLanguage.first() }.getOrDefault(AppLanguage.SYSTEM)
             AppI18n.update(language, systemTag)
         }
-        if (appliedUiScalePercent != UiScale.DEFAULT_PERCENT) recreate()
+        val scaleNeedsRebuild = appliedUiScalePercent != UiScale.DEFAULT_PERCENT
+        val densityPending = !scaleNeedsRebuild && resources.configuration.densityDpi != newConfig.densityDpi
+        if (scaleNeedsRebuild || densityPending) {
+            AppLogger.i(
+                "MainActivity",
+                "窗口配置变化后重建界面：缩放 $appliedUiScalePercent%，窗口密度 ${newConfig.densityDpi}" +
+                    if (scaleNeedsRebuild) "（缩放覆盖配置需重算）" else "（框架未落地新密度）"
+            )
+            recreate()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

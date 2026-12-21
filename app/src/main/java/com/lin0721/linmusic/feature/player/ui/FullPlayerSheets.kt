@@ -93,7 +93,9 @@ fun FullPlayerSheets(
     onSetTimer: (Int) -> Unit,
     onTimerDismiss: () -> Unit,
     onOutputDeviceSelected: (Int) -> Unit,
-    onOutputDeviceDismiss: () -> Unit
+    onOutputDeviceDismiss: () -> Unit,
+    // 平板侧栏播放面板停靠：队列/更多操作弹窗让出面板占位
+    panelDocked: Boolean = false
 ) {
     if (showQueueSheet) {
         PlayQueueSheet(
@@ -120,6 +122,7 @@ fun FullPlayerSheets(
             onDisablePersonalFm = onDisablePersonalFm,
             onPersonalFmModeClick = onPersonalFmModeClick,
             onShowTimerClick = onShowTimerClick,
+            panelDocked = panelDocked,
             onDismiss = onQueueDismiss
         )
     }
@@ -168,6 +171,7 @@ fun FullPlayerSheets(
             onDownloadClick = onDownloadClick,
             onDefaultDownloadClick = onDefaultDownloadClick,
             onDismiss = onMoreOptionsDismiss,
+            panelDocked = panelDocked,
             onListenTogetherClick = { listenTogetherRequested = true },
             isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM,
             personalFmMode = personalFmMode,

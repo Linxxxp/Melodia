@@ -263,7 +263,8 @@ fun MiniPlayerCard(
     }
     val foreground = pluginFrame.contentColor?.resolve(coverColors)
     val isLandscape = rememberMelodiaOrientationClass() == MelodiaOrientationClass.Landscape
-    val miniPlayerCornerRadius = 8.dp
+    // 与首页大圆角卡片统一，皮肤可通过 cardRadius 覆盖
+    val miniPlayerCornerRadius = InfoCardRadius
     val miniPlayerShape = pluginFrame.corners?.toShape() ?: RoundedCornerShape(miniPlayerCornerRadius)
     val miniPlayerShadowAlpha = if (MelodiaColors.IsDark) 0.4f else 0.16f
     Box(
@@ -517,23 +518,14 @@ private fun MiniLikeButton(
     modifier: Modifier = Modifier
 ) {
     if (likeMode == MiniPlayerLikeMode.Hidden) return
-    val subscribe = likeMode == MiniPlayerLikeMode.Subscribe
     MelodiaIconButton(onClick = onLikeClick, modifier = modifier) {
-        if (subscribe) {
-            Icon(
-                imageVector = if (isLiked) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
-                contentDescription = S.nav.miniSubscribeRadioDesc,
-                tint = if (isLiked) MelodiaColors.OnCoverAccent else MelodiaColors.OnPlayer,
-                modifier = Modifier.size(25.dp)
-            )
-        } else {
-            CollectToggleIcon(
-                collected = isLiked,
-                size = 25.dp,
-                tint = MelodiaColors.OnPlayer,
-                collectedTint = MelodiaColors.OnCoverAccent
-            )
-        }
+        // 红心与播放页保持一致：已收藏实心、未收藏空心
+        Icon(
+            imageVector = if (isLiked) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
+            contentDescription = if (likeMode == MiniPlayerLikeMode.Subscribe) S.nav.miniSubscribeRadioDesc else null,
+            tint = if (isLiked) MelodiaColors.OnCoverAccent else MelodiaColors.OnPlayer,
+            modifier = Modifier.size(25.dp)
+        )
     }
 }
 

@@ -692,16 +692,21 @@ class PlayerViewModel(
         }
     }
 
-    // 一键收藏当前或指定歌曲到“已点赞的歌曲”，成功后发出 CollectPromptEvent 提示
-    fun quickLike(songId: Long = currentSongId) {
+    // 一键收藏当前或指定歌曲到“已点赞的歌曲”，成功后发出 CollectPromptEvent 提示。
+    // prompt=false 时不弹「加入歌单」（播放页红心用），取消收藏走 toggleLike
+    fun quickLike(songId: Long = currentSongId, prompt: Boolean = true) {
         if (songId <= 0L && !isExternalSong(songId)) return
         val item = playerManager.currentQueueItem.value?.takeIf { it.songId == songId }
             ?: playerManager.queue.value.firstOrNull { it.songId == songId }
         viewModelScope.launch {
             if (item != null) {
-                songCollectDelegate.quickLikeUnified(item.toUnifiedTrack(), legacySongId = songId) { _toastEvent.emit(it) }
+                songCollectDelegate.quickLikeUnified(
+                    item.toUnifiedTrack(),
+                    legacySongId = songId,
+                    promptOnSuccess = prompt
+                ) { _toastEvent.emit(it) }
             } else {
-                songCollectDelegate.quickLike(songId) { _toastEvent.emit(it) }
+                songCollectDelegate.quickLike(songId, promptOnSuccess = prompt) { _toastEvent.emit(it) }
             }
         }
     }

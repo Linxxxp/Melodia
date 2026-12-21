@@ -119,6 +119,7 @@ class FullPlayerLayoutParts(
     val onPersonalFmModeClick: (() -> Unit)? = null,
     val onTrashFm: () -> Unit = {},
     val onCoverLongClick: ((CoverPreviewBounds?) -> Unit)? = null,
+    val onCoverClick: (() -> Unit)? = null,
     val playerButtonLayout: com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig = com.lin0721.linmusic.core.preferences.PlayerButtonLayout.DEFAULT,
     val isIntelligencePreferred: Boolean = false,
     val isHeartModeAvailable: Boolean = true,
@@ -218,7 +219,8 @@ class FullPlayerLayoutParts(
                         modifier = coverModifier,
                         onCancelPending = onCancelSkip,
                         queueTarget = queueTarget,
-                        onLongClick = onCoverLongClick
+                        onLongClick = onCoverLongClick,
+                        onClick = onCoverClick
                     )
                 }
                 if (glow == null) {

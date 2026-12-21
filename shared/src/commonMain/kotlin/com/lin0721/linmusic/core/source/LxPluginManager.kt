@@ -21,6 +21,24 @@ class LxPluginManager(
         if (sourcePreferences.lxPluginEnabled.first()) syncEnabledPlugins()
     }
 
+    // 内置音源：脚本随 APK 打在 assets/lx 下，首次启动播种到插件列表最前
+    // 返回非空表示本次真的插入了（用户删除/停用后不会再恢复）
+    suspend fun seedFactoryPlugin(scriptText: String): LxPluginItem? {
+        if (scriptText.isBlank()) return null
+        val info = LxScriptSupport.parseScriptHeader(scriptText)
+        val item = LxPluginItem(
+            id = FACTORY_PLUGIN_ID,
+            name = info.name,
+            version = info.version,
+            author = info.author,
+            description = info.description,
+            sources = FACTORY_LX_SOURCE_PLATFORMS,
+            rawScript = scriptText,
+            isEnabled = true
+        )
+        return if (sourcePreferences.seedFactoryLxPlugin(item)) item else null
+    }
+
     suspend fun setEnabled(enabled: Boolean) {
         sourcePreferences.saveLxPluginEnabled(enabled)
         if (enabled) syncEnabledPlugins() else runtime.reset()
@@ -114,5 +132,13 @@ class LxPluginManager(
 
     private suspend fun syncEnabledPlugins() {
         runtime.syncActivePlugins(sourcePreferences.lxPlugins.first().filter { it.isEnabled })
+    }
+
+    companion object {
+        // 内置 SVIP 音源在插件列表里的固定 id，用于去重与识别
+        const val FACTORY_PLUGIN_ID = "factory_builtin_svip"
+
+        // 内置脚本支持的音乐平台，改脚本里的 PLATFORMS 时这里要一起改
+        val FACTORY_LX_SOURCE_PLATFORMS = listOf("wy", "tx", "kw", "kg", "mg")
     }
 }

@@ -413,6 +413,13 @@ class HomeViewModel(
         }
     }
 
+    // 直接设置收藏状态（迷你条红心点亮/取消），不弹「加入歌单」
+    fun setLiked(songId: Long, like: Boolean) {
+        viewModelScope.launch {
+            songCollectDelegate.setLiked(songId, like = like) { _toastEvent.emit(it) }
+        }
+    }
+
     fun prepareCollectDialog(songId: Long) {
         viewModelScope.launch {
             songCollectDelegate.prepare(songId, songLikeRepository.likedSongIds.value) { _toastEvent.emit(it) }

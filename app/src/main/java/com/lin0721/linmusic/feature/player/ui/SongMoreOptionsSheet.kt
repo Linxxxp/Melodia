@@ -35,6 +35,7 @@ import com.lin0721.linmusic.core.ui.components.MelodiaOutlinedButton
 import com.lin0721.linmusic.core.ui.components.MelodiaSwitch
 import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
+import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,6 +55,7 @@ import com.lin0721.linmusic.core.player.PodcastSpeedPolicy
 import com.lin0721.linmusic.core.player.formatSleepTimerRemaining
 import kotlinx.coroutines.launch
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.AddToQueue
 import com.lin0721.linmusic.core.ui.icons.Subtitles
@@ -112,15 +114,32 @@ fun SongMoreOptionsSheet(
     isPersonalFm: Boolean = false,
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
     onPersonalFmModeClick: () -> Unit = {},
-    onDisablePersonalFm: () -> Unit = {}
+    onDisablePersonalFm: () -> Unit = {},
+    // 平板侧栏播放面板处于停靠态：弹窗让出面板占位并对齐内容区
+    panelDocked: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    val configuration = LocalConfiguration.current
+    val screenWidth = configuration.screenWidthDp.dp
+    val panelWidth = rememberMelodiaPlayerPanelWidth()
+    val panelFootprint = panelWidth + MelodiaSpacing.sm
+    val availableWidth = if (panelDocked) screenWidth - panelFootprint - MelodiaSpacing.sm else screenWidth
+    val sheetWidth = minOf(screenWidth, BottomSheetDefaults.SheetMaxWidth, availableWidth)
+    val centeredOffset = (screenWidth - sheetWidth) / 2
+    val horizontalOffset = when {
+        !panelDocked -> 0.dp
+        LocalMelodiaPlayerPanelAtStart.current -> centeredOffset
+        else -> -centeredOffset
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        modifier = Modifier.offset(x = horizontalOffset),
         sheetState = sheetState,
+        sheetMaxWidth = sheetWidth,
         containerColor = MelodiaColors.Background,
         shape = BottomSheetShape,
         dragHandle = { MelodiaDragHandle() },

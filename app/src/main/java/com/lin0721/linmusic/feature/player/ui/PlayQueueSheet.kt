@@ -56,6 +56,7 @@ import com.lin0721.linmusic.core.ui.components.DraggableSongRow
 import com.lin0721.linmusic.core.ui.components.SongRowData
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
+import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.components.SwipeDeleteBackground
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -65,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.ChevronRight
 import com.lin0721.linmusic.core.ui.icons.Repeat
@@ -108,6 +110,8 @@ fun PlayQueueSheet(
     onDisablePersonalFm: () -> Unit = {},
     onPersonalFmModeClick: () -> Unit = {},
     onShowTimerClick: () -> Unit,
+    // 平板侧栏播放面板处于停靠态：弹窗让出面板占位并对齐内容区
+    panelDocked: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val motion = LocalUiMotion.current
@@ -313,9 +317,24 @@ fun PlayQueueSheet(
     val fillsHeight = configuration.screenHeightDp < FULL_HEIGHT_SCREEN_DP ||
         configuration.screenWidthDp > configuration.screenHeightDp
 
+    // 平板面板停靠时让出面板占位并把弹窗贴到内容区一侧，避免盖住侧栏播放页
+    val screenWidth = configuration.screenWidthDp.dp
+    val panelWidth = rememberMelodiaPlayerPanelWidth()
+    val panelFootprint = panelWidth + MelodiaSpacing.sm
+    val availableWidth = if (panelDocked) screenWidth - panelFootprint - MelodiaSpacing.sm else screenWidth
+    val sheetWidth = minOf(screenWidth, BottomSheetDefaults.SheetMaxWidth, availableWidth)
+    val centeredOffset = (screenWidth - sheetWidth) / 2
+    val horizontalOffset = when {
+        !panelDocked -> 0.dp
+        LocalMelodiaPlayerPanelAtStart.current -> centeredOffset
+        else -> -centeredOffset
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        modifier = Modifier.offset(x = horizontalOffset),
         sheetState = sheetState,
+        sheetMaxWidth = sheetWidth,
         containerColor = MelodiaColors.Background,
         shape = BottomSheetShape,
         dragHandle = { MelodiaDragHandle() }

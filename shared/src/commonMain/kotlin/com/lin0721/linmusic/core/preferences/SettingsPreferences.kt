@@ -759,10 +759,9 @@ class SettingsPreferences(
         }
     }
 
-    // 播放页模式：auto 按方向（竖屏全屏式、横屏侧边式）、fullscreen、side；未设置时沿用旧「默认全屏」开关
+    // 播放页模式：auto 按方向（竖屏全屏式、横屏侧边式）、fullscreen、side；默认侧边停靠
     val playerPageMode: Flow<String> = dataStore.data.map { prefs ->
-        prefs[KEY_PLAYER_PAGE_MODE]
-            ?: if (prefs[KEY_PANEL_DEFAULT_FULLSCREEN] == true) PLAYER_PAGE_MODE_FULLSCREEN else PLAYER_PAGE_MODE_AUTO
+        prefs[KEY_PLAYER_PAGE_MODE] ?: PLAYER_PAGE_MODE_SIDE
     }
 
     suspend fun savePlayerPageMode(mode: String) {
@@ -782,9 +781,9 @@ class SettingsPreferences(
         }
     }
 
-    // 平板侧边播放页停靠在哪一侧
+    // 平板侧边播放页停靠在哪一侧，默认左侧
     val sidePlayerPosition: Flow<String> = dataStore.data.map { prefs ->
-        prefs[KEY_SIDE_PLAYER_POSITION] ?: SIDE_PLAYER_POSITION_RIGHT
+        prefs[KEY_SIDE_PLAYER_POSITION] ?: SIDE_PLAYER_POSITION_LEFT
     }
 
     suspend fun saveSidePlayerPosition(position: String) {
@@ -936,7 +935,7 @@ class SettingsPreferences(
 
     // 启动时自动检查更新 Flow
     val autoCheckUpdateEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[KEY_AUTO_CHECK_UPDATE] ?: true
+        prefs[KEY_AUTO_CHECK_UPDATE] ?: false
     }
 
     suspend fun saveAutoCheckUpdateEnabled(enabled: Boolean) {

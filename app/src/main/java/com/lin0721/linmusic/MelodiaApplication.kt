@@ -156,6 +156,13 @@ class MelodiaApplication : Application() {
         // 异步预加载已保存启用的 LX 音源插件
         val lxPluginManager: LxPluginManager by inject()
         CoroutineScope(Dispatchers.IO).launch {
+            // 先播种内置音源（只在首次安装写入），再预热沙盒，保证首启即可用
+            runCatching {
+                val script = assets.open(FACTORY_LX_SCRIPT_ASSET).bufferedReader().use { it.readText() }
+                lxPluginManager.seedFactoryPlugin(script)
+            }.onFailure {
+                AppLogger.w(TAG, "内置音源播种失败：${it.message}")
+            }
             lxPluginManager.warmUp()
         }
 
@@ -279,5 +286,10 @@ class MelodiaApplication : Application() {
 
     private companion object {
         const val LEGACY_UPDATE_CHANNEL_ID = "app_update"
+
+        // 内置 LX 音源的打包路径（AGP 默认 assets 源集）
+        const val FACTORY_LX_SCRIPT_ASSET = "lx/svip_source_v3.0.0.js"
+
+        const val TAG = "MelodiaApplication"
     }
 }

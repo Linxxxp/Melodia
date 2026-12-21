@@ -30,6 +30,9 @@ class SourcePreferences(private val dataStore: DataStore<Preferences>) {
         private val KEY_LX_PLUGIN_SOURCES = stringPreferencesKey("source_lx_plugin_sources")
         private val KEY_LX_PLUGINS_JSON = stringPreferencesKey("source_lx_plugins_json")
 
+        // 内置音源是否已完成首次播种（一次性开关，不随版本升级重置）
+        private val KEY_LX_FACTORY_SEEDED = booleanPreferencesKey("source_lx_factory_seeded")
+
         // 社区源优先偏好
         private val KEY_COMMUNITY_SOURCE_PRIORITY = booleanPreferencesKey("source_community_source_priority")
 
@@ -42,7 +45,7 @@ class SourcePreferences(private val dataStore: DataStore<Preferences>) {
 
     // 聚合搜索开关
     val searchAggregationEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[KEY_SEARCH_AGGREGATION_ENABLED] ?: false
+        prefs[KEY_SEARCH_AGGREGATION_ENABLED] ?: true
     }
 
     suspend fun saveSearchAggregationEnabled(enabled: Boolean) {
@@ -51,7 +54,7 @@ class SourcePreferences(private val dataStore: DataStore<Preferences>) {
 
     // 换源总开关
     val fallbackEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[KEY_FALLBACK_ENABLED] ?: false
+        prefs[KEY_FALLBACK_ENABLED] ?: true
     }
 
     suspend fun saveFallbackEnabled(enabled: Boolean) {
@@ -118,7 +121,7 @@ class SourcePreferences(private val dataStore: DataStore<Preferences>) {
     // ─── LX 插件相关偏好 ───
 
     val lxPluginEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[KEY_LX_PLUGIN_ENABLED] ?: false
+        prefs[KEY_LX_PLUGIN_ENABLED] ?: true
     }
 
     suspend fun saveLxPluginEnabled(enabled: Boolean) {
@@ -186,8 +189,19 @@ class SourcePreferences(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    suspend fun addOrUpdateLxPlugin(item: LxPluginItem, overwriteId: String? = null) {
-        val current = lxPlugins.first().toMutableList()
+    // 内置音源播种：每个安装只做一次，插到列表最前；同名/同 id 已存在时只打标记不重复插入。
+    // 返回 true 表示本次真的写入了列表
+    suspend fun seedFactoryLxPlugin(item: LxPluginItem): Boolean {
+        val prefs = dataStore.data.first()
+        if (prefs[KEY_LX_FACTORY_SEEDED] == true) return false
+        val current = lxPlugins.first()
+        val exists = current.any { it.id == item.id || it.name.trim() == item.name.trim() }
+        if (!exists) saveLxPlugins(listOf(item) + current)
+        dataStore.edit { it[KEY_LX_FACTORY_SEEDED] = true }
+        return !exists
+    }
+
+    suspend fun addOrUpdateLxPlugin(item: LxPluginItem, overwriteId: String? = null) {        val current = lxPlugins.first().toMutableList()
         if (overwriteId != null) {
             val index = current.indexOfFirst { it.id == overwriteId }
             if (index >= 0) {

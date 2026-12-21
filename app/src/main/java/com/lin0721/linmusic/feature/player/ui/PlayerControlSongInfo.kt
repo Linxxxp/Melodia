@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
-import com.lin0721.linmusic.core.ui.components.CollectToggleIcon
 import com.lin0721.linmusic.core.ui.components.PersonalFmModeOrb
 import com.lin0721.linmusic.core.ui.interaction.copyOnLongClick
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -169,11 +168,12 @@ fun SongLikeButton(
             }
         }
     } else MelodiaIconButton(onClick = onToggleLike, modifier = modifier) {
-        CollectToggleIcon(
-            collected = isLiked,
-            size = 28.dp,
+        // 与播放页其它入口一致：红心实心/空心表示收藏状态
+        Icon(
+            if (isLiked) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
+            contentDescription = null,
             tint = MelodiaColors.TextPrimary,
-            collectedTint = MelodiaColors.OnCoverAccent
+            modifier = Modifier.size(28.dp)
         )
     }
 }

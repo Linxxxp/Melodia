@@ -61,7 +61,7 @@ class CommonSettingsViewModel(
     val themeSettings = settingsPreferences.themeSettings.asState(ThemeSettings())
     val appLanguage: StateFlow<AppLanguage> = settingsPreferences.appLanguage.asState(AppLanguage.SYSTEM)
 
-    val searchAggregationEnabled = sourcePreferences.searchAggregationEnabled.asState(false)
+    val searchAggregationEnabled = sourcePreferences.searchAggregationEnabled.asState(true)
     val searchDefaultKeywordEnabled = settingsPreferences.searchDefaultKeywordEnabled.asState(true)
     val hotSearchEnabled = settingsPreferences.hotSearchEnabled.asState(true)
     val playlistTagsEnabled = settingsPreferences.playlistTagsEnabled.asState(true)
@@ -72,7 +72,7 @@ class CommonSettingsViewModel(
     val showSongVipBadge = settingsPreferences.showSongVipBadge.asState(true)
     val alwaysShowLikedBadge = settingsPreferences.alwaysShowLikedBadge.asState(true)
     val lyricFilterConfig = settingsPreferences.lyricFilterConfig.asState(LyricFilterConfig())
-    val fallbackEnabled = sourcePreferences.fallbackEnabled.asState(false)
+    val fallbackEnabled = sourcePreferences.fallbackEnabled.asState(true)
     val communityPriority = sourcePreferences.communityPriority.asState(false)
     val pluginBeforeOfficial = sourcePreferences.pluginBeforeOfficial.asState(false)
     val unmRemoteFallbackEnabled = sourcePreferences.unmRemoteFallbackEnabled.asState(false)
@@ -93,7 +93,7 @@ class CommonSettingsViewModel(
         settingsPreferences.playerButtonLayout.asState(PlayerButtonLayout.DEFAULT)
 
     val logLevel = settingsPreferences.logLevel.asState(AppLogger.LogLevel.WARN.name)
-    val autoCheckUpdateEnabled = settingsPreferences.autoCheckUpdateEnabled.asState(true)
+    val autoCheckUpdateEnabled = settingsPreferences.autoCheckUpdateEnabled.asState(false)
     val allowPrereleaseChannel = settingsPreferences.allowPrereleaseChannel.asState(false)
     val clipboardLinkEnabled = settingsPreferences.clipboardLinkEnabled.asState(true)
     val lanLinkEnabled = settingsPreferences.lanLinkEnabled.asState(false)

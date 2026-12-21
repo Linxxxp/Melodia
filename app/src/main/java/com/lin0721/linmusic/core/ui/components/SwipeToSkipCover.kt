@@ -277,6 +277,8 @@ fun SwipeToSkipCover(
     // 队列当前位置，判断切歌是否还在途中；为空时不做冻结
     queueTarget: SwipeQueueTarget? = null,
     onLongClick: ((CoverPreviewBounds?) -> Unit)? = null,
+    // 单击封面：播放页用来展开/收起，为 null 时不注册点击手势
+    onClick: (() -> Unit)? = null,
     gesturesEnabled: Boolean = true,
     primaryOverlay: (@Composable () -> Unit)? = null
 ) {
@@ -311,6 +313,7 @@ fun SwipeToSkipCover(
     var confirmedQueueIndex by remember { mutableStateOf<Int?>(null) }
     val latestQueueIndex by rememberUpdatedState(queueTarget?.index)
     val latestOnLongClick by rememberUpdatedState(onLongClick)
+    val latestOnClick by rememberUpdatedState(onClick)
     var primaryCoverBounds by remember { mutableStateOf<CoverPreviewBounds?>(null) }
     val gestureBusy = isDragActive || settleJob?.isActive == true
     // 冻结判据只看队列是否先行：相邻曲目与当前同 key（重复曲目、循环回绕）不代表切歌中
@@ -461,12 +464,18 @@ fun SwipeToSkipCover(
                 }
             )
             .then(
-                if (gesturesEnabled && onLongClick != null) {
+                if (gesturesEnabled && (onLongClick != null || onClick != null)) {
                     Modifier.pointerInput(Unit) {
                         detectTapGestures(
                             onLongPress = {
-                                if (!isDragActive && offsetX == 0f) {
+                                if (onLongClick != null && !isDragActive && offsetX == 0f) {
                                     latestOnLongClick?.invoke(primaryCoverBounds)
+                                }
+                            },
+                            onTap = {
+                                // 拖拽/回弹期间不触发，避免滑动切歌被误判成点击
+                                if (onClick != null && !isDragActive && offsetX == 0f) {
+                                    latestOnClick?.invoke()
                                 }
                             }
                         )

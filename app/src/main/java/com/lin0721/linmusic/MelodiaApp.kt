@@ -188,8 +188,8 @@ import kotlin.math.roundToInt
 
 private val SidebarWidth = 310.dp
 
-// 播放面板生长起点的圆角，与 MiniPlayerCard 一致，长到全高时过渡到 InfoCardRadius
-private val PanelRiseStartRadius = 8.dp
+// 播放面板生长起点的圆角，与 MiniPlayerCard（InfoCardRadius）一致，生长过程中圆角不再跳变
+private val PanelRiseStartRadius = 16.dp
 
 // 面板生长进度走到这个比例时完全不透明，此前与底下的迷你条交叉淡入
 private const val PanelRiseFadeFraction = 0.4f
@@ -268,10 +268,10 @@ fun MelodiaApp() {
     val bottomBarIconOnly by settingsPreferences.bottomBarIconOnly.collectAsStateWithLifecycle(initialValue = false)
     val bottomBarGradient by settingsPreferences.bottomBarGradient.collectAsStateWithLifecycle(initialValue = false)
     val playerPageMode by settingsPreferences.playerPageMode
-        .collectAsStateWithLifecycle(initialValue = SettingsPreferences.PLAYER_PAGE_MODE_AUTO)
+        .collectAsStateWithLifecycle(initialValue = SettingsPreferences.PLAYER_PAGE_MODE_SIDE)
     val sidePlayerPinned by settingsPreferences.sidePlayerPinned.collectAsStateWithLifecycle(initialValue = true)
     val sidePlayerPosition by settingsPreferences.sidePlayerPosition
-        .collectAsStateWithLifecycle(initialValue = SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT)
+        .collectAsStateWithLifecycle(initialValue = SettingsPreferences.SIDE_PLAYER_POSITION_LEFT)
     val isPanelAtStart = sidePlayerPosition == SettingsPreferences.SIDE_PLAYER_POSITION_LEFT
     val tabletImmersiveMode by settingsPreferences.tabletImmersiveMode.collectAsStateWithLifecycle(initialValue = false)
     val tabletEdgeToEdgeCards by settingsPreferences.tabletEdgeToEdgeCards.collectAsStateWithLifecycle(initialValue = false)
@@ -350,13 +350,9 @@ fun MelodiaApp() {
         } else if (localLike != null) {
             localLike.toggle()
         } else {
+            // 红心只切换收藏状态，不再插入「加入歌单」弹窗
             currentTrack?.mediaId?.toLongOrNull()?.let { songId ->
-                if (isMiniPlayerLiked) {
-                    miniCollectSongId = songId
-                    viewModel.prepareCollectDialog(songId)
-                } else {
-                    viewModel.quickLike(songId)
-                }
+                viewModel.setLiked(songId, like = !isMiniPlayerLiked)
             }
         }
     }
@@ -486,7 +482,7 @@ fun MelodiaApp() {
     val orientationClass = rememberMelodiaOrientationClass()
     // Expanded 断点下播放器是否展开为常驻侧栏面板；与手机端 playerSheet 完全独立的状态机。
     // 面板在任意页面都保持展开态（不局限于 Tab 根页面）
-    var isPanelExpanded by remember { mutableStateOf(false) }
+    var isPanelExpanded by rememberSaveable { mutableStateOf(false) }
     // 宽屏下是否用侧栏面板承载播放页；否则与手机一样走底部上滑的全屏播放页
     val usePanel = windowSizeClass == MelodiaWindowSizeClass.Expanded && when (playerPageMode) {
         SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN -> false
@@ -496,13 +492,14 @@ fun MelodiaApp() {
     val isPanelVisible = usePanel && isPanelExpanded
     // 面板展开分两段：rise 从迷你条位置向上长到全高（浮在内容区之上）；长满后内容区在面板遮挡下一帧切换为
     // 让位态（宽度、页面密度、卡片边距、底栏长度同时到位）。收起时先在面板遮挡下切回全宽，再让面板缩回迷你条
-    val panelRise = remember { Animatable(0f) }
-    var isPanelDocked by remember { mutableStateOf(false) }
+    // 重建（改缩放、窗口尺寸变化、进程恢复）后从已展开态起步，不重演升起动画
+    val panelRise = remember { Animatable(if (isPanelExpanded) 1f else 0f) }
+    var isPanelDocked by remember { mutableStateOf(isPanelExpanded) }
     // 面板铺满全屏：由面板左上角的侧栏按钮切换；面板收起或离开 Expanded 时一并退出
-    var isPanelFullscreen by remember { mutableStateOf(false) }
-    val panelFullscreen = remember { Animatable(0f) }
-    var isLyricsFullScreen by remember { mutableStateOf(false) }
-    var isLyricsControlsVisible by remember { mutableStateOf(true) }
+    var isPanelFullscreen by rememberSaveable { mutableStateOf(false) }
+    val panelFullscreen = remember { Animatable(if (isPanelFullscreen) 1f else 0f) }
+    var isLyricsFullScreen by rememberSaveable { mutableStateOf(false) }
+    var isLyricsControlsVisible by rememberSaveable { mutableStateOf(true) }
 
     var riseBackPhase by remember { mutableStateOf(PanelBackPhase.Idle) }
     var riseBackProgress by remember { mutableFloatStateOf(0f) }
@@ -570,6 +567,18 @@ fun MelodiaApp() {
     // 切到侧栏模式（设置变更或旋转）时收起已打开的底部全屏播放页
     LaunchedEffect(usePanel) {
         if (usePanel && playerSheet.isOpen) playerSheet.animateTo(false, 0f)
+    }
+    // 窗口形态（小窗 ↔ 宽屏）变化时把「正停在播放页」的现场在两种承载方式之间迁移：
+    // 小窗的全屏播放页交给侧栏面板、面板交回全屏播放页，不在切换瞬间闪回首页再重新展开。
+    // 只跟随断点/方向变化；设置里改播放页承载方式时仍按上面的原逻辑收起
+    LaunchedEffect(windowSizeClass, orientationClass) {
+        if (usePanel && playerSheet.isOpen) {
+            isPanelExpanded = true
+            playerSheet.animateTo(false, 0f)
+        } else if (!usePanel && isPanelExpanded) {
+            isPanelExpanded = false
+            playerSheet.animateTo(true, 0f)
+        }
     }
     val isPanelShown by remember { derivedStateOf { panelRise.value > 0f } }
     var hasPanelBeenShown by remember { mutableStateOf(false) }
@@ -663,6 +672,15 @@ fun MelodiaApp() {
 
     fun openPanel() {
         isPanelExpanded = true
+    }
+
+    // 「启动时默认展开侧边播放页」只在冷启动判定一次：Activity 重建、窗口尺寸变化都不再触发
+    var startupPanelApplied by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(currentTrack?.mediaId, usePanel) {
+        if (startupPanelApplied) return@LaunchedEffect
+        if (currentTrack == null) return@LaunchedEffect
+        startupPanelApplied = true
+        if (usePanel) openPanel()
     }
 
     val currentUsePanel by rememberUpdatedState(usePanel)
@@ -1103,14 +1121,13 @@ fun MelodiaApp() {
                 // 面板展开时画布压暗一档，靠缝隙处的明度差勾出两张卡片轮廓
                 .background(if (isPanelDocked) MelodiaColors.CanvasFill else MelodiaColors.ShellFill)
         ) {
-            // 双卡片模式下靠屏幕边一侧只留 sm，靠面板一侧让出面板宽度 + 两侧间距
-            val edgeGap = if (isPanelDocked) MelodiaSpacing.sm else 0.dp
+            // 双卡片模式下靠屏幕边一侧不留缝，靠面板一侧让出面板宽度 + 两侧间距
             val panelGap = if (isPanelDocked) panelWidth + MelodiaSpacing.sm * 2 else 0.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 Spacer(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(if (isPanelAtStart) panelGap else edgeGap)
+                        .width(if (isPanelAtStart) panelGap else 0.dp)
                 )
                 val edgeToEdgeCards = isPanelDocked && tabletEdgeToEdgeCards
                 CompositionLocalProvider(
@@ -1271,16 +1288,15 @@ fun MelodiaApp() {
                 Spacer(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(if (isPanelAtStart) edgeGap else panelGap)
+                        .width(if (isPanelAtStart) 0.dp else panelGap)
                 )
             }
 
-            // 平板常驻播放面板：浮在内容区之上的卡片，避开状态栏，靠屏幕边一侧与迷你条同样留 sm 边距。
-            // 卡片底边在未延伸至手势条时与迷你条底边只差 sm，延伸时容器贴底而迷你条仍让出手势条；
-            // 内容按卡片全高布局，只动画裁剪区域，避免 FullPlayerScreen 逐帧重排。
-            // 全屏时朝内容区一侧推到距对侧屏幕边 sm 处，宽度只在布局阶段读进度
+            // 平板常驻播放面板：浮在内容区之上的卡片，避开状态栏。
+            // 停靠态宽度为面板宽 + sm，贴屏幕边一侧不留缝；卡片底边在未延伸至手势条时与迷你条底边只差 sm，
+            // 延伸时容器贴底而迷你条仍让出手势条；内容按卡片全高布局，只动画裁剪区域，避免 FullPlayerScreen 逐帧重排。
+            // 全屏时朝内容区一侧推到满宽
             if ((isPanelShown || hasPanelBeenShown) && usePanel) {
-                val panelEdgePadding = if (isLyricsFullScreen) 0.dp else MelodiaSpacing.sm
                 val panelRadius = InfoCardRadius
                 val panelEdgeToEdge = tabletEdgeToEdgeCards
                 Box(
@@ -1289,22 +1305,17 @@ fun MelodiaApp() {
                         // 首次展开后保留组合，收起时不测量也不摆放（不绘制、不接收触摸），再次展开无需重建整个播放器
                         .then(if (isPanelShown) Modifier else Modifier.layout { _, _ -> layout(0, 0) {} })
                         .padding(
-                            start = if (isPanelAtStart) panelEdgePadding else 0.dp,
                             top = if (isLyricsFullScreen) 0.dp else statusBarTop,
-                            end = if (isPanelAtStart) 0.dp else panelEdgePadding,
                             bottom = if (isLyricsFullScreen || panelEdgeToEdge) 0.dp else navigationBarBottom
                         )
                         .layout { measurable, constraints ->
                             val sidebarWidthPx = panelWidth.roundToPx()
-                            val fullscreenWidthPx = if (isLyricsFullScreen) {
-                                constraints.maxWidth
-                            } else {
-                                constraints.maxWidth - MelodiaSpacing.sm.roundToPx()
-                            }
+                            val dockedWidthPx = sidebarWidthPx + MelodiaSpacing.sm.roundToPx()
+                            val fullscreenWidthPx = constraints.maxWidth
                             val progress = if (isLyricsFullScreen) 1f else panelFullscreen.value.coerceIn(0f, 1f)
-                            val width = (sidebarWidthPx + (fullscreenWidthPx - sidebarWidthPx) * progress)
+                            val width = (dockedWidthPx + (fullscreenWidthPx - dockedWidthPx) * progress)
                                 .roundToInt()
-                                .coerceAtLeast(sidebarWidthPx)
+                                .coerceAtMost(constraints.maxWidth)
                             val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
                             layout(width, constraints.maxHeight) { placeable.place(0, 0) }
                         }
@@ -1389,8 +1400,8 @@ fun MelodiaApp() {
                         isFullscreen = isPanelFullscreen,
                         onToggleFullscreen = { isPanelFullscreen = !isPanelFullscreen },
                         fullscreenProgress = { panelFullscreen.value },
-                        // 与上面铺开宽度的计算一致：左右各留 sm
-                        fullscreenWidth = contentLayerWidth - MelodiaSpacing.sm * 2,
+                        // 与上面铺开宽度的计算一致：全屏时铺满内容区
+                        fullscreenWidth = contentLayerWidth,
                         isPlayerVisible = isPanelVisible && !showRecognition && !showSidebarWebLogin,
                         edgeToEdgeCards = panelEdgeToEdge,
                         onLyricsFullScreenChange = { isLyricsFullScreen = it }

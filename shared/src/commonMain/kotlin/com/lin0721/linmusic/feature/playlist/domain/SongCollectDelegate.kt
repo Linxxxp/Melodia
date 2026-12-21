@@ -146,8 +146,13 @@ class SongCollectDelegate(
         }
     }
 
-    // 一键收藏到“已点赞的歌曲”（按当前主平台存储），成功后发出 CollectPromptEvent
-    suspend fun quickLike(songId: Long, onToast: suspend (String) -> Unit) {
+    // 一键收藏到“已点赞的歌曲”（按当前主平台存储），成功后发出 CollectPromptEvent。
+    // promptOnSuccess=false 时不弹「加入歌单」提示，仅保留成功/失败 toast（播放页红心用）
+    suspend fun quickLike(
+        songId: Long,
+        promptOnSuccess: Boolean = true,
+        onToast: suspend (String) -> Unit
+    ) {
         if (songId == -1L) return
         if (songId < 0L) {
             val track = externalSongLikes.find(songId)?.toUnified()
@@ -156,13 +161,13 @@ class SongCollectDelegate(
                 onToast(AppI18n.current.playlist.toastSongNotFound)
                 return
             }
-            quickLikeUnified(track, legacySongId = songId, onToast = onToast)
+            quickLikeUnified(track, legacySongId = songId, promptOnSuccess = promptOnSuccess, onToast = onToast)
             return
         }
         requirePrimaryLogin(onToast) ?: return
         songLikeRepository.likeSong(songId, like = true).firstOrNull()
             ?.onSuccess {
-                _collectPromptEvent.emit(CollectPromptEvent(songId))
+                if (promptOnSuccess) _collectPromptEvent.emit(CollectPromptEvent(songId))
             }
             ?.onFailure { onToast(it.toUserMessage(resourceProvider)) }
     }
@@ -171,6 +176,7 @@ class SongCollectDelegate(
     suspend fun quickLikeUnified(
         track: UnifiedTrack,
         legacySongId: Long? = null,
+        promptOnSuccess: Boolean = true,
         onToast: suspend (String) -> Unit
     ) {
         requirePrimaryLogin(onToast) ?: return
@@ -184,13 +190,51 @@ class SongCollectDelegate(
             track = track
         ).firstOrNull()
             ?.onSuccess {
-                _collectPromptEvent.emit(CollectPromptEvent(promptSongId))
+                if (promptOnSuccess) _collectPromptEvent.emit(CollectPromptEvent(promptSongId))
             }
             ?.onFailure { onToast(it.toUserMessage(resourceProvider)) }
     }
 
     suspend fun quickLikeExternal(track: ExternalTrack, onToast: suspend (String) -> Unit) {
         quickLikeUnified(track.toUnified(), legacySongId = track.queueSongId, onToast = onToast)
+    }
+
+    // 直接设置收藏状态（红心点亮/取消），不弹「加入歌单」提示
+    suspend fun setLiked(songId: Long, like: Boolean, onToast: suspend (String) -> Unit) {
+        if (songId == -1L) return
+        if (songId < 0L) {
+            val track = externalSongLikes.find(songId)?.toUnified()
+                ?: externalSongLikes.findUnified(legacySongId = songId)
+            if (track == null) {
+                onToast(AppI18n.current.playlist.toastSongNotFound)
+                return
+            }
+            setLikedUnified(track, like = like, legacySongId = songId, onToast = onToast)
+            return
+        }
+        requirePrimaryLogin(onToast) ?: return
+        songLikeRepository.likeSong(songId, like = like).firstOrNull()
+            ?.onFailure { onToast(it.toUserMessage(resourceProvider)) }
+    }
+
+    // 统一曲目设置收藏状态：按当前主平台分流写入云端或本机存储
+    suspend fun setLikedUnified(
+        track: UnifiedTrack,
+        like: Boolean,
+        legacySongId: Long? = null,
+        onToast: suspend (String) -> Unit
+    ) {
+        requirePrimaryLogin(onToast) ?: return
+        val promptSongId = legacySongId ?: QueueItem.fromUnified(track).songId
+        songLikeRepository.likeTrack(
+            trackId = track.id,
+            like = like,
+            title = track.name,
+            kugouMeta = track.kugouMeta,
+            legacyExternalId = promptSongId,
+            track = track
+        ).firstOrNull()
+            ?.onFailure { onToast(it.toUserMessage(resourceProvider)) }
     }
 
     // 拉取当前的歌单并逐个判定是否已包含该歌曲；未缓存歌单异步补齐

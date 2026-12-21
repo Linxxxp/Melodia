@@ -389,7 +389,7 @@ private fun FullPlayerScreenContent(
     } else {
         songDetailState
     }
-    // 未收藏一键喜欢，已收藏打开加入歌单弹窗；本地库曲目直接走本地喜欢
+    // 红心：未收藏一键喜欢（不弹加入歌单），已收藏再点取消收藏；本地库曲目直接走本地喜欢
     val openCollectSheet: (Long) -> Unit = { songId ->
         collectSongId = songId
         viewModel.prepareCollectDialog(songId)
@@ -399,7 +399,7 @@ private fun FullPlayerScreenContent(
             localLike.toggle()
         } else {
             currentTrack.mediaId.toLongOrNull()?.let { songId ->
-                if (songDetailState.isLiked) openCollectSheet(songId) else viewModel.quickLike(songId)
+                if (songDetailState.isLiked) viewModel.toggleLike() else viewModel.quickLike(songId, prompt = false)
             }
         }
     }
@@ -713,6 +713,9 @@ private fun FullPlayerScreenContent(
         null
     }
 
+    // 点封面展开/收起：平板停靠面板切全屏与停靠互转，手机全屏播放页收起
+    val onCoverClick: () -> Unit = onToggleSidebarFullscreen ?: onClose
+
     // 未匹配云端的本地歌曲只有负数占位 id，没有可复制的链接；播客同样不生成歌曲链接
     // 切歌瞬间 currentQueueItem 可能先于 currentTrack 更新，按 mediaId 匹配避免链接错配
     val currentTrackSongId = currentTrack.mediaId.toLongOrNull()
@@ -978,6 +981,7 @@ private fun FullPlayerScreenContent(
             onPersonalFmModeClick = { showPersonalFmModeSheet = true },
             onTrashFm = viewModel::trashCurrentFmSong,
             onCoverLongClick = onCoverLongClick,
+            onCoverClick = onCoverClick,
             playerButtonLayout = playerButtonLayout,
             isIntelligencePreferred = intelligencePreferred,
             isHeartModeAvailable = isHeartModeAvailable,
@@ -1271,6 +1275,7 @@ private fun FullPlayerScreenContent(
                         fillGap = if (allCardsHidden) fillGap else null,
                         fillTail = fillTail,
                         onCoverLongClick = onCoverLongClick,
+                        onCoverClick = onCoverClick,
                         playerButtonLayout = playerButtonLayout,
                         isIntelligencePreferred = intelligencePreferred,
                         isHeartModeAvailable = isHeartModeAvailable,
@@ -1421,7 +1426,8 @@ private fun FullPlayerScreenContent(
                         modifier = coverModifier,
                         onCancelPending = viewModel.playerManager::cancelPendingSkip,
                         queueTarget = swipeQueueTarget,
-                        onLongClick = onCoverLongClick
+                        onLongClick = onCoverLongClick,
+                        onClick = onCoverClick
                     )
                 },
                 playbackControls = {
@@ -1631,6 +1637,8 @@ private fun FullPlayerScreenContent(
 
         FullPlayerSheets(
             songState = effectiveSongDetailState,
+            // 只有平板停靠的侧栏面板需要给弹窗让位，手机全屏/铺开态保持原样
+            panelDocked = onToggleSidebarFullscreen != null && !isSidebarFullscreen,
             showQueueSheet = showQueueSheet,
             showMoreOptionsSheet = showMoreOptionsSheet,
             collectSongId = collectSongId,

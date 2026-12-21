@@ -211,11 +211,11 @@ class SettingsViewModel(
     // 启动默认打开音乐库
     val startInLibrary = settingsPreferences.startInLibrary.asState(false)
 
-    val playerPageMode = settingsPreferences.playerPageMode.asState(SettingsPreferences.PLAYER_PAGE_MODE_AUTO)
+    val playerPageMode = settingsPreferences.playerPageMode.asState(SettingsPreferences.PLAYER_PAGE_MODE_SIDE)
 
     val sidePlayerPinned = settingsPreferences.sidePlayerPinned.asState(true)
 
-    val sidePlayerPosition = settingsPreferences.sidePlayerPosition.asState(SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT)
+    val sidePlayerPosition = settingsPreferences.sidePlayerPosition.asState(SettingsPreferences.SIDE_PLAYER_POSITION_LEFT)
 
     val tabletImmersiveMode = settingsPreferences.tabletImmersiveMode.asState(false)
 

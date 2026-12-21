@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import com.lin0721.linmusic.core.ui.back.decelerateBackProgress
@@ -48,6 +50,13 @@ class MelodiaPlayerSheetState(private val scope: CoroutineScope, private val mot
     private val springJobRef = arrayOfNulls<Job>(1)
     // 标记是否已进入关闭动画，避免在收起尾声被残留返回进度打断
     private var isClosing = false
+
+    // 重建（改缩放、窗口尺寸变化、进程恢复）后按保存的状态直接就位，不重演上滑动画
+    internal fun restoreOpen(open: Boolean) {
+        if (!open) return
+        isOpen = true
+        offsetY = 0f
+    }
 
     fun onScreenSizeChanged(heightPx: Float) {
         screenHeightPx = heightPx
@@ -166,11 +175,20 @@ class MelodiaPlayerSheetState(private val scope: CoroutineScope, private val mot
     }
 }
 
+// 只保存开合状态：位移由屏幕高度在首帧重新测量后补齐
+private fun melodiaPlayerSheetSaver(scope: CoroutineScope, motion: UiMotion) =
+    Saver<MelodiaPlayerSheetState, Boolean>(
+        save = { it.isOpen },
+        restore = { open -> MelodiaPlayerSheetState(scope, motion).apply { restoreOpen(open) } }
+    )
+
 @Composable
 fun rememberMelodiaPlayerSheetState(): MelodiaPlayerSheetState {
     val scope = rememberCoroutineScope()
     val motion = LocalUiMotion.current
-    val state = remember(scope, motion) { MelodiaPlayerSheetState(scope, motion) }
+    val state = rememberSaveable(scope, motion, saver = melodiaPlayerSheetSaver(scope, motion)) {
+        MelodiaPlayerSheetState(scope, motion)
+    }
     LaunchedEffect(state.screenHeightPx) {
         state.settleToBottomIfClosed()
     }

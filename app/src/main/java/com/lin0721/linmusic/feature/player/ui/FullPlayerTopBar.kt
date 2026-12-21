@@ -21,7 +21,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
-import com.lin0721.linmusic.core.ui.components.CollectToggleIcon
 import com.lin0721.linmusic.core.ui.components.MiniPlayerProgress
 import com.lin0721.linmusic.core.ui.skin.CoverGroup
 import com.lin0721.linmusic.core.ui.skin.isCoverBackdrop
@@ -109,21 +108,13 @@ fun FullPlayerTopBar(
                     horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
                 ) {
                     MelodiaIconButton(onClick = onToggleLike) {
-                        if (isPodcast) {
-                            Icon(
-                                if (isLiked) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
-                                contentDescription = null,
-                                tint = MelodiaColors.TextPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        } else {
-                            CollectToggleIcon(
-                                collected = isLiked,
-                                size = 26.dp,
-                                tint = MelodiaColors.TextPrimary,
-                                collectedTint = MelodiaColors.OnCoverAccent
-                            )
-                        }
+                        // 收藏/订阅统一用红心：已收藏实心、未收藏空心
+                        Icon(
+                            if (isLiked) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
+                            contentDescription = null,
+                            tint = MelodiaColors.TextPrimary,
+                            modifier = Modifier.size(26.dp)
+                        )
                     }
                     MelodiaIconButton(onClick = onTogglePlay, style = MelodiaPress.Transport) {
                         PlayPauseIcon(isPlaying, MelodiaColors.TextPrimary)

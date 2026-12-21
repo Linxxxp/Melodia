@@ -85,6 +85,8 @@ fun FullPlayerCoverArt(
     modifier: Modifier = Modifier,
     onCancelSwipe: () -> Boolean = { false },
     onCoverLongClick: ((CoverPreviewBounds?) -> Unit)? = null,
+    // 单击封面：平板停靠态展开全屏、全屏态收回停靠，手机全屏播放页收起
+    onCoverClick: (() -> Unit)? = null,
     dynamicCoverProgressProvider: () -> Float = { 0f },
     dynamicCoverSlotHeightPxProvider: () -> Int = { -1 },
     viewportCoordinatesProvider: () -> LayoutCoordinates? = { null },
@@ -224,6 +226,7 @@ fun FullPlayerCoverArt(
                             onCancelPending = onCancelSwipe,
                             queueTarget = queueTarget,
                             onLongClick = onCoverLongClick,
+                            onClick = onCoverClick,
                             gesturesEnabled = staticCoverInteractive,
                             primaryOverlay = if (dynamicCoverEnabled || boxDynamicCoverAlpha > 0f) {
                                 {
