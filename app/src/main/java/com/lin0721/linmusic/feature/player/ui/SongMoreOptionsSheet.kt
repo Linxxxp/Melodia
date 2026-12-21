@@ -115,7 +115,7 @@ fun SongMoreOptionsSheet(
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
     onPersonalFmModeClick: () -> Unit = {},
     onDisablePersonalFm: () -> Unit = {},
-    // 平板侧栏播放面板处于停靠态：弹窗让出面板占位并对齐内容区
+    // 平板播放面板存在（停靠或铺开全屏）：弹窗让出面板占位并对齐内容区
     panelDocked: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

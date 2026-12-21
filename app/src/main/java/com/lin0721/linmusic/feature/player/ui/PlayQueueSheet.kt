@@ -110,7 +110,7 @@ fun PlayQueueSheet(
     onDisablePersonalFm: () -> Unit = {},
     onPersonalFmModeClick: () -> Unit = {},
     onShowTimerClick: () -> Unit,
-    // 平板侧栏播放面板处于停靠态：弹窗让出面板占位并对齐内容区
+    // 平板播放面板存在（停靠或铺开全屏）：弹窗让出面板占位并对齐内容区
     panelDocked: Boolean = false,
     onDismiss: () -> Unit
 ) {
@@ -317,7 +317,7 @@ fun PlayQueueSheet(
     val fillsHeight = configuration.screenHeightDp < FULL_HEIGHT_SCREEN_DP ||
         configuration.screenWidthDp > configuration.screenHeightDp
 
-    // 平板面板停靠时让出面板占位并把弹窗贴到内容区一侧，避免盖住侧栏播放页
+    // 平板播放面板占着内容区一侧时让出面板占位并把弹窗贴到内容区一侧，停靠与铺开全屏算同一套几何
     val screenWidth = configuration.screenWidthDp.dp
     val panelWidth = rememberMelodiaPlayerPanelWidth()
     val panelFootprint = panelWidth + MelodiaSpacing.sm
