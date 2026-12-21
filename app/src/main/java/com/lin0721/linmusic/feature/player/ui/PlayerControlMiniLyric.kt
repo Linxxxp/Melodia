@@ -35,6 +35,7 @@ import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.i18n.strings.PlayerLyricStrings
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.ui.components.fadingMarquee
+import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -140,8 +141,16 @@ fun LoadingDotsAnimation(
     val dot1Scale = remember { Animatable(0.3f) }
     val dot2Scale = remember { Animatable(0.3f) }
     val dot3Scale = remember { Animatable(0.3f) }
+    // 关闭界面动画时（车机常用）不再空转无限循环，静止在展开比例即可
+    val motionEnabled = LocalUiMotion.current.enabled
 
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, motionEnabled) {
+        if (!motionEnabled) {
+            dot1Scale.snapTo(1f)
+            dot2Scale.snapTo(1f)
+            dot3Scale.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (isPlaying) {
             launch {
                 dot1Scale.animateTo(

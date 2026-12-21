@@ -39,6 +39,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.toBitmap
+import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
@@ -47,6 +48,10 @@ import com.lin0721.linmusic.core.ui.icons.MusicNote
 // 扫光骨架屏背景：surfaceVariant/surface 之间无限循环平移渐变，贴合项目深色低调基调
 @Composable
 fun Modifier.shimmerBackground(shape: Shape = RectangleShape): Modifier {
+    // 关闭界面动画时不再空转无限过渡，直接铺静态底色（车机等低算力设备据此减负）
+    val motionEnabled = LocalUiMotion.current.enabled
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    if (!motionEnabled) return this.background(color = base, shape = shape)
     val transition = rememberInfiniteTransition(label = "shimmer")
     val translateAnim by transition.animateFloat(
         initialValue = -600f,
@@ -57,7 +62,6 @@ fun Modifier.shimmerBackground(shape: Shape = RectangleShape): Modifier {
         ),
         label = "shimmer_translate"
     )
-    val base = MaterialTheme.colorScheme.surfaceVariant
     val highlight = MaterialTheme.colorScheme.surface
     val brush = Brush.linearGradient(
         colors = listOf(base, highlight, base),

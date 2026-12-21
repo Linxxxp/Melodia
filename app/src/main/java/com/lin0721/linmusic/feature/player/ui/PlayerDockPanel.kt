@@ -9,11 +9,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import com.lin0721.linmusic.core.player.NowPlaying
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaNavigationBarConsumed
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaStatusBarConsumed
+import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
+import com.lin0721.linmusic.core.ui.theme.UiMotion
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 
 // Expanded 断点下的播放器展开态：默认铺在固定宽度的常驻侧栏卡片里与内容区左右并排，
@@ -58,6 +62,12 @@ fun PlayerDockPanel(
     }
 
     // 宽度由外层容器决定（侧栏宽或全屏宽）；侧栏态内容列按侧栏宽度排版，全屏排版的切换由 FullPlayerScreen 按铺开进度处理
+    // 面板收起 / 被浮层遮挡时它仍然保留在组合里，此时把子树动画一并关掉：
+    // 歌词、封面、动态背景等过渡在看不见的时候不再逐帧跑，重新可见时自动恢复
+    val outerMotion = LocalUiMotion.current
+    val scopedMotion = remember(outerMotion) { UiMotion(outerMotion.enabled) }
+    val scopedMotionEnabled = outerMotion.enabled && isPlayerVisible
+    SideEffect { scopedMotion.enabled = scopedMotionEnabled }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -65,7 +75,8 @@ fun PlayerDockPanel(
     ) {
         CompositionLocalProvider(
             LocalMelodiaStatusBarConsumed provides true,
-            LocalMelodiaNavigationBarConsumed provides !edgeToEdgeCards
+            LocalMelodiaNavigationBarConsumed provides !edgeToEdgeCards,
+            LocalUiMotion provides scopedMotion
         ) {
             FullPlayerScreen(
                 currentTrack = currentTrack,
