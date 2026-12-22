@@ -114,6 +114,7 @@ import com.lin0721.linmusic.core.ui.theme.extractBackdropPaletteFromUrl
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.melodiaStatusBarTopPadding
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaOrientationClass
+import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.player.PlaySource
 import com.lin0721.linmusic.core.player.PlaybackController
@@ -131,8 +132,8 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-// 侧栏 ↔ 全屏两套排版的交叉淡化区间。两段必须重叠：否则在切换点上两套都接近全透明，
-// 会露出一两帧背景，看起来就是闪白/闪黑
+// 插件宽屏布局与竖排的交叉淡化区间（宿主排版已改成单列 + 歌词栏宽度动画，不再交叉淡化）。
+// 两段必须重叠：否则在切换点上两套都接近全透明，会露出一两帧背景，看起来就是闪白/闪黑
 private const val WideCrossfadeStart = 0.45f
 private const val WideCrossfadeEnd = 0.75f
 
@@ -807,13 +808,38 @@ private fun FullPlayerScreenContent(
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
     val fullscreenProgress: () -> Float = { sidebarFullscreenProgress?.invoke()?.coerceIn(0f, 1f) ?: 0f }
     val canUseWideLayout = sidebarFullscreenProgress != null && isLandscape && fullscreenContentWidth.isSpecified
-    val showColumnLayout by remember(canUseWideLayout) {
-        derivedStateOf { !canUseWideLayout || fullscreenProgress() < WideCrossfadeEnd }
+    // 插件宽屏布局自带左栏或左右分栏比例，没法折进宿主的单列结构，仍按铺开进度与竖排交叉淡化
+    val usePluginWideLayout = canUseWideLayout && pluginWideLayout != null &&
+        (!pluginWideLayout.hostContent || pluginWideLayout.frame.split != null)
+    // 宿主横屏：左列（停靠竖排那一套）常驻，右侧歌词栏宽度随面板铺开增长，停靠态为 0。
+    // 侧栏 ↔ 全屏因此只剩一个宽度动画，没有两套左列并存的过渡帧
+    val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
+    val showColumnLayout by remember(usePluginWideLayout) {
+        derivedStateOf { !usePluginWideLayout || fullscreenProgress() < WideCrossfadeEnd }
     }
-    val showWideLayout by remember(canUseWideLayout) {
-        derivedStateOf { canUseWideLayout && fullscreenProgress() > WideCrossfadeStart }
+    val showWideLayout by remember(usePluginWideLayout) {
+        derivedStateOf { usePluginWideLayout && fullscreenProgress() > WideCrossfadeStart }
     }
     val allowMvBackground = showColumnLayout && !canUseWideLayout && pluginFullLayout == null
+    // 歌词栏宽度只在布局阶段写入，组合里读的是「是否够宽」的布尔量，铺开动画期间不会逐帧重组
+    var lyricsPaneWidthPx by remember { mutableFloatStateOf(0f) }
+    val lyricsPaneMinWidthPx = with(density) { HostLyricsPaneMinWidth.roundToPx() }
+    val showHostLyricsPane by remember(hostWideLyrics, lyricsPaneMinWidthPx) {
+        derivedStateOf { hostWideLyrics && lyricsPaneWidthPx >= lyricsPaneMinWidthPx }
+    }
+    // 铺开到位后才做歌词行定位：宽度还在变化时定位结果会被下一次测量推翻
+    val hostLyricsSettled by remember(hostWideLyrics) {
+        derivedStateOf { !hostWideLyrics || fullscreenProgress() >= 0.999f }
+    }
+    // 左列宽度与 MelodiaApp 的铺开宽度同一算式（面板宽与 sm 各自取整后相加）：停靠态容器宽度与左列宽度
+    // 逐像素相等，铺开时左列不跟着变宽，多出来的宽度全部给歌词栏
+    val dockColumnWidth = rememberMelodiaPlayerPanelWidth()
+    val hostColumnOuterWidth = with(density) {
+        (dockColumnWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()).toDp()
+    }
+    val hostLyricsGap = remember(fullscreenContentWidth) {
+        if (fullscreenContentWidth.isSpecified) hostLyricsPaneGap(fullscreenContentWidth) else 0.dp
+    }
     var isMvReady by remember { mutableStateOf(false) }
     LaunchedEffect(allowMvBackground, mvBackgroundEnabled, mvUrl) {
         if (!allowMvBackground || !mvBackgroundEnabled || mvUrl.isNullOrBlank()) {
@@ -1112,23 +1138,80 @@ private fun FullPlayerScreenContent(
             )
         }
 
-        // 竖排列表：手机、侧栏与竖屏全屏。横屏铺开时贴面板停靠侧固定不动、随进度淡出，让位给宽屏两栏
+        // 竖排列表：手机、竖屏全屏、插件排版的停靠态，以及宿主横屏的左列。
+        // 宿主横屏时它常驻在面板停靠的一侧，右侧歌词栏宽度随面板铺开增长（停靠态为 0），
+        // 侧栏 ↔ 全屏只剩一个宽度动画，不再有另一份左列与它交叉淡化
         if (showColumnLayout) {
             val viewportCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { viewportCoordsState.value = it }
-                    .graphicsLayer {
-                        val crossfade = if (canUseWideLayout) {
-                            ((WideCrossfadeEnd - fullscreenProgress()) / (WideCrossfadeEnd - WideCrossfadeStart))
-                                .coerceIn(0f, 1f)
-                        } else {
-                            1f
+            val hostLyricsPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                HostWideLyricsPane(
+                    lyrics = songDetailState.lyrics,
+                    isLyricsLoading = songDetailState.isLyricsLoading,
+                    currentLyricIndex = currentLyricIndex,
+                    activeLyricIndices = activeLyricIndices,
+                    // 直接铺在页面上，浅色下未唱到的行改用三级文字色
+                    highlightColor = if (MelodiaColors.IsDark) colors.textHighlight else MelodiaColors.TextTertiary,
+                    lyricColors = rememberPluginLyricColors(lyricsCoverColors),
+                    currentPositionProvider = lyricPositionProvider,
+                    isPlaying = isPlaying,
+                    onLyricClick = { line -> viewModel.seekToTime(line.timeMs) },
+                    onSeek = viewModel::seekToTime,
+                    onLyricsVisibleChange = { isWideLyricsVisible = it },
+                    infoCards = {
+                        fullPlayerInfoGrid(
+                            songState = songDetailState,
+                            colors = colors,
+                            commentsState = commentsState,
+                            cardLayout = cardLayout,
+                            cardEntries = cardEntries,
+                            onCommentsClick = { showCommentsSheet = true },
+                            onRetryComments = viewModel::retryComments,
+                            onFollowArtistClick = { artistId -> viewModel.toggleArtistFollow(artistId) },
+                            onArtistClick = cardArtistClick,
+                            onAlbumClick = cardAlbumClick,
+                            onSelectArtist = { index -> viewModel.selectArtist(index) },
+                            onEditCardsClick = { showCardEditorSheet = true }
+                        )
+                    },
+                    visible = showHostLyricsPane,
+                    settled = hostLyricsSettled,
+                    lyricsStyle = rememberPluginLyricsStyle(),
+                    lyricsPadding = pluginWideLayout?.frame?.lyricsPadding,
+                    lyricsMaxWidth = pluginWideLayout?.frame?.lyricsMaxWidth,
+                    showCards = showInfoCards,
+                    controlsAtStart = isPanelAtStart,
+                    gap = hostLyricsGap,
+                    onWidthChanged = { lyricsPaneWidthPx = it },
+                    modifier = paneModifier
+                )
+            }
+            Row(modifier = Modifier.fillMaxSize()) {
+                // 面板停在右侧时歌词栏在左、播控列贴右，反之亦然
+                if (hostWideLyrics && !isPanelAtStart) {
+                    hostLyricsPane(Modifier.weight(1f))
+                }
+                BoxWithConstraints(
+                    modifier = Modifier
+                        // 宿主横屏左列固定为停靠卡片宽度：铺开时它不跟着变宽，多出来的宽度全部给歌词栏
+                        .then(
+                            if (hostWideLyrics) {
+                                Modifier.width(hostColumnOuterWidth).fillMaxHeight()
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
+                        )
+                        .onGloballyPositioned { viewportCoordsState.value = it }
+                        .graphicsLayer {
+                            // 插件宽屏布局仍与竖排交叉淡化；宿主单列常驻，不做任何透明度过渡
+                            val crossfade = if (usePluginWideLayout) {
+                                ((WideCrossfadeEnd - fullscreenProgress()) / (WideCrossfadeEnd - WideCrossfadeStart))
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                            alpha = crossfade * columnReflowAlpha.value
                         }
-                        alpha = crossfade * columnReflowAlpha.value
-                    }
-            ) {
+                ) {
                 // 列宽用左右内边距留出而不是收窄 LazyColumn 本身，否则两侧空白区不在可滚动范围内，
                 // 手指落在那里既滚不动列表也触发不了下拉收起
                 val columnMaxWidth = if (isColumnFullscreenWidth) fullscreenColumnMaxWidth else contentMaxWidth
@@ -1139,15 +1222,16 @@ private fun FullPlayerScreenContent(
                 }
                 // 宽屏铺开过程中竖排列表贴住面板停靠的一侧，不随卡片变宽而平移。
                 // 停靠态卡片比列宽多出一个 sm：两侧各留一半，左右边距才会一样宽；
-                // 铺开时靠面板那一侧保持这一半不动，多出来的宽度全给卡片内侧
+                // 铺开时靠面板那一侧保持这一半不动，多出来的宽度全给卡片内侧。
+                // 宿主横屏单列的左列宽度恒定，直接两侧均分即可
                 val dockedGutter = PlayerColumnMetrics.ColumnOuterGutter
                 val startInset = when {
-                    !canUseWideLayout -> sideSpace / 2
+                    !usePluginWideLayout -> sideSpace / 2
                     isPanelAtStart -> dockedGutter
                     else -> (sideSpace - dockedGutter).coerceAtLeast(0.dp)
                 }
                 val endInset = when {
-                    !canUseWideLayout -> sideSpace / 2
+                    !usePluginWideLayout -> sideSpace / 2
                     isPanelAtStart -> (sideSpace - dockedGutter).coerceAtLeast(0.dp)
                     else -> dockedGutter
                 }
@@ -1217,7 +1301,8 @@ private fun FullPlayerScreenContent(
                         start = startInset,
                         end = endInset,
                         top = melodiaStatusBarTopPadding(),
-                        bottom = (if (allCardsHidden || !showInfoCards) MelodiaSpacing.md else 80.dp) + melodiaNavigationBarBottomPadding()
+                        // 卡片改由歌词栏承载时左列没有后续内容，底部不必再留卡片的位置
+                        bottom = (if (allCardsHidden || !showInfoCards || showHostLyricsPane) MelodiaSpacing.md else 80.dp) + melodiaNavigationBarBottomPadding()
                     )
                 ) {
                     if (pluginFullLayout != null && !pluginFullLayout.hostContent && pluginParts != null) {
@@ -1321,7 +1406,8 @@ private fun FullPlayerScreenContent(
                         onActionsHeightChanged = { actionsHeightPx = it }
                     )
 
-                    if (showInfoCards) fullPlayerInfoSection(
+                    // 歌词栏够宽时卡片改由它承载（与全屏时一致）；停靠态歌词栏宽度为 0，卡片仍留在左列可滚动
+                    if (showInfoCards && !showHostLyricsPane) fullPlayerInfoSection(
                         songState = songDetailState,
                         colors = colors,
                         commentsState = commentsState,
@@ -1373,6 +1459,10 @@ private fun FullPlayerScreenContent(
                         }
                     )
                 )
+                }
+                if (hostWideLyrics && isPanelAtStart) {
+                    hostLyricsPane(Modifier.weight(1f))
+                }
             }
         }
 

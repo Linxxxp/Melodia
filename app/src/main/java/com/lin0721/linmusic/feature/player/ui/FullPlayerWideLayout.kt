@@ -57,6 +57,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -93,7 +94,9 @@ private val ColumnGap = 56.dp
 private val CompactColumnGap = 24.dp
 private val WideCompactThreshold = 760.dp
 private val WideComfortableThreshold = 1020.dp
-private val RightColumnEndPadding = 24.dp
+internal val RightColumnEndPadding = 24.dp
+// 宿主横屏单列排版：歌词栏窄于这个宽度时整栏不参与组合（停靠态该栏宽度为 0）
+internal val HostLyricsPaneMinWidth = 260.dp
 private val NoLyricsHeight = 56.dp
 
 // 手动滚动歌词松手后停留多久再回到当前行，与全屏歌词页一致
@@ -139,6 +142,11 @@ internal fun calculateWideLayoutMetrics(
         columnGap = columnGap
     )
 }
+
+// 宿主单列排版里歌词栏与左列的间距：按全屏最终宽度取一次，铺开动画期间保持不变，
+// 歌词栏只做宽度变化、不跟着间距一起重排
+internal fun hostLyricsPaneGap(totalWidth: Dp): Dp =
+    calculateWideLayoutMetrics(totalWidth, null).columnGap
 
 private const val WIDE_LYRICS_KEY = "wide_lyrics"
 private const val WIDE_BOTTOM_SPACER_KEY = "wide_bottom_spacer"
@@ -348,7 +356,9 @@ private fun WideRightColumn(
     lyricsPadding: LayoutLyricsPadding? = null,
     lyricsMaxWidth: Float? = null,
     showCards: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // 歌词栏宽度还在变化时为假：先不定位歌词行，等宽度稳定后再落到当前行
+    repositionEnabled: Boolean = true
 ) {
     val motion = LocalUiMotion.current
     val lyricsSettings = rememberLyricsDisplaySettings()
@@ -467,6 +477,7 @@ private fun WideRightColumn(
                             secondarySpacing = lyricsSettings.secondarySpacing,
                             advancedKaraokeEffect = lyricsSettings.karaokeAdvanced,
                             springScrollEnabled = lyricsSettings.springScroll,
+                            repositionEnabled = repositionEnabled,
                             isPlaying = isPlaying,
                             showSeekGuide = true,
                             userScrollEnabled = false,
@@ -537,6 +548,72 @@ private fun WideRightColumn(
                     Text(text = S.player.lyrics.backToLyrics, color = MelodiaColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
+        }
+    }
+}
+
+// 宿主横屏单列排版右侧的歌词栏：左列（停靠竖排那一套）常驻不动，这一栏的宽度完全由面板铺开程度决定，
+// 停靠态宽度为 0，铺开时随面板一起加宽，因此侧栏 ↔ 全屏只剩一个宽度动画，没有两套排版交叉淡化。
+// 栏宽不够一个可读宽度时整栏不组合（此时左列里仍带着信息卡片）；宽度还在变化时先不做歌词行定位，
+// 等宽度稳定（settled 翻转）后再落到当前行
+@Composable
+internal fun HostWideLyricsPane(
+    lyrics: List<LyricLine>,
+    isLyricsLoading: Boolean,
+    currentLyricIndex: Int,
+    activeLyricIndices: Set<Int>,
+    highlightColor: Color,
+    lyricColors: PluginLyricColors,
+    currentPositionProvider: () -> Long,
+    isPlaying: Boolean,
+    onLyricClick: (LyricLine) -> Unit,
+    onSeek: (Long) -> Unit,
+    onLyricsVisibleChange: (Boolean) -> Unit,
+    infoCards: LazyListScope.() -> Unit,
+    visible: Boolean,
+    settled: Boolean,
+    lyricsStyle: LayoutLyricsStyle?,
+    lyricsPadding: LayoutLyricsPadding?,
+    lyricsMaxWidth: Float?,
+    showCards: Boolean,
+    // 播控列在面板停靠一侧：间距留在靠近播控列的一边，外侧留白镜像
+    controlsAtStart: Boolean,
+    gap: Dp,
+    onWidthChanged: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            // 宽度只在布局阶段上报给宿主，宿主读的是「是否够宽」的布尔量，动画期间不会逐帧重组
+            .onSizeChanged { onWidthChanged(it.width.toFloat()) }
+    ) {
+        if (visible) {
+            WideRightColumn(
+                lyrics = lyrics,
+                isLyricsLoading = isLyricsLoading,
+                currentLyricIndex = currentLyricIndex,
+                activeLyricIndices = activeLyricIndices,
+                highlightColor = highlightColor,
+                lyricColors = lyricColors,
+                currentPositionProvider = currentPositionProvider,
+                isPlaying = isPlaying,
+                onLyricClick = onLyricClick,
+                onSeek = onSeek,
+                onLyricsVisibleChange = onLyricsVisibleChange,
+                infoCards = infoCards,
+                lyricsStyle = lyricsStyle,
+                lyricsPadding = lyricsPadding,
+                lyricsMaxWidth = lyricsMaxWidth,
+                showCards = showCards,
+                repositionEnabled = settled,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (controlsAtStart) gap else RightColumnEndPadding,
+                        end = if (controlsAtStart) RightColumnEndPadding else gap
+                    )
+            )
         }
     }
 }

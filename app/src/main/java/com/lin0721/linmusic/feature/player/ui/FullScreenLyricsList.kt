@@ -108,6 +108,9 @@ fun FullScreenLyricsList(
     secondarySpacing: Int = 6,
     advancedKaraokeEffect: Boolean = true,
     springScrollEnabled: Boolean = false,
+    // 排版宽度还在变化时为假（面板铺开过程中歌词栏正在加宽）：先不定位，
+    // 等宽度稳定后由本参数变化重新触发一次落位，避免定位结果被下一次测量推翻
+    repositionEnabled: Boolean = true,
     sungColor: Color? = null,
     harmonySungColor: Color? = null,
     harmonyUnsungColor: Color? = null,
@@ -192,8 +195,10 @@ fun FullScreenLyricsList(
         }
     }
 
-    LaunchedEffect(currentIndex, lyrics, isUserScrolling, viewportHeightPx, fontSize, secondaryMode, lineSpacing, secondarySpacing, centerFirstLine, topInsetPx, springScrollEnabled) {
+    LaunchedEffect(currentIndex, lyrics, isUserScrolling, viewportHeightPx, fontSize, secondaryMode, lineSpacing, secondarySpacing, centerFirstLine, topInsetPx, springScrollEnabled, repositionEnabled) {
         if (isUserScrolling || viewportHeightPx <= 0f) return@LaunchedEffect
+        // 宽度还在变化时行高与换行都没稳定，此时定位会被下一帧测量推翻，先不做
+        if (!repositionEnabled) return@LaunchedEffect
 
         val lyricsChanged = lyrics !== previousLyrics
         if (lyricsChanged) {
