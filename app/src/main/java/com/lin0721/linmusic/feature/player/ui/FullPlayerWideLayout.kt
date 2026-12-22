@@ -75,6 +75,7 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PillRadius
 import com.lin0721.linmusic.core.ui.theme.uiEnter
 import com.lin0721.linmusic.core.ui.theme.uiExit
+import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,6 +97,8 @@ private val NoLyricsHeight = 56.dp
 internal const val LYRICS_RESUME_DELAY_MS = 3000L
 private const val DEFAULT_LEFT_FRACTION = 0.4f
 private const val MAX_ADAPTIVE_LEFT_FRACTION = 0.48f
+// 宿主排版左栏最多占可用宽度的比例，更窄的窗口下按比例收缩，给歌词栏留出空间
+private const val MAX_HOST_LEFT_FRACTION = 0.5f
 private const val DEFAULT_LYRICS_MAX_WIDTH = 760f
 
 internal data class WideLayoutMetrics(
@@ -169,6 +172,9 @@ fun FullPlayerWideLayout(
     lyricsMaxWidth: Float? = null,
     showCards: Boolean = true
 ) {
+    // 左栏以侧栏停靠态那一列为基准：宽度、封面尺寸、歌曲信息排布、播放按钮大小与左右留白全部对齐停靠页，
+    // 不再按窗口比例另算一套（按比例算出来会窄一截，按钮和封面都比停靠页小一圈）
+    val dockColumnWidth = rememberMelodiaPlayerPanelWidth()
     Box(modifier = modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (showSourceBar) sourceBar(
@@ -183,12 +189,27 @@ fun FullPlayerWideLayout(
                 .padding(top = MelodiaSpacing.sm, bottom = MelodiaSpacing.md)
         ) {
             val layoutMetrics = calculateWideLayoutMetrics(maxWidth, leftFraction)
+            // 插件布局自带左右分栏比例，维持原有排版；宿主排版直接用停靠面板宽度，
+            // 只在极窄窗口下按比例收一收，保证歌词栏不被挤没
+            val hostColumnWidth = if (leftFraction == null) {
+                val available = (maxWidth - layoutMetrics.columnGap).coerceAtLeast(0.dp)
+                dockColumnWidth.coerceAtMost(available * MAX_HOST_LEFT_FRACTION)
+            } else {
+                null
+            }
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .weight(layoutMetrics.leftFraction)
+                        .then(
+                            if (hostColumnWidth != null) {
+                                Modifier.width(hostColumnWidth)
+                            } else {
+                                Modifier.weight(layoutMetrics.leftFraction)
+                            }
+                        )
                         .fillMaxHeight()
-                        .padding(start = layoutMetrics.leftStartPadding),
+                        // 停靠态左栏贴卡片边，边距由封面自身留白撑出，全屏沿用同一套，不再额外加起始内边距
+                        .padding(start = if (hostColumnWidth != null) 0.dp else layoutMetrics.leftStartPadding),
                     contentAlignment = Alignment.Center
                 ) {
                     if (pluginLeftColumn != null) {
@@ -198,8 +219,13 @@ fun FullPlayerWideLayout(
                     } else {
                         Column(
                             modifier = Modifier
-                                .widthIn(max = LeftColumnMaxWidth)
-                                .fillMaxSize(),
+                                .then(
+                                    if (hostColumnWidth != null) {
+                                        Modifier.fillMaxSize()
+                                    } else {
+                                        Modifier.widthIn(max = LeftColumnMaxWidth).fillMaxSize()
+                                    }
+                                ),
                             verticalArrangement = Arrangement.Center
                         ) {
                             // 封面取栏宽与扣掉控件后剩余高度中较小者，控件区始终完整可见
@@ -209,7 +235,18 @@ fun FullPlayerWideLayout(
                                     .fillMaxWidth(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                cover(Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true))
+                                cover(
+                                    Modifier
+                                        // 与停靠页封面同样的左右留白，封面方形边长因此与停靠态完全一致
+                                        .then(
+                                            if (hostColumnWidth != null) {
+                                                Modifier.padding(horizontal = MelodiaSpacing.lg)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                )
                             }
                             Spacer(modifier = Modifier.height(MelodiaSpacing.md))
                             playbackControls()
@@ -235,7 +272,7 @@ fun FullPlayerWideLayout(
                     lyricsMaxWidth = lyricsMaxWidth,
                     showCards = showCards,
                     modifier = Modifier
-                        .weight(1f - layoutMetrics.leftFraction)
+                        .weight(if (hostColumnWidth != null) 1f else 1f - layoutMetrics.leftFraction)
                         .fillMaxHeight()
                         .padding(end = RightColumnEndPadding)
                 )
