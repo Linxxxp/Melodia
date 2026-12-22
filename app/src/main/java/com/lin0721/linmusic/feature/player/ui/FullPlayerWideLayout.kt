@@ -94,8 +94,6 @@ private val WideCompactThreshold = 760.dp
 private val WideComfortableThreshold = 1020.dp
 private val RightColumnEndPadding = 24.dp
 private val NoLyricsHeight = 56.dp
-// 全屏左栏在停靠侧之外补的居中微调量：停靠态贴边、铺开后整块略微往里收，避免视觉重心偏在一边
-private val HostColumnCenterInset = 16.dp
 
 // 手动滚动歌词松手后停留多久再回到当前行，与全屏歌词页一致
 internal const val LYRICS_RESUME_DELAY_MS = 3000L
@@ -188,6 +186,9 @@ fun FullPlayerWideLayout(
         if (showSourceBar) sourceBar(
             Modifier
                 .fillMaxWidth()
+                // 与停靠竖排完全相同的横向留白：外部 gutter + 图标区左右 24，
+                // 收起/侧栏切换图标的 x 坐标两态一致（之前少了 gutter，全屏会偏左 4dp）
+                .padding(horizontal = PlayerColumnMetrics.ColumnOuterGutter)
                 .padding(horizontal = MelodiaSpacing.lg)
                 .padding(top = MelodiaSpacing.md)
         )
@@ -242,8 +243,8 @@ fun FullPlayerWideLayout(
                         )
                 )
             }
-            // 宿主排版在停靠侧补一段固定量做居中微调；插件排版沿用原有起始内边距
-            val hostCenterInset = if (hostColumnWidth != null) HostColumnCenterInset else 0.dp
+            // 宿主排版的外侧留白直接用停靠态的 gutter；插件排版沿用原有起始内边距
+            val hostGutter = if (hostColumnWidth != null) PlayerColumnMetrics.ColumnOuterGutter else 0.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 if (!controlsAtStart) {
                     lyricsPane()
@@ -253,15 +254,15 @@ fun FullPlayerWideLayout(
                     modifier = Modifier
                         .then(
                             if (hostColumnWidth != null) {
-                                Modifier.width(hostColumnWidth + hostCenterInset)
+                                Modifier.width(hostColumnWidth + hostGutter)
                             } else {
                                 Modifier.weight(layoutMetrics.leftFraction)
                             }
                         )
                         .fillMaxHeight()
                         .padding(
-                            start = if (controlsAtStart) columnInset + hostCenterInset else 0.dp,
-                            end = if (controlsAtStart) 0.dp else columnInset + hostCenterInset
+                            start = if (controlsAtStart) columnInset + hostGutter else 0.dp,
+                            end = if (controlsAtStart) 0.dp else columnInset + hostGutter
                         ),
                     contentAlignment = Alignment.Center
                 ) {

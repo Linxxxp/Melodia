@@ -64,6 +64,9 @@ private const val SEEK_STEP_MS = 10_000L
 // 播放页左栏（封面 + 播控）的唯一度量来源：侧栏停靠的竖排与铺开全屏的横排都从这里取值，
 // 列宽、左右留白、区块间距不再各写一套，两态逐项位置才能一一对上
 internal object PlayerColumnMetrics {
+    // 停靠卡片比列宽多出的宽度（MelodiaSpacing.sm）在两侧各分一半，这就是列内容与卡片边缘之间的距离：
+    // 停靠竖排的左右内边距、全屏左栏的外侧留白、两态顶栏图标的外侧留白都用它，保证 x 坐标一致
+    val ColumnOuterGutter = 4.dp
     // 播控区块（歌曲信息、歌词行、进度、按钮行、快捷操作）在组件自带留白之外的额外内缩
     val ControlBlockInset = 16.dp
     // 封面左右留白
