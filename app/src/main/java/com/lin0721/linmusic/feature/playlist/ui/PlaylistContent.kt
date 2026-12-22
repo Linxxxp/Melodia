@@ -310,7 +310,7 @@ fun PlaylistContent(
                             playlist            = playlist,
                             coverSize           = coverSize,
                             progressProvider    = { progress },
-                            statusBarHeight     = statusBarHeight,
+                            overlayHeight       = overlayHeight,
                             dominantColor       = dominantColor,
                             onColorCalculated   = { dominantColor = it },
                             onPlayAll              = onPlayAll,

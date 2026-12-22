@@ -80,7 +80,8 @@ fun PlaylistHeaderItem(
     playlist: PlaylistDetail,
     coverSize: Dp,
     progressProvider: () -> Float,
-    statusBarHeight: Dp,
+    // 顶部悬浮栏（状态栏 + 返回/操作栏）总高：头部第一行要整体避开它，避免被返回按钮压住
+    overlayHeight: Dp,
     dominantColor: Color,
     onColorCalculated: (Color) -> Unit,
     onPlayAll: () -> Unit,
@@ -157,7 +158,7 @@ fun PlaylistHeaderItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    top = statusBarHeight + MelodiaSpacing.sm,
+                    top = overlayHeight + MelodiaSpacing.xs,
                     start = MelodiaSpacing.md,
                     end = MelodiaSpacing.md,
                     bottom = MelodiaSpacing.xs
