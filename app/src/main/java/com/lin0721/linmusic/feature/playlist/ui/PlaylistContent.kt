@@ -65,8 +65,8 @@ import kotlin.math.max
 
 // TopBar 操作区高度（不含状态栏）
 private val TOP_BAR_HEIGHT = 56.dp
-// 封面固定尺寸
-private val COVER_MAX_SIZE = 260.dp
+// 头部封面尺寸：紧凑头部里与信息并排，不再独占上半屏
+private val COVER_MAX_SIZE = 96.dp
 
 // ────────────────────────────────────────────────────────────────────────────
 // 主内容：折叠状态计算 + 各区块装配

@@ -152,12 +152,17 @@ fun PlaylistHeaderItem(
             // 封面主色余弦平滑过渡到背景色，消除暗阶断层
             .background(Brush.smoothVerticalGradient(from = gradientTop, to = bgDark))
     ) {
-        // 封面：与操作区的返回键水平对齐
-        Box(
+        // 紧凑头部：封面与信息并排，高度按每日推荐页的顶部规范收住，不再让封面独占上半屏
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = statusBarHeight + MelodiaSpacing.md, bottom = MelodiaSpacing.md),
-            contentAlignment = Alignment.Center
+                .padding(
+                    top = statusBarHeight + MelodiaSpacing.sm,
+                    start = MelodiaSpacing.md,
+                    end = MelodiaSpacing.md,
+                    bottom = MelodiaSpacing.xs
+                ),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             val context = LocalContext.current
             val coverPreview = LocalCoverPreview.current
@@ -212,16 +217,17 @@ fun PlaylistHeaderItem(
                     LikedHeartCoverOverlay(coverSize)
                 }
             }
-        }
 
-        // 歌单信息与操作行：普通内容，随列表正常滚动划走，不做特殊处理
-        Column(modifier = Modifier.padding(horizontal = MelodiaSpacing.md)) {
+            Spacer(Modifier.width(MelodiaSpacing.md))
+
+            // 歌单信息与操作行：普通内容，随列表正常滚动划走，不做特殊处理
+            Column(modifier = Modifier.weight(1f)) {
                     Text(playlist.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.graphicsLayer {
                             alpha = 1f - ((progressProvider() - 0.4f) / 0.4f).coerceIn(0f, 1f)
                         })
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     if (playlist.id == -1L) {
                         Text(displayDateStr, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     } else if (playlist.id == -2L) {
@@ -268,7 +274,7 @@ fun PlaylistHeaderItem(
                                 text = description,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 onTextLayout = { textLayoutResult ->
                                     if (textLayoutResult.hasVisualOverflow) {
@@ -310,13 +316,14 @@ fun PlaylistHeaderItem(
                     val totalTrackCount = if (playlist.trackIds.isNotEmpty()) playlist.trackIds.size else playlist.tracks.size
                     Text(p.trackCountSummary(totalTrackCount, playCountFormatted), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                 }
+            }
 
                 if (playlist.id != -1L && playlist.id != -2L) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = MelodiaSpacing.sm, end = MelodiaSpacing.md)
-                            .padding(vertical = 14.dp),
+                            .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
