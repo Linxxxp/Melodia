@@ -1288,7 +1288,9 @@ private fun FullPlayerScreenContent(
                         onQualityClick = { showQualityDetailSheet = true },
                         showMiniLyric = showMiniLyric,
                         itemGap = animatedItemGap,
-                        fillGap = if (allCardsHidden) fillGap else null,
+                        // 卡片全部隐藏时的均分留白只在竖排单栏（手机）用；横屏面板另有全屏两栏，
+                        // 这里若继续撑开，停靠态与全屏态的区块 y 就来自两套分配方式，必然错位
+                        fillGap = if (allCardsHidden && !canUseWideLayout) fillGap else null,
                         fillTail = fillTail,
                         onCoverLongClick = onCoverLongClick,
                         onCoverClick = onCoverClick,
@@ -1450,7 +1452,9 @@ private fun FullPlayerScreenContent(
                 playbackControls = {
                     // 停靠竖排在小歌词隐藏时会把腾出的高度均分成区块间距（每处 sm），这里补等高留白，
                     // 保证「有小歌词 / 无小歌词」两种情况下两态纵向落点都一致
-                    val blockGap = if (showMiniLyric) 0.dp else PlayerColumnMetrics.BlockGap
+                    // 与停靠竖排同一个间距来源：直接取停靠用的 animatedItemGap（含小歌词显隐时的过渡），
+                    // 不再各自读常量，避免切换瞬间两态间距不同步
+                    val blockGap = if (showMiniLyric) 0.dp else animatedItemGap
                     Spacer(modifier = Modifier.height(blockGap))
                     SongInfo(
                         title = displayedTitle,
