@@ -142,6 +142,9 @@ fun FullScreenLyricsList(
     var springFrameTick by remember { mutableLongStateOf(0L) }
     var springAnimating by remember { mutableStateOf(false) }
     var previousLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
+    // 本次列表实例是否已经定位过：列表随排版切换而新建时，首次定位要瞬移到位，
+    // 否则会先停在第 0 行再一路滚到当前行；定位过之后用户滑动/切歌仍走原有动画
+    var lyricsPositioned by remember { mutableStateOf(false) }
 
     val resetSpring: () -> Unit = {
         val wasActive = springEngine.isActive || springAnimating
@@ -198,7 +201,11 @@ fun FullScreenLyricsList(
             resetSpring()
         }
 
-        val useSpringScroll = !lyricsChanged && springScrollEnabled
+        // 列表实例的第一次定位：直接落到当前行，不播滚动过程
+        val instantPosition = !lyricsPositioned
+        lyricsPositioned = true
+
+        val useSpringScroll = !lyricsChanged && springScrollEnabled && !instantPosition
 
         // 新歌前奏或歌词重载时当前行尚未开始：回到顶部，否则列表停在上一首的滚动位置
         if (currentIndex < 0) {
@@ -208,7 +215,8 @@ fun FullScreenLyricsList(
                     lazyListState.springScrollToCentreClassic(
                         targetIndex = 0,
                         desiredOffsetPx = desiredOffsetPx,
-                        fallbackScrollOffsetPx = 0
+                        fallbackScrollOffsetPx = 0,
+                        animate = !instantPosition
                     )
                 } else {
                     lazyListState.springShiftScroll(
@@ -237,7 +245,8 @@ fun FullScreenLyricsList(
             if (!useSpringScroll) {
                 lazyListState.springScrollToCentre(
                     targetIndex = currentIndex,
-                    viewportHeightPx = viewportHeightPx
+                    viewportHeightPx = viewportHeightPx,
+                    animate = !instantPosition
                 )
             } else {
                 lazyListState.springShiftScroll(
@@ -254,7 +263,8 @@ fun FullScreenLyricsList(
                     fallbackScroll = {
                         lazyListState.springScrollToCentre(
                             targetIndex = currentIndex,
-                            viewportHeightPx = viewportHeightPx
+                            viewportHeightPx = viewportHeightPx,
+                            animate = !instantPosition
                         )
                     }
                 )
@@ -288,7 +298,8 @@ fun FullScreenLyricsList(
             lazyListState.springScrollToCentreClassic(
                 targetIndex = targetIndex,
                 desiredOffsetPx = desiredOffsetPx,
-                fallbackScrollOffsetPx = fallbackScrollOffsetPx
+                fallbackScrollOffsetPx = fallbackScrollOffsetPx,
+                animate = !instantPosition
             )
         } else {
             lazyListState.springShiftScroll(
@@ -303,7 +314,8 @@ fun FullScreenLyricsList(
                     lazyListState.springScrollToCentreClassic(
                         targetIndex = targetIndex,
                         desiredOffsetPx = desiredOffsetPx,
-                        fallbackScrollOffsetPx = fallbackScrollOffsetPx
+                        fallbackScrollOffsetPx = fallbackScrollOffsetPx,
+                        animate = !instantPosition
                     )
                 }
             )
@@ -595,7 +607,8 @@ private suspend fun LazyListState.springScrollToCentre(
     targetIndex: Int,
     viewportHeightPx: Float,
     dampingRatio: Float = Spring.DampingRatioNoBouncy,
-    stiffness: Float = 260f
+    stiffness: Float = 260f,
+    animate: Boolean = true
 ) {
     if (layoutInfo.totalItemsCount == 0 || targetIndex !in 0 until layoutInfo.totalItemsCount) return
     if (viewportHeightPx <= 0f) return
@@ -620,6 +633,11 @@ private suspend fun LazyListState.springScrollToCentre(
         val deltaToScroll = itemCenter - actualCenter
 
         if (kotlin.math.abs(deltaToScroll) > 0.5f) {
+            // 首次进入播放页时就地归位，不播弹簧动画
+            if (!animate) {
+                scroll { scrollBy(deltaToScroll) }
+                return
+            }
             var previousValue = 0f
             val anim = Animatable(0f)
             val springSpec = spring<Float>(
@@ -646,7 +664,8 @@ private suspend fun LazyListState.springScrollToCentreClassic(
     desiredOffsetPx: Int,
     fallbackScrollOffsetPx: Int,
     dampingRatio: Float = 0.82f,
-    stiffness: Float = 360f
+    stiffness: Float = 360f,
+    animate: Boolean = true
 ) {
     val layoutInfo = this.layoutInfo
     val visibleItem = layoutInfo.visibleItemsInfo.find { it.index == targetIndex }
@@ -656,6 +675,11 @@ private suspend fun LazyListState.springScrollToCentreClassic(
         val deltaToScroll = (currentOffset - desiredOffsetPx).toFloat()
 
         if (kotlin.math.abs(deltaToScroll) > 1f) {
+            // 首次进入播放页时就地归位，不播弹簧动画
+            if (!animate) {
+                scroll { scrollBy(deltaToScroll) }
+                return
+            }
             var previousValue = 0f
             val anim = Animatable(0f)
             val springSpec = spring<Float>(
@@ -676,6 +700,11 @@ private suspend fun LazyListState.springScrollToCentreClassic(
         }
     }
 
+    // 目标行不在可见区：首次进入直接瞬移到位，其余情况才做滚动动画
+    if (visibleItem == null && !animate) {
+        scrollToItem(index = targetIndex.coerceIn(0, layoutInfo.totalItemsCount - 1), scrollOffset = -desiredOffsetPx)
+        return
+    }
     this.animateScrollToItem(index = targetIndex, scrollOffset = fallbackScrollOffsetPx)
 }
 

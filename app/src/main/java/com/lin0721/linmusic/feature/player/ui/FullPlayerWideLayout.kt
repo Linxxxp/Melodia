@@ -271,7 +271,7 @@ private fun WideRightColumn(
 
     val scope = rememberCoroutineScope()
     val columnState = rememberLazyListState()
-    val lyricsListState = rememberLazyListState()
+    val lyricsListState = rememberLazyListState(initialFirstVisibleItemIndex = currentLyricIndex.coerceAtLeast(0))
     val lyricsFling = ScrollableDefaults.flingBehavior()
     var lyricsViewportPx by remember { mutableFloatStateOf(0f) }
     var isUserScrollingLyrics by remember { mutableStateOf(false) }
