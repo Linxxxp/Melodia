@@ -163,6 +163,8 @@ fun FullPlayerWideLayout(
     // 插件布局：替换左栏的封面与播放控件，leftFraction 为左栏宽度占比
     pluginLeftColumn: (@Composable () -> Unit)? = null,
     leftFraction: Float? = null,
+    // 停靠竖排为了把首屏塞进视口而对封面做的额外内缩；全屏左栏沿用同一值，两态封面边长因此完全一致
+    coverExtraInset: Dp = 0.dp,
     // 插件去掉宿主顶栏时为假；overlay 在整页左上角补收起按钮等
     showSourceBar: Boolean = true,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
@@ -237,10 +239,13 @@ fun FullPlayerWideLayout(
                             ) {
                                 cover(
                                     Modifier
-                                        // 与停靠页封面同样的左右留白，封面方形边长因此与停靠态完全一致
+                                        // 与停靠页封面同样的左右留白（含停靠态因视口高度产生的额外内缩），
+                                        // 封面方形边长因此与停靠态完全一致；高度不够时才由比例约束再缩
                                         .then(
                                             if (hostColumnWidth != null) {
-                                                Modifier.padding(horizontal = MelodiaSpacing.lg)
+                                                Modifier.padding(
+                                                    horizontal = MelodiaSpacing.lg + coverExtraInset
+                                                )
                                             } else {
                                                 Modifier
                                             }
@@ -249,7 +254,13 @@ fun FullPlayerWideLayout(
                                 )
                             }
                             Spacer(modifier = Modifier.height(MelodiaSpacing.md))
-                            playbackControls()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = PlayerControlBlockExtraInset)
+                            ) {
+                                playbackControls()
+                            }
                         }
                     }
                 }

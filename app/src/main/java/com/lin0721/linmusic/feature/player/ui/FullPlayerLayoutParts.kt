@@ -60,6 +60,10 @@ import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerState
 
 private const val SEEK_STEP_MS = 10_000L
 
+// 播放控制区（歌曲信息、歌词行、进度、播放按钮、快捷操作）在组件自带左右留白之外的额外内缩。
+// 侧栏停靠的竖排与铺开全屏的横排两套排版共用同一个值，保证两种状态整块宽度与居中对齐一致
+internal val PlayerControlBlockExtraInset = 16.dp
+
 // 全屏与宽屏播放页的插件布局：把布局节点映射到已有组件，状态与回调都来自 FullPlayerScreen
 class FullPlayerLayoutParts(
     val title: String,

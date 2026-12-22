@@ -10,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -188,7 +189,12 @@ fun LazyListScope.fullPlayerPlaybackSection(
     fillGapItem(1)
 
     item(key = "song_info") {
-        Box(modifier = Modifier.fillMaxWidth().onSizeChanged { onSongInfoHeightChanged(it.height) }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PlayerControlBlockExtraInset)
+                .onSizeChanged { onSongInfoHeightChanged(it.height) }
+        ) {
             SongInfo(
                 title = title,
                 artist = artist,
@@ -206,7 +212,12 @@ fun LazyListScope.fullPlayerPlaybackSection(
     }
 
     item(key = "mini_lyric") {
-        Box(modifier = Modifier.fillMaxWidth().onSizeChanged { onMiniLyricHeightChanged(it.height) }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PlayerControlBlockExtraInset)
+                .onSizeChanged { onMiniLyricHeightChanged(it.height) }
+        ) {
             AnimatedVisibility(
                 visible = showMiniLyric,
                 enter = expandVertically(
@@ -237,7 +248,12 @@ fun LazyListScope.fullPlayerPlaybackSection(
     item(key = "progress") {
         // 播放器尚未拿到时长时退回歌曲详情里的时长
         val displayDuration = if (duration > 0L) duration else (songState.songDetail?.dt ?: 0L)
-        Box(modifier = Modifier.fillMaxWidth().onSizeChanged { onProgressHeightChanged(it.height) }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PlayerControlBlockExtraInset)
+                .onSizeChanged { onProgressHeightChanged(it.height) }
+        ) {
             ProgressSection(
                 currentPositionProvider = currentPositionProvider,
                 duration = displayDuration,
@@ -251,7 +267,12 @@ fun LazyListScope.fullPlayerPlaybackSection(
 
     item(key = "controls") {
         val displayDuration = if (duration > 0L) duration else (songState.songDetail?.dt ?: 0L)
-        Box(modifier = Modifier.fillMaxWidth().onSizeChanged { onControlsHeightChanged(it.height) }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PlayerControlBlockExtraInset)
+                .onSizeChanged { onControlsHeightChanged(it.height) }
+        ) {
             PlaybackControls(
                 isPlaying = playWhenReady,
                 onTogglePlay = onTogglePlay,
@@ -285,7 +306,12 @@ fun LazyListScope.fullPlayerPlaybackSection(
     fillGapItem(4)
 
     item(key = "actions") {
-        Box(modifier = Modifier.fillMaxWidth().onSizeChanged { onActionsHeightChanged(it.height) }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PlayerControlBlockExtraInset)
+                .onSizeChanged { onActionsHeightChanged(it.height) }
+        ) {
             ActionButtons(
                 onOutputDeviceClick = onOutputDeviceClick,
                 onQueueClick = onQueueClick,

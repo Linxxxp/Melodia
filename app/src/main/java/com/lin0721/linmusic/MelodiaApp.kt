@@ -529,6 +529,9 @@ fun MelodiaApp() {
                 PanelRiseIntent.ResetOffPanel -> {
                     riseBackPhase = PanelBackPhase.Idle
                     isPanelFullscreen = false
+                    // 离开 Expanded 断点（DPI/分辨率/方向变化）时，若播放页正展开，就地交给全屏播放页接管。
+                    // 必须先判断再清状态：迁移逻辑与这里在同一帧竞争，清早一步播放页就会掉回收起态
+                    if (isPanelExpanded) playerSheet.openImmediately()
                     isPanelExpanded = false
                     isPanelDocked = false
                     panelRise.snapTo(0f)

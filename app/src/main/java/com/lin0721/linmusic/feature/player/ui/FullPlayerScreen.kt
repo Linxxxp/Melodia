@@ -1124,16 +1124,19 @@ private fun FullPlayerScreenContent(
                 } else {
                     0.dp
                 }
-                // 宽屏铺开过程中竖排列表贴住面板停靠的一侧，不随卡片变宽而平移
+                // 宽屏铺开过程中竖排列表贴住面板停靠的一侧，不随卡片变宽而平移。
+                // 停靠态卡片比列宽多出一个 sm：两侧各留一半，左右边距才会一样宽；
+                // 铺开时靠面板那一侧保持这一半不动，多出来的宽度全给卡片内侧
+                val dockedGutter = MelodiaSpacing.sm / 2
                 val startInset = when {
                     !canUseWideLayout -> sideSpace / 2
-                    isPanelAtStart -> 0.dp
-                    else -> sideSpace
+                    isPanelAtStart -> dockedGutter
+                    else -> (sideSpace - dockedGutter).coerceAtLeast(0.dp)
                 }
                 val endInset = when {
                     !canUseWideLayout -> sideSpace / 2
-                    isPanelAtStart -> sideSpace
-                    else -> 0.dp
+                    isPanelAtStart -> (sideSpace - dockedGutter).coerceAtLeast(0.dp)
+                    else -> dockedGutter
                 }
                 var sourceBarHeightPx by remember { mutableIntStateOf(0) }
                 var songInfoHeightPx by remember { mutableIntStateOf(0) }
@@ -1397,6 +1400,7 @@ private fun FullPlayerScreenContent(
                 lyricsPadding = pluginWideLayout?.frame?.lyricsPadding,
                 lyricsMaxWidth = pluginWideLayout?.frame?.lyricsMaxWidth,
                 showCards = !(pluginWideLayout?.extendedApi == true && pluginWideLayout.frame.cards == false),
+                coverExtraInset = coverExtraInset,
                 sourceBar = { barModifier ->
                     FullPlayerSourceBar(
                         playContext = playContext,
