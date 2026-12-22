@@ -58,6 +58,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -207,10 +208,6 @@ fun FullPlayerWideLayout(
             } else {
                 null
             }
-            // 与停靠竖排封面完全同一个边长：列宽扣掉两侧留白（常规留白 + 停靠态因视口高度产生的内缩）
-            val hostCoverEdge = hostColumnWidth?.let { width ->
-                PlayerColumnMetrics.coverEdge(width, coverExtraInset)
-            }
             // 播控列放在面板停靠的一侧：面板停在右侧时播控列也在右侧、歌词在左。
             // 展开/收回时内容不再从一侧横跳到另一侧，视觉重心与停靠态一致
             val controlsAtStart = LocalMelodiaPlayerPanelAtStart.current
@@ -243,7 +240,12 @@ fun FullPlayerWideLayout(
                         )
                 )
             }
-            // 宿主排版的外侧留白直接用停靠态的 gutter；插件排版沿用原有起始内边距
+            // 宿主排版按停靠卡片的像素算式取列宽：面板宽与 sm 各自取整后相加得到与停靠卡片同宽的 px，
+            // 再两侧各留 gutter，内容宽度与停靠态逐像素相同（直接用 448dp 一次取整在小数密度下会差 1px）
+            val density = LocalDensity.current
+            val hostColumnOuterWidth = with(density) {
+                (dockColumnWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()).toDp()
+            }
             val hostGutter = if (hostColumnWidth != null) PlayerColumnMetrics.ColumnOuterGutter else 0.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 if (!controlsAtStart) {
@@ -254,15 +256,15 @@ fun FullPlayerWideLayout(
                     modifier = Modifier
                         .then(
                             if (hostColumnWidth != null) {
-                                Modifier.width(hostColumnWidth + hostGutter)
+                                Modifier.width(hostColumnOuterWidth)
                             } else {
                                 Modifier.weight(layoutMetrics.leftFraction)
                             }
                         )
                         .fillMaxHeight()
                         .padding(
-                            start = if (controlsAtStart) columnInset + hostGutter else 0.dp,
-                            end = if (controlsAtStart) 0.dp else columnInset + hostGutter
+                            start = if (hostColumnWidth != null) hostGutter else if (controlsAtStart) columnInset else 0.dp,
+                            end = if (hostColumnWidth != null) hostGutter else if (controlsAtStart) 0.dp else columnInset
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -270,7 +272,7 @@ fun FullPlayerWideLayout(
                         Box(modifier = Modifier.widthIn(max = LeftColumnMaxWidth).fillMaxSize()) {
                             pluginLeftColumn()
                         }
-                    } else if (hostCoverEdge != null) {
+                    } else if (hostColumnWidth != null) {
                         // 与停靠竖排完全相同的纵向链路：顶部 44 留白 → 方形封面 → 8 留白 → 歌曲信息/歌词行/进度/按钮/快捷操作，
                         // 因此两态的封面上沿、信息区、进度条、按钮行纵向落点对得上
                         Column(
@@ -278,7 +280,17 @@ fun FullPlayerWideLayout(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverTopGap))
-                            cover(Modifier.size(hostCoverEdge))
+                            // 封面走与停靠态完全一致的修饰符链：fillMaxWidth → 左右留白 → 1:1，
+                            // 边长由同一组 px 取整得出（不要改用 size(dp)，两者在小数密度下会差 1px）；
+                            // 左右留白也给投影留出了 24dp 的边距，横向投影不会被父边界切掉
+                            cover(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = PlayerColumnMetrics.CoverSidePadding + coverExtraInset
+                                    )
+                                    .aspectRatio(1f)
+                            )
                             Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverBottomGap))
                             Column(
                                 modifier = Modifier
