@@ -1429,7 +1429,7 @@ private fun FullPlayerScreenContent(
                         modifier = barModifier
                     )
                 },
-                cover = { coverModifier ->
+                cover = { coverModifier, coverPadding ->
                     SwipeToSkipCover(
                         coverUrl = coverUrl,
                         previousCoverUrl = previousCoverUrl,
@@ -1442,6 +1442,7 @@ private fun FullPlayerScreenContent(
                         contentScale = ContentScale.Crop,
                         shape = RoundedCornerShape(RadiusCompact),
                         elevation = PlayerColumnMetrics.CoverElevation,
+                        contentPadding = coverPadding,
                         modifier = coverModifier,
                         onCancelPending = viewModel.playerManager::cancelPendingSkip,
                         queueTarget = swipeQueueTarget,

@@ -148,7 +148,9 @@ private const val WIDE_BOTTOM_SPACER_KEY = "wide_bottom_spacer"
 @Composable
 fun FullPlayerWideLayout(
     sourceBar: @Composable (Modifier) -> Unit,
-    cover: @Composable (Modifier) -> Unit,
+    // 第二个参数是封面左右留白：交给共享组件内部的 contentPadding，
+    // 两态的「留白 → 1:1 → 投影 → clip(shape)」修饰符顺序因此逐字相同
+    cover: @Composable (Modifier, Dp) -> Unit,
     playbackControls: @Composable ColumnScope.() -> Unit,
     lyrics: List<LyricLine>,
     isLyricsLoading: Boolean,
@@ -280,16 +282,12 @@ fun FullPlayerWideLayout(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverTopGap))
-                            // 封面走与停靠态完全一致的修饰符链：fillMaxWidth → 左右留白 → 1:1，
-                            // 边长由同一组 px 取整得出（不要改用 size(dp)，两者在小数密度下会差 1px）；
-                            // 左右留白也给投影留出了 24dp 的边距，横向投影不会被父边界切掉
+                            // 封面走与停靠态完全一致的修饰符链：左右留白作为组件的 contentPadding 传入，
+                            // 组件内部依次是 padding → 1:1 → shadow(clip=false) → clip(shape)，
+                            // 与停靠态逐字相同，投影节点与裁剪顺序不再有差别
                             cover(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        horizontal = PlayerColumnMetrics.CoverSidePadding + coverExtraInset
-                                    )
-                                    .aspectRatio(1f)
+                                Modifier.fillMaxWidth(),
+                                PlayerColumnMetrics.CoverSidePadding + coverExtraInset
                             )
                             Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverBottomGap))
                             Column(
@@ -314,7 +312,7 @@ fun FullPlayerWideLayout(
                                     .fillMaxWidth(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                cover(Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true))
+                                cover(Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true), 0.dp)
                             }
                             Spacer(modifier = Modifier.height(MelodiaSpacing.md))
                             playbackControls()
