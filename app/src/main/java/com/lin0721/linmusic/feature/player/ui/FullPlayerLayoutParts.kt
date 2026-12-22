@@ -60,10 +60,6 @@ import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerState
 
 private const val SEEK_STEP_MS = 10_000L
 
-// 「封面 + 播放控制」这一列的目标宽度上限：侧栏停靠的竖排与铺开全屏的横排两套排版共用同一规范，
-// 窄屏时仍按可用宽度收缩，不做拉伸
-internal val PlayerControlColumnMaxWidth = 420.dp
-
 // 全屏与宽屏播放页的插件布局：把布局节点映射到已有组件，状态与回调都来自 FullPlayerScreen
 class FullPlayerLayoutParts(
     val title: String,
