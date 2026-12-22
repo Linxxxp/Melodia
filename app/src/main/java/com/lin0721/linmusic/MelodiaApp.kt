@@ -188,8 +188,11 @@ import kotlin.math.roundToInt
 
 private val SidebarWidth = 310.dp
 
-// 播放面板生长起点的圆角，与 MiniPlayerCard（InfoCardRadius）一致，生长过程中圆角不再跳变
-private val PanelRiseStartRadius = 16.dp
+// 播放面板卡片圆角：比信息卡片 / 迷你条用的 16dp 再收一点，大屏上四角不至于过重
+private val PlayerPanelRadius = 12.dp
+
+// 播放面板生长起点的圆角，与最终圆角一致，生长过程中圆角不再跳变
+private val PanelRiseStartRadius = PlayerPanelRadius
 
 // 面板生长进度走到这个比例时完全不透明，此前与底下的迷你条交叉淡入
 private const val PanelRiseFadeFraction = 0.4f
@@ -1303,7 +1306,7 @@ fun MelodiaApp() {
             // 延伸时容器贴底而迷你条仍让出手势条；内容按卡片全高布局，只动画裁剪区域，避免 FullPlayerScreen 逐帧重排。
             // 全屏时朝内容区一侧推到满宽
             if ((isPanelShown || hasPanelBeenShown) && usePanel) {
-                val panelRadius = InfoCardRadius
+                val panelRadius = PlayerPanelRadius
                 val panelEdgeToEdge = tabletEdgeToEdgeCards
                 Box(
                     modifier = Modifier
