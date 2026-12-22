@@ -188,12 +188,6 @@ import kotlin.math.roundToInt
 
 private val SidebarWidth = 310.dp
 
-// 播放面板卡片圆角：比信息卡片 / 迷你条用的 16dp 略收，取 16 与 12 的中间值
-private val PlayerPanelRadius = 14.dp
-
-// 播放面板生长起点的圆角，与最终圆角一致，生长过程中圆角不再跳变
-private val PanelRiseStartRadius = PlayerPanelRadius
-
 // 面板生长进度走到这个比例时完全不透明，此前与底下的迷你条交叉淡入
 private const val PanelRiseFadeFraction = 0.4f
 
@@ -503,10 +497,6 @@ fun MelodiaApp() {
     val panelFullscreen = remember { Animatable(if (isPanelFullscreen) 1f else 0f) }
     var isLyricsFullScreen by rememberSaveable { mutableStateOf(false) }
     var isLyricsControlsVisible by rememberSaveable { mutableStateOf(true) }
-    // 面板让位 / 收回时内容区宽度是硬切的，这里用它做一次快速淡出淡入，避免首页整页瞬移；
-    // 重建/配置变化路径上动画是关的（UiMotion.enabled=false），届时直接停在全亮
-    val contentDockFade = remember { Animatable(1f) }
-    var contentDockFadePrimed by remember { mutableStateOf(false) }
 
     var riseBackPhase by remember { mutableStateOf(PanelBackPhase.Idle) }
     var riseBackProgress by remember { mutableFloatStateOf(0f) }
@@ -575,22 +565,6 @@ fun MelodiaApp() {
     LaunchedEffect(usePanel) {
         if (usePanel && playerSheet.isOpen) playerSheet.animateTo(false, 0f)
     }
-    // 内容区在面板让位/收回时会被瞬间改宽：先压到半透明再淡回全亮，用一次轻微的淡出淡入
-    // 代替硬切（模糊在车机 GPU 上代价高，这里只用成本最低的整体透明度）；
-    // 首帧（含重建恢复、配置变化）不播，避免和「恢复后不重放动画」的处理冲突
-    LaunchedEffect(isPanelDocked) {
-        if (!contentDockFadePrimed) {
-            contentDockFadePrimed = true
-            return@LaunchedEffect
-        }
-        if (!latestMotion.enabled) {
-            contentDockFade.snapTo(1f)
-            return@LaunchedEffect
-        }
-        contentDockFade.snapTo(0.3f)
-        contentDockFade.animateTo(1f, androidx.compose.animation.core.tween(durationMillis = 240))
-    }
-
     // 窗口形态（小窗 ↔ 宽屏）变化时把「正停在播放页」的现场在两种承载方式之间迁移：
     // 小窗的全屏播放页交给侧栏面板、面板交回全屏播放页。两种承载都是「已展开」的同一个现场，
     // 迁移必须就地接管：面板直接铺到位、全屏进度同步到位、播放页直接就位，
@@ -1142,7 +1116,6 @@ fun MelodiaApp() {
                 .fillMaxSize()
                 .onSizeChanged { contentLayerWidthDpValue = with(density) { it.width.toDp() }.value }
                 .graphicsLayer {
-                    alpha = contentDockFade.value
                     translationX = sidebar.offsetX
                     clip = true
                     shape = RoundedCornerShape((sidebar.progress * 32).dp)
@@ -1327,7 +1300,7 @@ fun MelodiaApp() {
             // 延伸时容器贴底而迷你条仍让出手势条；内容按卡片全高布局，只动画裁剪区域，避免 FullPlayerScreen 逐帧重排。
             // 全屏时朝内容区一侧推到满宽
             if ((isPanelShown || hasPanelBeenShown) && usePanel) {
-                val panelRadius = PlayerPanelRadius
+                val panelRadius = InfoCardRadius
                 val panelEdgeToEdge = tabletEdgeToEdgeCards
                 Box(
                     modifier = Modifier
@@ -1359,10 +1332,9 @@ fun MelodiaApp() {
                                 val miniBottomInset = if (panelEdgeToEdge) navigationBarBottom.toPx() else 0f
                                 val miniBottom = size.height - miniBottomInset - MelodiaSpacing.sm.toPx()
                                 val miniTop = miniBottom - ExpandedBottomBarHeight.toPx()
-                                val topRadius = PanelRiseStartRadius.toPx() +
-                                    (panelRadius.toPx() - PanelRiseStartRadius.toPx()) * progress
+                                val topRadius = panelRadius.toPx()
                                 val bottomRadius = if (panelEdgeToEdge) {
-                                    PanelRiseStartRadius.toPx() * (1f - progress)
+                                    panelRadius.toPx() * (1f - progress)
                                 } else {
                                     topRadius
                                 }
