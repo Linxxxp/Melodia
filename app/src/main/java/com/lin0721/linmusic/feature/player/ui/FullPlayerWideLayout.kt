@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.ChevronUp
 
-private val LeftColumnMaxWidth = 420.dp
+private val LeftColumnMaxWidth = PlayerControlColumnMaxWidth
 private val LeftColumnPreferredMinWidth = 336.dp
 private val LeftColumnStartPadding = 48.dp
 private val LeftColumnCompactStartPadding = 16.dp

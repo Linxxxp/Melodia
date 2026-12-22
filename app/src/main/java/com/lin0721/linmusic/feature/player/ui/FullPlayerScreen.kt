@@ -1118,7 +1118,14 @@ private fun FullPlayerScreenContent(
             ) {
                 // 列宽用左右内边距留出而不是收窄 LazyColumn 本身，否则两侧空白区不在可滚动范围内，
                 // 手指落在那里既滚不动列表也触发不了下拉收起
-                val columnMaxWidth = if (isColumnFullscreenWidth) fullscreenColumnMaxWidth else contentMaxWidth
+                // 停靠时的竖排列表按宽屏左栏同一上限收住，避免两条操作栏宽度不一致；竖屏全屏放宽的排版不受影响
+                val columnMaxWidth = if (isColumnFullscreenWidth) {
+                    fullscreenColumnMaxWidth
+                } else if (contentMaxWidth.isSpecified) {
+                    contentMaxWidth.coerceAtMost(PlayerControlColumnMaxWidth)
+                } else {
+                    contentMaxWidth
+                }
                 val sideSpace = if (columnMaxWidth.isSpecified) {
                     (maxWidth - columnMaxWidth).coerceAtLeast(0.dp)
                 } else {
