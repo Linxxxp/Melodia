@@ -190,10 +190,19 @@ fun FullPlayerScreen(
     }
     val immersiveActive = playerBackdrop || isDynamicCoverImmersive
     LightStatusBarIconsWhile(isPlayerOpen && immersiveActive && onToggleSidebarFullscreen == null)
+    // 打开播放页时各区块播一次入场；侧栏 ↔ 全屏排版互换会重建区块，这里置为 true 让它们直接落位，
+    // 避免收回/展开时封面等内容再自下而上弹一次
+    var skipItemEnter by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        skipItemEnter = true
+    }
     PlayerTintScope(
         immersiveBackdrop = playerBackdrop,
         progressProvider = { dynamicCoverProgress.value }
     ) {
+        CompositionLocalProvider(LocalFullPlayerSkipItemEnter provides skipItemEnter) {
         FullPlayerScreenContent(
             currentTrack = currentTrack,
             isPlaying = isPlaying,
@@ -226,6 +235,7 @@ fun FullPlayerScreen(
             dynamicCoverProgress = dynamicCoverProgress,
             outerIsDark = outerIsDark
         )
+        }
     }
 }
 
@@ -1448,6 +1458,16 @@ private fun FullPlayerScreenContent(
                         personalFmMode = personalFmMode,
                         onPersonalFmModeClick = { showPersonalFmModeSheet = true }
                     )
+                    // 与停靠竖排同一顺序的歌词行：两态区块高度一致，信息区/进度条/按钮行纵向落点才对得上
+                    if (showMiniLyric) {
+                        MiniLyricLine(
+                            lyrics = songDetailState.miniLyricLines,
+                            currentLyricIndex = currentLyricIndex,
+                            isPlaying = isPlaying,
+                            isLoading = songDetailState.isMiniLyricLoading,
+                            marquee = true
+                        )
+                    }
                     ProgressSection(
                         currentPositionProvider = currentPositionProvider,
                         duration = if (duration > 0L) duration else (songDetail?.dt ?: 0L),

@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -300,16 +301,21 @@ private fun FullPlayerInfoCard(
     }
 }
 
+// 播放页首次打开时才播各区块的入场动效：为 true 时区块直接落到最终位置。
+// 侧栏 ↔ 全屏排版互换（收回/展开）会重建这些区块，不能让它再自下而上弹一次
+val LocalFullPlayerSkipItemEnter = compositionLocalOf { false }
+
 // 全屏播放页各列表项的入场动效：淡入 + 轻微上移；同时用 animateItem() 让下方内容跟着平滑让位。
 // 卡片与大封面共用同一套动效，保持整页打开时的视觉节奏一致
 @Composable
 fun LazyItemScope.FullPlayerItemEnterAnimation(content: @Composable () -> Unit) {
-    val visibleState = remember { MutableTransitionState(false) }
-    visibleState.targetState = true
+    val skipEnter = LocalFullPlayerSkipItemEnter.current
+    val visibleState = remember { MutableTransitionState(skipEnter) }
+    if (!skipEnter) visibleState.targetState = true
     AnimatedVisibility(
         visibleState = visibleState,
         enter = fadeIn(uiTween(300)) + slideInVertically(uiTween(300)) { it / 6 },
-        modifier = if (LocalUiMotion.current.enabled) Modifier.animateItem() else Modifier
+        modifier = if (!skipEnter && LocalUiMotion.current.enabled) Modifier.animateItem() else Modifier
     ) {
         content()
     }

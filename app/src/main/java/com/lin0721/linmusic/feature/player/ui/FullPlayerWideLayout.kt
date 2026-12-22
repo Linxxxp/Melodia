@@ -92,6 +92,9 @@ private val WideCompactThreshold = 760.dp
 private val WideComfortableThreshold = 1020.dp
 private val RightColumnEndPadding = 24.dp
 private val NoLyricsHeight = 56.dp
+// 封面上方的固定留白，与 FullPlayerCoverArt 里封面区前的 Spacer 保持一致，
+// 保证停靠竖排与全屏左栏的封面上沿落在同一高度
+private val HostCoverTopGap = 44.dp
 
 // 手动滚动歌词松手后停留多久再回到当前行，与全屏歌词页一致
 internal const val LYRICS_RESUME_DELAY_MS = 3000L
@@ -177,6 +180,8 @@ fun FullPlayerWideLayout(
     // 左栏以侧栏停靠态那一列为基准：宽度、封面尺寸、歌曲信息排布、播放按钮大小与左右留白全部对齐停靠页，
     // 不再按窗口比例另算一套（按比例算出来会窄一截，按钮和封面都比停靠页小一圈）
     val dockColumnWidth = rememberMelodiaPlayerPanelWidth()
+    // 宿主排版（非插件）走与停靠竖排同一套纵向度量，见下方左栏
+    val hostLeftColumn = pluginLeftColumn == null && leftFraction == null
     Box(modifier = modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (showSourceBar) sourceBar(
@@ -188,7 +193,8 @@ fun FullPlayerWideLayout(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = MelodiaSpacing.sm, bottom = MelodiaSpacing.md)
+                // 宿主排版不再额外加顶部留白：停靠竖排的封面顶部留白由下方 HostCoverTopGap 统一给出
+                .padding(top = if (hostLeftColumn) 0.dp else MelodiaSpacing.sm, bottom = MelodiaSpacing.md)
         ) {
             val layoutMetrics = calculateWideLayoutMetrics(maxWidth, leftFraction)
             // 插件布局自带左右分栏比例，维持原有排版；宿主排版直接用停靠面板宽度，
@@ -198,6 +204,10 @@ fun FullPlayerWideLayout(
                 dockColumnWidth.coerceAtMost(available * MAX_HOST_LEFT_FRACTION)
             } else {
                 null
+            }
+            // 与停靠竖排封面完全同一个边长：列宽扣掉两侧留白（常规留白 + 停靠态因视口高度产生的内缩）
+            val hostCoverEdge = hostColumnWidth?.let { width ->
+                (width - (MelodiaSpacing.lg + coverExtraInset) * 2).coerceAtLeast(0.dp)
             }
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
@@ -218,16 +228,29 @@ fun FullPlayerWideLayout(
                         Box(modifier = Modifier.widthIn(max = LeftColumnMaxWidth).fillMaxSize()) {
                             pluginLeftColumn()
                         }
+                    } else if (hostCoverEdge != null) {
+                        // 与停靠竖排完全相同的纵向链路：顶部 44 留白 → 方形封面 → 8 留白 → 歌曲信息/歌词行/进度/按钮/快捷操作，
+                        // 因此两态的封面上沿、信息区、进度条、按钮行纵向落点对得上
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Spacer(modifier = Modifier.height(HostCoverTopGap))
+                            cover(Modifier.size(hostCoverEdge))
+                            Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = PlayerControlBlockExtraInset)
+                            ) {
+                                playbackControls()
+                            }
+                        }
                     } else {
                         Column(
                             modifier = Modifier
-                                .then(
-                                    if (hostColumnWidth != null) {
-                                        Modifier.fillMaxSize()
-                                    } else {
-                                        Modifier.widthIn(max = LeftColumnMaxWidth).fillMaxSize()
-                                    }
-                                ),
+                                .widthIn(max = LeftColumnMaxWidth)
+                                .fillMaxSize(),
                             verticalArrangement = Arrangement.Center
                         ) {
                             // 封面取栏宽与扣掉控件后剩余高度中较小者，控件区始终完整可见
@@ -237,30 +260,10 @@ fun FullPlayerWideLayout(
                                     .fillMaxWidth(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                cover(
-                                    Modifier
-                                        // 与停靠页封面同样的左右留白（含停靠态因视口高度产生的额外内缩），
-                                        // 封面方形边长因此与停靠态完全一致；高度不够时才由比例约束再缩
-                                        .then(
-                                            if (hostColumnWidth != null) {
-                                                Modifier.padding(
-                                                    horizontal = MelodiaSpacing.lg + coverExtraInset
-                                                )
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                                )
+                                cover(Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true))
                             }
                             Spacer(modifier = Modifier.height(MelodiaSpacing.md))
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = PlayerControlBlockExtraInset)
-                            ) {
-                                playbackControls()
-                            }
+                            playbackControls()
                         }
                     }
                 }
