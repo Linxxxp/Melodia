@@ -288,27 +288,7 @@ fun PlaylistHeaderItem(
                                     Modifier
                                 }
                             )
-                            if (hasDescOverflow) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clickable { showDescriptionSheet = true }
-                                        .padding(top = 2.dp)
-                                ) {
-                                    Text(
-                                        text = common.expand,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Icon(
-                                        imageVector = MelodiaIcons.ChevronRight,
-                                        contentDescription = p.expandDescriptionDesc,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
+                            // 简介被截断时点简介本身即可展开，不再单独提供一个「展开」入口
                         }
                     }
                     Spacer(Modifier.height(MelodiaSpacing.xs))

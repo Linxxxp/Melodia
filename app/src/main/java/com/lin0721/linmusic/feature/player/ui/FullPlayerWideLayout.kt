@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -69,6 +70,7 @@ import com.lin0721.linmusic.core.plugin.LayoutLyricsPadding
 import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
+import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
@@ -209,7 +211,43 @@ fun FullPlayerWideLayout(
             val hostCoverEdge = hostColumnWidth?.let { width ->
                 (width - (MelodiaSpacing.lg + coverExtraInset) * 2).coerceAtLeast(0.dp)
             }
+            // 播控列放在面板停靠的一侧：面板停在右侧时播控列也在右侧、歌词在左。
+            // 展开/收回时内容不再从一侧横跳到另一侧，视觉重心与停靠态一致
+            val controlsAtStart = LocalMelodiaPlayerPanelAtStart.current
+            val columnInset = if (hostColumnWidth != null) 0.dp else layoutMetrics.leftStartPadding
+            val lyricsPane: @Composable RowScope.() -> Unit = {
+                WideRightColumn(
+                    lyrics = lyrics,
+                    isLyricsLoading = isLyricsLoading,
+                    currentLyricIndex = currentLyricIndex,
+                    activeLyricIndices = activeLyricIndices,
+                    highlightColor = highlightColor,
+                    lyricColors = lyricColors,
+                    currentPositionProvider = currentPositionProvider,
+                    isPlaying = isPlaying,
+                    onLyricClick = onLyricClick,
+                    onSeek = onSeek,
+                    onLyricsVisibleChange = onLyricsVisibleChange,
+                    infoCards = infoCards,
+                    lyricsStyle = lyricsStyle,
+                    lyricsPadding = lyricsPadding,
+                    lyricsMaxWidth = lyricsMaxWidth,
+                    showCards = showCards,
+                    modifier = Modifier
+                        .weight(if (hostColumnWidth != null) 1f else 1f - layoutMetrics.leftFraction)
+                        .fillMaxHeight()
+                        // 外侧留白跟着播控列的位置镜像
+                        .padding(
+                            start = if (controlsAtStart) 0.dp else RightColumnEndPadding,
+                            end = if (controlsAtStart) RightColumnEndPadding else 0.dp
+                        )
+                )
+            }
             Row(modifier = Modifier.fillMaxSize()) {
+                if (!controlsAtStart) {
+                    lyricsPane()
+                    Spacer(modifier = Modifier.width(layoutMetrics.columnGap))
+                }
                 Box(
                     modifier = Modifier
                         .then(
@@ -221,7 +259,10 @@ fun FullPlayerWideLayout(
                         )
                         .fillMaxHeight()
                         // 停靠态左栏贴卡片边，边距由封面自身留白撑出，全屏沿用同一套，不再额外加起始内边距
-                        .padding(start = if (hostColumnWidth != null) 0.dp else layoutMetrics.leftStartPadding),
+                        .padding(
+                            start = if (controlsAtStart) columnInset else 0.dp,
+                            end = if (controlsAtStart) 0.dp else columnInset
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (pluginLeftColumn != null) {
@@ -267,29 +308,10 @@ fun FullPlayerWideLayout(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.width(layoutMetrics.columnGap))
-                WideRightColumn(
-                    lyrics = lyrics,
-                    isLyricsLoading = isLyricsLoading,
-                    currentLyricIndex = currentLyricIndex,
-                    activeLyricIndices = activeLyricIndices,
-                    highlightColor = highlightColor,
-                    lyricColors = lyricColors,
-                    currentPositionProvider = currentPositionProvider,
-                    isPlaying = isPlaying,
-                    onLyricClick = onLyricClick,
-                    onSeek = onSeek,
-                    onLyricsVisibleChange = onLyricsVisibleChange,
-                    infoCards = infoCards,
-                    lyricsStyle = lyricsStyle,
-                    lyricsPadding = lyricsPadding,
-                    lyricsMaxWidth = lyricsMaxWidth,
-                    showCards = showCards,
-                    modifier = Modifier
-                        .weight(if (hostColumnWidth != null) 1f else 1f - layoutMetrics.leftFraction)
-                        .fillMaxHeight()
-                        .padding(end = RightColumnEndPadding)
-                )
+                if (controlsAtStart) {
+                    Spacer(modifier = Modifier.width(layoutMetrics.columnGap))
+                    lyricsPane()
+                }
             }
         }
     }

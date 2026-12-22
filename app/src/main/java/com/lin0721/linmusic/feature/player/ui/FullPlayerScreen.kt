@@ -131,8 +131,10 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-// 侧栏→全屏铺开到这个进度时竖排列表淡出完毕，宽屏两栏从这里开始淡入
-private const val WideCrossfadeSplit = 0.6f
+// 侧栏 ↔ 全屏两套排版的交叉淡化区间。两段必须重叠：否则在切换点上两套都接近全透明，
+// 会露出一两帧背景，看起来就是闪白/闪黑
+private const val WideCrossfadeStart = 0.45f
+private const val WideCrossfadeEnd = 0.75f
 
 // 竖屏全屏时内容列占卡片宽度的比例
 private const val PortraitFullscreenColumnFraction = 0.62f
@@ -806,10 +808,10 @@ private fun FullPlayerScreenContent(
     val fullscreenProgress: () -> Float = { sidebarFullscreenProgress?.invoke()?.coerceIn(0f, 1f) ?: 0f }
     val canUseWideLayout = sidebarFullscreenProgress != null && isLandscape && fullscreenContentWidth.isSpecified
     val showColumnLayout by remember(canUseWideLayout) {
-        derivedStateOf { !canUseWideLayout || fullscreenProgress() < WideCrossfadeSplit }
+        derivedStateOf { !canUseWideLayout || fullscreenProgress() < WideCrossfadeEnd }
     }
     val showWideLayout by remember(canUseWideLayout) {
-        derivedStateOf { canUseWideLayout && fullscreenProgress() > WideCrossfadeSplit }
+        derivedStateOf { canUseWideLayout && fullscreenProgress() > WideCrossfadeStart }
     }
     val allowMvBackground = showColumnLayout && !canUseWideLayout && pluginFullLayout == null
     var isMvReady by remember { mutableStateOf(false) }
@@ -1119,7 +1121,8 @@ private fun FullPlayerScreenContent(
                     .onGloballyPositioned { viewportCoordsState.value = it }
                     .graphicsLayer {
                         val crossfade = if (canUseWideLayout) {
-                            (1f - fullscreenProgress() / WideCrossfadeSplit).coerceIn(0f, 1f)
+                            ((WideCrossfadeEnd - fullscreenProgress()) / (WideCrossfadeEnd - WideCrossfadeStart))
+                                .coerceIn(0f, 1f)
                         } else {
                             1f
                         }
@@ -1382,7 +1385,7 @@ private fun FullPlayerScreenContent(
                     bottom = melodiaNavigationBarBottomPadding()
                 )
                 .graphicsLayer {
-                    alpha = ((fullscreenProgress() - WideCrossfadeSplit) / (1f - WideCrossfadeSplit))
+                    alpha = ((fullscreenProgress() - WideCrossfadeStart) / (WideCrossfadeEnd - WideCrossfadeStart))
                         .coerceIn(0f, 1f)
                 }
 
@@ -1445,6 +1448,10 @@ private fun FullPlayerScreenContent(
                     )
                 },
                 playbackControls = {
+                    // 停靠竖排在小歌词隐藏时会把腾出的高度均分成区块间距（每处 sm），这里补等高留白，
+                    // 保证「有小歌词 / 无小歌词」两种情况下两态纵向落点都一致
+                    val blockGap = if (showMiniLyric) 0.dp else MelodiaSpacing.sm
+                    Spacer(modifier = Modifier.height(blockGap))
                     SongInfo(
                         title = displayedTitle,
                         artist = displayedArtist,
@@ -1468,12 +1475,14 @@ private fun FullPlayerScreenContent(
                             marquee = true
                         )
                     }
+                    Spacer(modifier = Modifier.height(blockGap))
                     ProgressSection(
                         currentPositionProvider = currentPositionProvider,
                         duration = if (duration > 0L) duration else (songDetail?.dt ?: 0L),
                         onSeek = viewModel::seekToTime,
                         chorusStartMs = songDetailState.chorusStartMs
                     )
+                    Spacer(modifier = Modifier.height(blockGap))
                     PlaybackControls(
                         isPlaying = playWhenReady,
                         onTogglePlay = onTogglePlay,
@@ -1506,6 +1515,7 @@ private fun FullPlayerScreenContent(
                         onSleepTimerClick = { showTimerSheet = true },
                         onDislikeNotSupported = onDislikeNotSupported
                     )
+                    Spacer(modifier = Modifier.height(blockGap))
                     ActionButtons(
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
                         onQueueClick = { showQueueSheet = true },
