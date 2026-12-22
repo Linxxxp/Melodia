@@ -192,7 +192,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PlayerControlBlockExtraInset)
+                .padding(horizontal = PlayerColumnMetrics.ControlBlockInset)
                 .onSizeChanged { onSongInfoHeightChanged(it.height) }
         ) {
             SongInfo(
@@ -215,7 +215,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PlayerControlBlockExtraInset)
+                .padding(horizontal = PlayerColumnMetrics.ControlBlockInset)
                 .onSizeChanged { onMiniLyricHeightChanged(it.height) }
         ) {
             AnimatedVisibility(
@@ -251,7 +251,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PlayerControlBlockExtraInset)
+                .padding(horizontal = PlayerColumnMetrics.ControlBlockInset)
                 .onSizeChanged { onProgressHeightChanged(it.height) }
         ) {
             ProgressSection(
@@ -270,7 +270,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PlayerControlBlockExtraInset)
+                .padding(horizontal = PlayerColumnMetrics.ControlBlockInset)
                 .onSizeChanged { onControlsHeightChanged(it.height) }
         ) {
             PlaybackControls(
@@ -309,7 +309,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PlayerControlBlockExtraInset)
+                .padding(horizontal = PlayerColumnMetrics.ControlBlockInset)
                 .onSizeChanged { onActionsHeightChanged(it.height) }
         ) {
             ActionButtons(

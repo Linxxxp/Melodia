@@ -102,7 +102,7 @@ fun FullPlayerCoverArt(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = MelodiaSpacing.md, bottom = MelodiaSpacing.sm),
+            .padding(top = MelodiaSpacing.md, bottom = PlayerColumnMetrics.CoverBottomGap),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         FullPlayerSourceBar(
@@ -150,7 +150,7 @@ fun FullPlayerCoverArt(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(44.dp))
+                Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverTopGap))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -218,10 +218,10 @@ fun FullPlayerCoverArt(
                             currentKey = currentKey,
                             previousKey = previousKey,
                             nextKey = nextKey,
-                            contentPadding = MelodiaSpacing.lg + coverExtraInset,
+                            contentPadding = PlayerColumnMetrics.CoverSidePadding + coverExtraInset,
                             contentScale = ContentScale.Crop,
                             shape = RoundedCornerShape(RadiusCompact),
-                            elevation = 6.dp,
+                            elevation = PlayerColumnMetrics.CoverElevation,
                             modifier = Modifier.fillMaxWidth(),
                             onCancelPending = onCancelSwipe,
                             queueTarget = queueTarget,

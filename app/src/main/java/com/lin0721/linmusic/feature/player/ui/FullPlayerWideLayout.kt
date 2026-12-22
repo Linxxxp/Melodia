@@ -94,9 +94,8 @@ private val WideCompactThreshold = 760.dp
 private val WideComfortableThreshold = 1020.dp
 private val RightColumnEndPadding = 24.dp
 private val NoLyricsHeight = 56.dp
-// 封面上方的固定留白，与 FullPlayerCoverArt 里封面区前的 Spacer 保持一致，
-// 保证停靠竖排与全屏左栏的封面上沿落在同一高度
-private val HostCoverTopGap = 44.dp
+// 全屏左栏在停靠侧之外补的居中微调量：停靠态贴边、铺开后整块略微往里收，避免视觉重心偏在一边
+private val HostColumnCenterInset = 16.dp
 
 // 手动滚动歌词松手后停留多久再回到当前行，与全屏歌词页一致
 internal const val LYRICS_RESUME_DELAY_MS = 3000L
@@ -209,7 +208,7 @@ fun FullPlayerWideLayout(
             }
             // 与停靠竖排封面完全同一个边长：列宽扣掉两侧留白（常规留白 + 停靠态因视口高度产生的内缩）
             val hostCoverEdge = hostColumnWidth?.let { width ->
-                (width - (MelodiaSpacing.lg + coverExtraInset) * 2).coerceAtLeast(0.dp)
+                PlayerColumnMetrics.coverEdge(width, coverExtraInset)
             }
             // 播控列放在面板停靠的一侧：面板停在右侧时播控列也在右侧、歌词在左。
             // 展开/收回时内容不再从一侧横跳到另一侧，视觉重心与停靠态一致
@@ -243,6 +242,8 @@ fun FullPlayerWideLayout(
                         )
                 )
             }
+            // 宿主排版在停靠侧补一段固定量做居中微调；插件排版沿用原有起始内边距
+            val hostCenterInset = if (hostColumnWidth != null) HostColumnCenterInset else 0.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 if (!controlsAtStart) {
                     lyricsPane()
@@ -252,16 +253,15 @@ fun FullPlayerWideLayout(
                     modifier = Modifier
                         .then(
                             if (hostColumnWidth != null) {
-                                Modifier.width(hostColumnWidth)
+                                Modifier.width(hostColumnWidth + hostCenterInset)
                             } else {
                                 Modifier.weight(layoutMetrics.leftFraction)
                             }
                         )
                         .fillMaxHeight()
-                        // 停靠态左栏贴卡片边，边距由封面自身留白撑出，全屏沿用同一套，不再额外加起始内边距
                         .padding(
-                            start = if (controlsAtStart) columnInset else 0.dp,
-                            end = if (controlsAtStart) 0.dp else columnInset
+                            start = if (controlsAtStart) columnInset + hostCenterInset else 0.dp,
+                            end = if (controlsAtStart) 0.dp else columnInset + hostCenterInset
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -276,13 +276,13 @@ fun FullPlayerWideLayout(
                             modifier = Modifier.fillMaxSize(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Spacer(modifier = Modifier.height(HostCoverTopGap))
+                            Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverTopGap))
                             cover(Modifier.size(hostCoverEdge))
-                            Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
+                            Spacer(modifier = Modifier.height(PlayerColumnMetrics.CoverBottomGap))
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = PlayerControlBlockExtraInset)
+                                    .padding(horizontal = PlayerColumnMetrics.ControlBlockInset)
                             ) {
                                 playbackControls()
                             }

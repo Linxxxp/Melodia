@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.LyricsSource
@@ -60,9 +61,26 @@ import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerState
 
 private const val SEEK_STEP_MS = 10_000L
 
-// 播放控制区（歌曲信息、歌词行、进度、播放按钮、快捷操作）在组件自带左右留白之外的额外内缩。
-// 侧栏停靠的竖排与铺开全屏的横排两套排版共用同一个值，保证两种状态整块宽度与居中对齐一致
-internal val PlayerControlBlockExtraInset = 16.dp
+// 播放页左栏（封面 + 播控）的唯一度量来源：侧栏停靠的竖排与铺开全屏的横排都从这里取值，
+// 列宽、左右留白、区块间距不再各写一套，两态逐项位置才能一一对上
+internal object PlayerColumnMetrics {
+    // 播控区块（歌曲信息、歌词行、进度、按钮行、快捷操作）在组件自带留白之外的额外内缩
+    val ControlBlockInset = 16.dp
+    // 封面左右留白
+    val CoverSidePadding = 24.dp
+    // 封面上方的固定留白（顶栏与封面之间）
+    val CoverTopGap = 44.dp
+    // 封面与其后第一个区块之间的留白
+    val CoverBottomGap = 8.dp
+    // 小歌词隐藏时各区块之间的留白，与停靠竖排均分出来的 itemGap 同源
+    val BlockGap = 8.dp
+    // 封面投影，两态必须一致，否则全屏会出现一块额外的深投影
+    val CoverElevation = 6.dp
+
+    // 封面方形边长：列宽扣掉两侧留白（含停靠态因视口高度产生的额外内缩）
+    fun coverEdge(columnWidth: Dp, extraInset: Dp): Dp =
+        (columnWidth - (CoverSidePadding + extraInset) * 2).coerceAtLeast(0.dp)
+}
 
 // 全屏与宽屏播放页的插件布局：把布局节点映射到已有组件，状态与回调都来自 FullPlayerScreen
 class FullPlayerLayoutParts(

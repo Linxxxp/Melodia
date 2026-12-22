@@ -768,9 +768,9 @@ private fun FullPlayerScreenContent(
     val showInfoCards = pluginFullLayout?.frame?.cards != false
     val allCardsHidden = cardLayout.none { it.visible }
     val fillTail = MelodiaSpacing.md + navigationBarBottomPadding
-    // 小歌词腾出的高度均分给各区块间距
+    // 小歌词腾出的高度均分给各区块间距，间距值与全屏左栏共用同一份度量
     val animatedItemGap by animateDpAsState(
-        targetValue = if (showMiniLyric) 0.dp else MelodiaSpacing.sm,
+        targetValue = if (showMiniLyric) 0.dp else PlayerColumnMetrics.BlockGap,
         animationSpec = uiTween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "item_gap"
     )
@@ -1439,7 +1439,7 @@ private fun FullPlayerScreenContent(
                         nextKey = nextQueueItem?.songId?.toString(),
                         contentScale = ContentScale.Crop,
                         shape = RoundedCornerShape(RadiusCompact),
-                        elevation = 24.dp,
+                        elevation = PlayerColumnMetrics.CoverElevation,
                         modifier = coverModifier,
                         onCancelPending = viewModel.playerManager::cancelPendingSkip,
                         queueTarget = swipeQueueTarget,
@@ -1450,7 +1450,7 @@ private fun FullPlayerScreenContent(
                 playbackControls = {
                     // 停靠竖排在小歌词隐藏时会把腾出的高度均分成区块间距（每处 sm），这里补等高留白，
                     // 保证「有小歌词 / 无小歌词」两种情况下两态纵向落点都一致
-                    val blockGap = if (showMiniLyric) 0.dp else MelodiaSpacing.sm
+                    val blockGap = if (showMiniLyric) 0.dp else PlayerColumnMetrics.BlockGap
                     Spacer(modifier = Modifier.height(blockGap))
                     SongInfo(
                         title = displayedTitle,
