@@ -50,6 +50,7 @@ import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.Fullscreen
 import com.lin0721.linmusic.core.ui.icons.ChevronDown
 import com.lin0721.linmusic.core.ui.icons.MoreVert
+import com.lin0721.linmusic.core.ui.icons.Queue
 import com.lin0721.linmusic.core.ui.icons.Sidebar
 
 private val SidebarToggleGap = 4.dp
@@ -81,6 +82,8 @@ fun FullPlayerCoverArt(
     // 平板常驻面板用：侧栏与全屏互切，为 null 时不显示该按钮
     onToggleSidebarFullscreen: (() -> Unit)? = null,
     isSidebarFullscreen: Boolean = false,
+    // 侧边播放页左上角的唱片架入口
+    onOpenQueue: (() -> Unit)? = null,
     onPlaylistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onCancelSwipe: () -> Boolean = { false },
@@ -112,6 +115,7 @@ fun FullPlayerCoverArt(
             onMoreClick = onMoreClick,
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
+            onOpenQueue = onOpenQueue,
             onPlaylistClick = onPlaylistClick,
             modifier = Modifier
                 .fillMaxWidth()
@@ -262,6 +266,7 @@ fun FullPlayerSourceBar(
     isSidebarFullscreen: Boolean,
     onFullscreenLyricsClick: (() -> Unit)? = null,
     podcastRadioName: String = "",
+    onOpenQueue: (() -> Unit)? = null,
     onPlaylistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -270,7 +275,7 @@ fun FullPlayerSourceBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FullPlayerCollapseButtons(onClose, onToggleSidebarFullscreen, isSidebarFullscreen)
+        FullPlayerCollapseButtons(onClose, onToggleSidebarFullscreen, isSidebarFullscreen, onOpenQueue = onOpenQueue)
         FullPlayerSourceLabel(
             playContext = playContext,
             podcastRadioName = podcastRadioName,
@@ -306,7 +311,8 @@ fun FullPlayerCollapseButtons(
     onClose: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenQueue: (() -> Unit)? = null
 ) {
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
     val coreStrings = S.player.core
@@ -330,18 +336,35 @@ fun FullPlayerCollapseButtons(
             }
             Spacer(modifier = Modifier.width(SidebarToggleGap))
         }
-        MelodiaIconButton(
-            onClick = onClose,
-            modifier = Modifier
-                .size(32.dp)
-                .offset(x = (-4).dp)
-        ) {
-            Icon(
-                MelodiaIcons.ChevronDown,
-                contentDescription = null,
-                tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(32.dp)
-            )
+        if (onToggleSidebarFullscreen != null && onOpenQueue != null) {
+            // 侧边/全屏面板：原来的收起按钮改成打开唱片架（3D cover flow 队列页）的入口
+            MelodiaIconButton(
+                onClick = onOpenQueue,
+                modifier = Modifier
+                    .size(32.dp)
+                    .offset(x = (-4).dp)
+            ) {
+                Icon(
+                    MelodiaIcons.Queue,
+                    contentDescription = coreStrings.queueDesc,
+                    tint = MelodiaColors.TextPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        } else {
+            MelodiaIconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(32.dp)
+                    .offset(x = (-4).dp)
+            ) {
+                Icon(
+                    MelodiaIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = MelodiaColors.TextPrimary,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
         }
     }
 }

@@ -144,6 +144,8 @@ class SettingsPreferences(
         private val KEY_PLAYER_PAGE_MODE = stringPreferencesKey("player_page_mode")
         private val KEY_SIDE_PLAYER_PINNED = booleanPreferencesKey("side_player_pinned")
         private val KEY_SIDE_PLAYER_POSITION = stringPreferencesKey("side_player_position")
+        // 侧边播放页上次停留的是唱片架（3D cover flow）页，默认 false（普通播放页）
+        private val KEY_SIDE_PLAYER_SHELF_OPEN = booleanPreferencesKey("side_player_shelf_open")
         // 平板全局沉浸，默认 false
         private val KEY_TABLET_IMMERSIVE_MODE = booleanPreferencesKey("tablet_immersive_mode")
         // 平板双卡片延伸至手势条，默认 false
@@ -789,6 +791,17 @@ class SettingsPreferences(
     suspend fun saveSidePlayerPosition(position: String) {
         dataStore.edit { prefs ->
             prefs[KEY_SIDE_PLAYER_POSITION] = position
+        }
+    }
+
+    // 侧边播放页上次停在普通播放页还是唱片架页
+    val sidePlayerShelfOpen: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_SIDE_PLAYER_SHELF_OPEN] ?: false
+    }
+
+    suspend fun saveSidePlayerShelfOpen(open: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SIDE_PLAYER_SHELF_OPEN] = open
         }
     }
 

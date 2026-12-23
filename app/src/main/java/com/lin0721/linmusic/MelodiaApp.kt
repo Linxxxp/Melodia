@@ -480,6 +480,11 @@ fun MelodiaApp() {
     // Expanded 断点下播放器是否展开为常驻侧栏面板；与手机端 playerSheet 完全独立的状态机。
     // 面板在任意页面都保持展开态（不局限于 Tab 根页面）
     var isPanelExpanded by rememberSaveable { mutableStateOf(false) }
+    // 侧边播放页上次停留在普通页还是唱片架页：跨进程持久化，从迷你条重新拉起时恢复
+    var sidePlayerShelfOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        sidePlayerShelfOpen = settingsPreferences.sidePlayerShelfOpen.first()
+    }
     // 宽屏下是否用侧栏面板承载播放页；否则与手机一样走底部上滑的全屏播放页
     val usePanel = windowSizeClass == MelodiaWindowSizeClass.Expanded && when (playerPageMode) {
         SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN -> false
@@ -1409,6 +1414,11 @@ fun MelodiaApp() {
                         fullscreenWidth = contentLayerWidth,
                         isPlayerVisible = isPanelVisible && !showRecognition && !showSidebarWebLogin,
                         edgeToEdgeCards = panelEdgeToEdge,
+                        queuePageOpen = sidePlayerShelfOpen,
+                        onQueuePageOpenChange = { open ->
+                            sidePlayerShelfOpen = open
+                            scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
+                        },
                         onLyricsFullScreenChange = { isLyricsFullScreen = it }
                     )
                 }

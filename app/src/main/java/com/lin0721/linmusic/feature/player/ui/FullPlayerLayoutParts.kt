@@ -390,7 +390,7 @@ class FullPlayerLayoutParts(
             // 歌词页里收起按钮关闭歌词页
             LayoutNodeType.COLLAPSE_BUTTON -> LocalLyricsPageSlots.current?.let { slots ->
                 FullPlayerCollapseButtons(slots.onClose, null, false, modifier)
-            } ?: FullPlayerCollapseButtons(onClose, onToggleSidebarFullscreen, isSidebarFullscreen, modifier)
+            } ?: FullPlayerCollapseButtons(onClose, onToggleSidebarFullscreen, isSidebarFullscreen, modifier, onOpenQueue = onQueueClick)
             LayoutNodeType.MORE_BUTTON -> FullPlayerMoreButton(onMoreClick, modifier)
             LayoutNodeType.SOURCE_LABEL -> FullPlayerSourceLabel(
                 playContext = playContext,
@@ -432,7 +432,8 @@ fun LazyListScope.fullPlayerPluginSection(
                         onClose = parts.onClose,
                         onToggleSidebarFullscreen = parts.onToggleSidebarFullscreen,
                         isSidebarFullscreen = parts.isSidebarFullscreen,
-                        modifier = Modifier.align(Alignment.TopStart).padding(horizontal = MelodiaSpacing.lg)
+                        modifier = Modifier.align(Alignment.TopStart).padding(horizontal = MelodiaSpacing.lg),
+                        onOpenQueue = parts.onQueueClick
                     )
                 }
             }

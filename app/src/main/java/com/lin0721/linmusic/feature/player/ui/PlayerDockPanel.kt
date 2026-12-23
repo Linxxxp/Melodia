@@ -49,6 +49,9 @@ fun PlayerDockPanel(
     fullscreenWidth: Dp,
     isPlayerVisible: Boolean = true,
     edgeToEdgeCards: Boolean = false,
+    // 侧边播放页当前是否停在唱片架页（由外部持久化记忆）
+    queuePageOpen: Boolean = false,
+    onQueuePageOpenChange: (Boolean) -> Unit = {},
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onNavigateToPrivateChat: (Long) -> Unit = {}
 ) {
@@ -105,6 +108,8 @@ fun PlayerDockPanel(
                 isSidebarFullscreen = isFullscreen,
                 sidebarFullscreenProgress = fullscreenProgress,
                 fullscreenContentWidth = fullscreenWidth,
+                queuePageOpen = queuePageOpen,
+                onQueuePageOpenChange = onQueuePageOpenChange,
                 onLyricsFullScreenChange = onLyricsFullScreenChange
             )
         }

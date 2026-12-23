@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,10 +59,12 @@ import com.lin0721.linmusic.core.ui.icons.Play
 import com.lin0721.linmusic.core.ui.icons.Repeat
 import com.lin0721.linmusic.core.ui.icons.RepeatOne
 import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.Sidebar
 import com.lin0721.linmusic.core.ui.icons.SkipNext
 import com.lin0721.linmusic.core.ui.icons.SkipPrevious
 import com.lin0721.linmusic.core.ui.icons.Sparkle
 import com.lin0721.linmusic.core.ui.theme.ImmersiveTheme
+import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
@@ -69,11 +72,12 @@ import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
 
-// 全屏播放页里的播放列表整页：沿用全屏歌词页那一套外观（同一 Immersive 背景、同一顶栏收起按钮与整页进出），
+// 播放页里的播放列表整页（唱片架）：沿用全屏歌词页那一套外观（同一 Immersive 背景、同一顶栏收起按钮与整页进出），
 // 顶栏下方是跟随播放进度的单行歌词，中间是 3D cover flow（居中那张自带歌名/歌手，浏览时每张都带），
 // 底部一条居中的控制条（心动模式、上一首、播放/暂停、下一首、播放模式）。
 // 不再挂队列弹层的标题、数量、反转/清空与模式行，也不再单独留一块底部歌曲信息。
-// 只在「播放页处于全屏态时点队列」这一入口使用；停靠态与播放页以外的入口仍走 PlayQueueSheet 弹层
+// 手机全屏播放页与侧边停靠播放页共用这一页：窄（侧栏）与宽（全屏）走同一套响应式布局，
+// 切换侧边/全屏时同页变宽变窄、不重建、不重放入场动画
 @Composable
 internal fun FullPlayerQueuePage(
     visible: Boolean,
@@ -93,7 +97,10 @@ internal fun FullPlayerQueuePage(
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    // 侧边停靠面板的「侧边 ↔ 全屏」切换；手机全屏页为 null
+    onToggleSidebarFullscreen: (() -> Unit)? = null,
+    isSidebarFullscreen: Boolean = false
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -139,7 +146,11 @@ internal fun FullPlayerQueuePage(
                         // 与全屏播放页一致：底部让开手势条，居中项信息与控制条不会被压在系统区域内
                         .padding(bottom = melodiaNavigationBarBottomPadding())
                 ) {
-                    QueuePageTopBar(onDismiss = onDismiss)
+                    QueuePageTopBar(
+                        onDismiss = onDismiss,
+                        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+                        isSidebarFullscreen = isSidebarFullscreen
+                    )
                     // 歌词回到顶部：当前句 + 下一句
                     QueuePageLyricBlock(
                         lyrics = lyrics,
@@ -179,13 +190,19 @@ private fun Color.desaturate(amount: Float): Color {
 
 private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 
-// 顶栏与全屏歌词页同一套：左侧收起按钮（竖屏折叠箭头、横屏/宽屏退出全屏图标），
-// 歌词单独放在这一行下方居中，不会压到图标区域
+// 顶栏与全屏歌词页同一套：左侧是侧栏/全屏切换（面板态才有）+ 收起/退出全屏按钮，
+// 两个按钮并排分开不重叠；歌词单独放在这一行下方居中，不会压到图标区域
 @Composable
-private fun QueuePageTopBar(onDismiss: () -> Unit) {
+private fun QueuePageTopBar(
+    onDismiss: () -> Unit,
+    onToggleSidebarFullscreen: (() -> Unit)?,
+    isSidebarFullscreen: Boolean
+) {
     val configuration = LocalConfiguration.current
     val isLandscapeOrWide = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenWidthDp >= 600
+    val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
+    val coreStrings = S.player.core
 
     Row(
         modifier = Modifier
@@ -197,6 +214,19 @@ private fun QueuePageTopBar(onDismiss: () -> Unit) {
             .padding(top = MelodiaSpacing.md, bottom = MelodiaSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onToggleSidebarFullscreen != null) {
+            MelodiaIconButton(onClick = onToggleSidebarFullscreen) {
+                Icon(
+                    imageVector = MelodiaIcons.Sidebar,
+                    contentDescription = if (isSidebarFullscreen) coreStrings.collapseSidebarDesc else coreStrings.expandFullscreenDesc,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .graphicsLayer { scaleX = if (isPanelAtStart) -1f else 1f }
+                )
+            }
+            Spacer(modifier = Modifier.size(4.dp))
+        }
         MelodiaIconButton(onClick = onDismiss) {
             Icon(
                 imageVector = if (isLandscapeOrWide) MelodiaIcons.FullscreenExit else MelodiaIcons.ChevronDown,
@@ -277,8 +307,11 @@ private fun QueuePageLyricBlock(
     }
 }
 
+// 底栏控制条整体再抬高一点，离屏幕底边更远（横竖屏、窄/宽面板一致）
+private val QueuePageControlBottomLift = 32.dp
+
 // 底栏控制条：心动模式开关（开启时高亮）、上一首、播放/暂停、下一首、播放模式（列表/单曲/随机三态循环）
-// 横竖屏都水平居中、整体再往中间收一点，不贴屏幕边缘
+// 横竖屏都水平居中、整体再往中间收一点，并额外抬高离底边更远
 @Composable
 private fun QueuePageControlStrip(
     isPlaying: Boolean,
@@ -293,7 +326,12 @@ private fun QueuePageControlStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm),
+            .padding(
+                start = MelodiaSpacing.xl,
+                end = MelodiaSpacing.xl,
+                top = MelodiaSpacing.sm,
+                bottom = QueuePageControlBottomLift
+            ),
         horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {

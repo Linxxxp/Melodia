@@ -173,6 +173,9 @@ fun FullPlayerScreen(
     // 铺开过程中两套排版各按最终宽度排一次、交叉淡入淡出；竖屏全屏沿用竖排列表，按比例放宽并居中
     sidebarFullscreenProgress: (() -> Float)? = null,
     fullscreenContentWidth: Dp = Dp.Unspecified,
+    // 侧边停靠面板的唱片架打开状态由外部持有并持久化；手机全屏不传时保持内部状态
+    queuePageOpen: Boolean? = null,
+    onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
     isPlayerVisible: Boolean = isPlayerOpen,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {}
@@ -232,6 +235,8 @@ fun FullPlayerScreen(
             isSidebarFullscreen = isSidebarFullscreen,
             sidebarFullscreenProgress = sidebarFullscreenProgress,
             fullscreenContentWidth = fullscreenContentWidth,
+            queuePageOpen = queuePageOpen,
+            onQueuePageOpenChange = onQueuePageOpenChange,
             isPlayerVisible = isPlayerVisible,
             onLyricsFullScreenChange = onLyricsFullScreenChange,
             onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange,
@@ -297,6 +302,9 @@ private fun FullPlayerScreenContent(
     // 铺开过程中两套排版各按最终宽度排一次、交叉淡入淡出；竖屏全屏沿用竖排列表，按比例放宽并居中
     sidebarFullscreenProgress: (() -> Float)? = null,
     fullscreenContentWidth: Dp = Dp.Unspecified,
+    // 侧边停靠面板的唱片架打开状态由外部持有并持久化；手机全屏不传时保持内部状态
+    queuePageOpen: Boolean? = null,
+    onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
     isPlayerVisible: Boolean = isPlayerOpen,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
@@ -357,8 +365,18 @@ private fun FullPlayerScreenContent(
     val previousQueueItem by viewModel.playerManager.previousQueueItem.collectAsStateWithLifecycle()
     val nextQueueItem by viewModel.playerManager.nextQueueItem.collectAsStateWithLifecycle()
     var showQueueSheet by remember { mutableStateOf(false) }
-    // 全屏播放页里的播放列表整页（3D cover flow），与停靠态/其它入口的队列弹层分开
-    var showQueuePage by remember { mutableStateOf(false) }
+    // 播放列表整页（3D cover flow 唱片架）：手机全屏用内部状态；
+    // 侧边停靠面板由外部传入持久化状态，保证从迷你条重新拉起时恢复上次停留的模式
+    var localShowQueuePage by remember { mutableStateOf(false) }
+    val controlledQueuePage = if (onToggleSidebarFullscreen != null) queuePageOpen else null
+    val showQueuePage = controlledQueuePage ?: localShowQueuePage
+    val updateQueuePage: (Boolean) -> Unit = { open ->
+        if (controlledQueuePage != null) {
+            onQueuePageOpenChange?.invoke(open)
+        } else {
+            localShowQueuePage = open
+        }
+    }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     var isLyricsFullScreen by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
@@ -537,7 +555,7 @@ private fun FullPlayerScreenContent(
     }
 
     BackHandler(enabled = showQueuePage) {
-        showQueuePage = false
+        updateQueuePage(false)
     }
 
     MelodiaDismissBackHandler(
@@ -820,12 +838,8 @@ private fun FullPlayerScreenContent(
     // 宿主横屏：左列（停靠竖排那一套）常驻，右侧歌词栏宽度随面板铺开增长，停靠态为 0。
     // 侧栏 ↔ 全屏因此只剩一个宽度动画，没有两套左列并存的过渡帧
     val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
-    // 是否正处于全屏播放页：手机播放页本身就是整页；平板/车机面板只有铺开到全屏时才算，
-    // 侧栏停靠态仍是"面板 + 内容区"并排，队列沿用原来的弹层
-    val isFullscreenPlayerPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
-    val openQueue: () -> Unit = {
-        if (isFullscreenPlayerPage) showQueuePage = true else showQueueSheet = true
-    }
+    // 唱片架页不再只属于全屏态：手机全屏与侧边停靠面板都打开同一个 3D cover flow 页面
+    val openQueue: () -> Unit = { updateQueuePage(true) }
     val showColumnLayout by remember(usePluginWideLayout) {
         derivedStateOf { !usePluginWideLayout || fullscreenProgress() < WideCrossfadeEnd }
     }
@@ -1326,6 +1340,7 @@ private fun FullPlayerScreenContent(
                                 onMoreClick = { showMoreOptionsSheet = true },
                                 onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                                 isSidebarFullscreen = isSidebarFullscreen,
+                                onOpenQueue = openQueue,
                                 onPlaylistClick = openPlaylistSource,
                                 modifier = barModifier.padding(horizontal = MelodiaSpacing.lg)
                             )
@@ -1507,7 +1522,8 @@ private fun FullPlayerScreenContent(
                             onClose = onClose,
                             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                             isSidebarFullscreen = isSidebarFullscreen,
-                            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = MelodiaSpacing.lg).padding(top = MelodiaSpacing.md)
+                            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = MelodiaSpacing.lg).padding(top = MelodiaSpacing.md),
+                            onOpenQueue = openQueue
                         )
                     }
                 } else {
@@ -1526,6 +1542,7 @@ private fun FullPlayerScreenContent(
                         onMoreClick = { showMoreOptionsSheet = true },
                         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                         isSidebarFullscreen = isSidebarFullscreen,
+                        onOpenQueue = openQueue,
                         onFullscreenLyricsClick = { isLyricsFullScreen = true },
                         onPlaylistClick = openPlaylistSource,
                         modifier = barModifier
@@ -1795,10 +1812,12 @@ private fun FullPlayerScreenContent(
             onPlayNext = viewModel.playerManager::playNext,
             onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
             onOpenLyrics = {
-                showQueuePage = false
+                updateQueuePage(false)
                 isLyricsFullScreen = true
             },
-            onDismiss = { showQueuePage = false }
+            onDismiss = { updateQueuePage(false) },
+            onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+            isSidebarFullscreen = isSidebarFullscreen
         )
 
         FullPlayerSheets(
