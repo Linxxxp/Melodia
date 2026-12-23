@@ -94,8 +94,8 @@ private const val COVER_FLOW_CAMERA_UNIT = 72f
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
-// 信息条直接叠在倒影上，只给封面很小的视口余量避免被底栏裁到
-private val CoverFlowLabelReserve = 20.dp
+// 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
+private val CoverFlowLabelReserve = 37.dp
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -140,6 +140,8 @@ internal fun PlayQueueCoverFlow(
     currentIndex: Int,
     isPlaying: Boolean,
     onPlayAtIndex: (Int) -> Unit,
+    // 外部（唱片架页）空白处双击时递增，用于把正在播放的那张滑回居中
+    recenterRequest: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val size = queue.size
@@ -286,6 +288,14 @@ internal fun PlayQueueCoverFlow(
             // 当前播放项所在的等价槽位（环形排布下取最近的等价位置，避免转整圈）
             fun currentSlot(): Float =
                 (currentIndex + ((page - currentIndex) / size).roundToInt() * size).toFloat()
+
+            // 唱片架页空白处双击：把正在播放的那张滑回居中，与手势层的双击回中同一套落位
+            LaunchedEffect(recenterRequest) {
+                if (recenterRequest > 0 && currentIndex in 0 until size) {
+                    browsing = true
+                    settleTo(currentSlot(), 0f)
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -463,15 +473,15 @@ private fun CoverFlowCard(
                 )
             }
         }
-        // 信息条直接叠在倒影上层；只跟随水平位移/缩放/透明度，不参与 rotationY，
-        // 侧后方的文字因此始终正向直立、可读
+        // 信息条在封面下方倒影的中段：比贴底远、比原先压在封面边缘松；只跟随水平位移/缩放/透明度，
+        // 不参与 rotationY，侧后方的文字因此始终正向直立、可读
         CoverFlowCardLabel(
             item = item,
             isCurrent = isCurrent,
             alpha = { labelAlpha(distanceProvider()) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = coverSize)
+                .offset(y = coverSize * 1.2f)
                 .fillMaxWidth()
                 .graphicsLayer {
                     val delta = slot - pageProvider()
@@ -545,7 +555,7 @@ private fun CoverFlowCardLabel(
     Column(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha() }
-            .padding(top = 10.dp, start = 6.dp, end = 6.dp),
+            .padding(top = 11.dp, start = 6.dp, end = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(

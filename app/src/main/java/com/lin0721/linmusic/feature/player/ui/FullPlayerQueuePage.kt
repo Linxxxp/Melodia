@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,13 +33,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +106,8 @@ internal fun FullPlayerQueuePage(
     onToggleSidebarFullscreen: (() -> Unit)? = null,
     isSidebarFullscreen: Boolean = false
 ) {
+    // 空白处双击让正在播放的那张唱片回中：只递增计数，真正回中由唱片架自己落位
+    var recenterRequest by remember { mutableIntStateOf(0) }
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
@@ -116,14 +122,10 @@ internal fun FullPlayerQueuePage(
                 animateMesh = isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
-                    // 整页吃掉所有触摸事件（子级手势先处理，这里只兜底消费），
-                    // 防止双击等手势穿透到底层全屏播放页
+                    // 只处理落在空白处的双击（顺带吃掉这次点击，不再往下传给底层播放页）；
+                    // 子级手势在 Main 阶段先拿到事件，拖动翻页、点卡片、控制条点击都不受影响
                     .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
-                            }
-                        }
+                        detectTapGestures(onDoubleTap = { recenterRequest++ })
                     }
                     // 仍然不透明（挡住下层播放页），但底色去一点饱和度、再压一层自上而下的暗渐变，
                     // 回到上一版那种柔和的取色底，而不是一块实色
@@ -164,6 +166,7 @@ internal fun FullPlayerQueuePage(
                         currentIndex = currentIndex,
                         isPlaying = isPlaying,
                         onPlayAtIndex = onPlayAtIndex,
+                        recenterRequest = recenterRequest,
                         modifier = Modifier.weight(1f)
                     )
                     QueuePageControlStrip(
