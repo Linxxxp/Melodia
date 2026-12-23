@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
 import com.lin0721.linmusic.core.ui.components.AntiFlickerCoverImage
-import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
@@ -96,6 +95,8 @@ private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
+// 唱片架整体（封面 + 倒影 + 信息条）相对垂直中心再往下移一点
+private val CoverFlowVerticalShift = 6.dp
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -157,6 +158,8 @@ internal fun PlayQueueCoverFlow(
     // 浏览中（拖动或落位动画未结束）：每张可见唱片下方显示自己的歌名/歌手；
     // 落位后整体淡出，只留居中项的信息。开关只在拖动开始/落位结束时各切一次，不逐帧改
     var browsing by remember { mutableStateOf(false) }
+    // 按下中的卡片槽位：整张唱片（含信息条）都在同一块命中区域里，按下时给对应卡片一点缩放反馈
+    var pressedSlot by remember { mutableStateOf<Int?>(null) }
     val labelAlpha = remember { Animatable(0f) }
     LaunchedEffect(browsing) {
         labelAlpha.animateTo(if (browsing) 1f else 0f, tween(COVER_FLOW_LABEL_FADE_MS))
@@ -184,7 +187,7 @@ internal fun PlayQueueCoverFlow(
             val coverPx = with(density) { coverSize.toPx() }
             val cardTop = (
                 (maxHeight - (coverSize * COVER_FLOW_CARD_HEIGHT_RATIO + CoverFlowLabelReserve)) / 2
-                ).coerceAtLeast(0.dp)
+                ).coerceAtLeast(0.dp) + CoverFlowVerticalShift
             val centeredLeft = (maxWidth - coverSize) / 2
 
             fun settleTo(target: Float, velocityPxPerSec: Float) {
@@ -319,28 +322,45 @@ internal fun PlayQueueCoverFlow(
                         }
                     )
             ) {
-                // 卡片背后的整页手势层：单击按落点找最近的卡片（后方/被压住的卡片也能点中），
-                // 非居中项一次滑到居中、居中项开始播放；双击把正在播放的那张滑回居中
+                // 卡片背后的整页手势层：单击按落点找最近的卡片（封面、倒影、信息条都算命中，
+                // 后方/被压住的卡片也能点中），非居中项一次滑到居中、居中项开始播放；
+                // 双击把正在播放的那张滑回居中。命中统一按屏幕坐标算，不依赖 3D 变换后的点击区域
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(size, currentIndex, coverPx, visibleRange) {
-                            detectTapGestures(
-                                onTap = { position ->
-                                    val centerX = this.size.width / 2f
-                                    val baseSlot = floor(page).toInt()
-                                    var hitSlot = Int.MIN_VALUE
-                                    var hitDistance = Float.MAX_VALUE
-                                    for (slot in baseSlot - visibleRange..baseSlot + visibleRange) {
-                                        val cardCenterX = centerX +
-                                            coverFlowOffsetDp(slot - page, coverSize.value) * density.density
-                                        val d = abs(position.x - cardCenterX)
-                                        if (d < hitDistance) {
-                                            hitDistance = d
-                                            hitSlot = slot
-                                        }
+                            fun hitSlotAt(x: Float): Int {
+                                val centerX = this.size.width / 2f
+                                val baseSlot = floor(page).toInt()
+                                var hitSlot = Int.MIN_VALUE
+                                var hitDistance = Float.MAX_VALUE
+                                for (slot in baseSlot - visibleRange..baseSlot + visibleRange) {
+                                    val cardCenterX = centerX +
+                                        coverFlowOffsetDp(slot - page, coverSize.value) * density.density
+                                    val d = abs(x - cardCenterX)
+                                    if (d < hitDistance) {
+                                        hitDistance = d
+                                        hitSlot = slot
                                     }
-                                    if (hitSlot == Int.MIN_VALUE || hitDistance > coverPx * 0.7f) return@detectTapGestures
+                                }
+                                return if (hitSlot == Int.MIN_VALUE || hitDistance > coverPx * 0.7f) {
+                                    Int.MIN_VALUE
+                                } else {
+                                    hitSlot
+                                }
+                            }
+                            detectTapGestures(
+                                onPress = { position ->
+                                    val hitSlot = hitSlotAt(position.x)
+                                    if (hitSlot != Int.MIN_VALUE) {
+                                        pressedSlot = hitSlot
+                                        tryAwaitRelease()
+                                        pressedSlot = null
+                                    }
+                                },
+                                onTap = { position ->
+                                    val hitSlot = hitSlotAt(position.x)
+                                    if (hitSlot == Int.MIN_VALUE) return@detectTapGestures
                                     if (abs(hitSlot - page) < 0.5f) {
                                         onPlayAtIndex(modulo(hitSlot, size))
                                     } else {
@@ -366,20 +386,13 @@ internal fun PlayQueueCoverFlow(
                             item = queue[itemIndex],
                             slot = slot,
                             isCurrent = itemIndex == currentIndex,
+                            isPressed = pressedSlot == slot,
                             pageProvider = pageProvider,
                             coverSize = coverSize,
                             playbackScale = playbackScale,
                             edgeFadeStart = edgeFadeStart,
                             edgeFadeEnd = edgeFadeEnd,
                             labelAlpha = labelAlphaProvider,
-                            onTap = { distance ->
-                                if (distance < 0.3f) {
-                                    onPlayAtIndex(itemIndex)
-                                } else {
-                                    browsing = true
-                                    settleTo(slot.toFloat(), 0f)
-                                }
-                            },
                             modifier = Modifier.offset(x = centeredLeft, y = cardTop)
                         )
                     }
@@ -399,13 +412,13 @@ private fun CoverFlowCard(
     item: QueueItem,
     slot: Int,
     isCurrent: Boolean,
+    isPressed: Boolean,
     pageProvider: () -> Float,
     coverSize: Dp,
     playbackScale: Float,
     edgeFadeStart: Float,
     edgeFadeEnd: Float,
     labelAlpha: (Float) -> Float,
-    onTap: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
@@ -414,6 +427,11 @@ private fun CoverFlowCard(
     val cardCenterPx = with(LocalDensity.current) {
         (coverSize * COVER_FLOW_CARD_HEIGHT_RATIO * 0.5f).toPx()
     }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) MelodiaPress.Card.scale else 1f,
+        animationSpec = tween(120),
+        label = "cover_flow_press_scale"
+    )
     // 位移/旋转/缩放/透明度全部在绘制期按 page 现算：拖动时这里不重组，只重画图层
     val distanceProvider = { abs(slot - pageProvider()) }
 
@@ -432,8 +450,8 @@ private fun CoverFlowCard(
                     // 中心不转，两侧转到最大角度；取负角度才是「内沿近、外沿向后收」的圆柱感。
                     // 角度用指数缓动：交接时居中的那张先转出去，新来的旋入接管中心
                     rotationY = coverFlowRotationDeg(delta)
-                    scaleX = scale * playbackScale * handoffScale(distance)
-                    scaleY = scale * playbackScale * handoffScale(distance)
+                    scaleX = scale * playbackScale * handoffScale(distance) * pressScale
+                    scaleY = scale * playbackScale * handoffScale(distance) * pressScale
                     cameraDistance = coverSize.value * this@graphicsLayer.density *
                         COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT
                     transformOrigin = TransformOrigin(0.5f, cardCenterPx / size.height.coerceAtLeast(1f))
@@ -444,7 +462,6 @@ private fun CoverFlowCard(
                 modifier = Modifier
                     .size(coverSize)
                     .clip(shape)
-                    .pressable(MelodiaPress.Card, shape = shape) { onTap(distanceProvider()) }
                     .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
             ) {
                 AntiFlickerCoverImage(url = coverUrl, modifier = Modifier.fillMaxSize())
