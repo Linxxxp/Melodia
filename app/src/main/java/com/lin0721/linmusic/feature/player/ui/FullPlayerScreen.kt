@@ -357,6 +357,8 @@ private fun FullPlayerScreenContent(
     val previousQueueItem by viewModel.playerManager.previousQueueItem.collectAsStateWithLifecycle()
     val nextQueueItem by viewModel.playerManager.nextQueueItem.collectAsStateWithLifecycle()
     var showQueueSheet by remember { mutableStateOf(false) }
+    // 全屏播放页里的播放列表整页（3D cover flow），与停靠态/其它入口的队列弹层分开
+    var showQueuePage by remember { mutableStateOf(false) }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     var isLyricsFullScreen by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
@@ -532,6 +534,10 @@ private fun FullPlayerScreenContent(
 
     BackHandler(enabled = showQueueSheet) {
         showQueueSheet = false
+    }
+
+    BackHandler(enabled = showQueuePage) {
+        showQueuePage = false
     }
 
     MelodiaDismissBackHandler(
@@ -814,6 +820,12 @@ private fun FullPlayerScreenContent(
     // 宿主横屏：左列（停靠竖排那一套）常驻，右侧歌词栏宽度随面板铺开增长，停靠态为 0。
     // 侧栏 ↔ 全屏因此只剩一个宽度动画，没有两套左列并存的过渡帧
     val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
+    // 是否正处于全屏播放页：手机播放页本身就是整页；平板/车机面板只有铺开到全屏时才算，
+    // 侧栏停靠态仍是"面板 + 内容区"并排，队列沿用原来的弹层
+    val isFullscreenPlayerPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
+    val openQueue: () -> Unit = {
+        if (isFullscreenPlayerPage) showQueuePage = true else showQueueSheet = true
+    }
     val showColumnLayout by remember(usePluginWideLayout) {
         derivedStateOf { !usePluginWideLayout || fullscreenProgress() < WideCrossfadeEnd }
     }
@@ -998,7 +1010,7 @@ private fun FullPlayerScreenContent(
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
             onToggleRepeat = viewModel.playerManager::toggleRepeat,
             onOutputDeviceClick = { showOutputDeviceSheet = true },
-            onQueueClick = { showQueueSheet = true },
+            onQueueClick = openQueue,
             onShareClick = { shareCurrentSong() },
             onMoreClick = { showMoreOptionsSheet = true },
             onOpenFullScreenLyrics = { isLyricsFullScreen = true },
@@ -1365,7 +1377,7 @@ private fun FullPlayerScreenContent(
                         onPersonalFmModeClick = { showPersonalFmModeSheet = true },
                         onTrashFm = viewModel::trashCurrentFmSong,
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
-                        onQueueClick = { showQueueSheet = true },
+                        onQueueClick = openQueue,
                         onShareClick = { shareCurrentSong() },
                         connectedDevice = connectedDevice,
                         remoteDeviceName = remoteDeviceName,
@@ -1613,7 +1625,7 @@ private fun FullPlayerScreenContent(
                     Spacer(modifier = Modifier.height(blockGap))
                     ActionButtons(
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
-                        onQueueClick = { showQueueSheet = true },
+                        onQueueClick = openQueue,
                         onShareClick = { shareCurrentSong() },
                         connectedDevice = connectedDevice,
                         remoteDeviceName = remoteDeviceName,
@@ -1758,11 +1770,42 @@ private fun FullPlayerScreenContent(
             )
         }
 
-        val queuePodcastProgress = if (showQueueSheet) {
+        val queuePodcastProgress = if (showQueueSheet || showQueuePage) {
             viewModel.podcastProgress.collectAsStateWithLifecycle().value
         } else {
             emptyMap()
         }
+
+        // 全屏播放页的播放列表整页：3D cover flow，停靠态与播放页以外的入口仍走下面的队列弹层
+        FullPlayerQueuePage(
+            visible = showQueuePage,
+            queue = queue,
+            currentIndex = currentQueueIndex,
+            isPlaying = isPlaying,
+            playMode = playMode,
+            playContext = playContext,
+            playSource = playSource,
+            onSourceClick = openPlaylistSource,
+            podcastProgress = queuePodcastProgress,
+            sleepTimerRemaining = sleepTimerRemaining,
+            personalFmMode = personalFmMode,
+            onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
+            onReverseQueue = { viewModel.playerManager.reverseQueue() },
+            onToggleShuffle = viewModel.playerManager::toggleShuffle,
+            onClearQueue = {
+                viewModel.clearQueue()
+                showQueuePage = false
+            },
+            onDisableRoaming = { viewModel.playerManager.disableRoaming() },
+            onDisableIntelligence = { viewModel.playerManager.disableIntelligence() },
+            onDisablePersonalFm = viewModel::disablePersonalFm,
+            onPersonalFmModeClick = { showPersonalFmModeSheet = true },
+            onShowTimerClick = {
+                showQueuePage = false
+                showTimerSheet = true
+            },
+            onDismiss = { showQueuePage = false }
+        )
 
         FullPlayerSheets(
             songState = effectiveSongDetailState,

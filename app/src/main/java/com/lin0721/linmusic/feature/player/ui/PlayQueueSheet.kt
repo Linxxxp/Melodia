@@ -284,30 +284,13 @@ fun PlayQueueSheet(
 
     val queueStrings = S.player.queue
     val coreStrings = S.player.core
-    val commonStrings = S.common
     if (showClearConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmDialog = false },
-            title = { Text(queueStrings.clearQueueDialogTitle, color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text(queueStrings.clearQueueDialogMessage, color = MelodiaColors.TextSecondary, fontSize = 14.sp) },
-            confirmButton = {
-                MelodiaTextButton(
-                    onClick = {
-                        onClearQueue()
-                        showClearConfirmDialog = false
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Text(queueStrings.clearQueueConfirmYes, fontWeight = FontWeight.Bold)
-                }
+        QueueClearConfirmDialog(
+            onConfirm = {
+                onClearQueue()
+                showClearConfirmDialog = false
             },
-            dismissButton = {
-                MelodiaTextButton(onClick = { showClearConfirmDialog = false }) {
-                    Text(commonStrings.cancel, color = MaterialTheme.colorScheme.onSurface)
-                }
-            },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = MaterialTheme.shapes.medium
+            onDismiss = { showClearConfirmDialog = false }
         )
     }
 
@@ -644,6 +627,33 @@ fun PlayQueueSheet(
     }
 }
 
+// 清空队列确认：弹层与全屏播放列表页共用
+@Composable
+internal fun QueueClearConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val queueStrings = S.player.queue
+    val commonStrings = S.common
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(queueStrings.clearQueueDialogTitle, color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        text = { Text(queueStrings.clearQueueDialogMessage, color = MelodiaColors.TextSecondary, fontSize = 14.sp) },
+        confirmButton = {
+            MelodiaTextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text(queueStrings.clearQueueConfirmYes, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            MelodiaTextButton(onClick = onDismiss) {
+                Text(commonStrings.cancel, color = MaterialTheme.colorScheme.onSurface)
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium
+    )
+}
+
 @Composable
 private fun QueueHeader(
     queueSize: Int,
@@ -709,7 +719,7 @@ private fun QueueHeader(
 }
 
 @Composable
-private fun PlayModeInfoRow(
+internal fun PlayModeInfoRow(
     playMode: PlayMode,
     playContext: String?,
     sourceLabel: String? = playContext,
@@ -811,7 +821,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun BottomActionRow(
+internal fun BottomActionRow(
     playMode: PlayMode,
     playContext: String?,
     sleepTimerRemaining: Long,
