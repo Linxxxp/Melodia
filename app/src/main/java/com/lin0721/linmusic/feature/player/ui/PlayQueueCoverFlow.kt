@@ -71,8 +71,8 @@ import kotlinx.coroutines.launch
 // 相邻项中心距 0.58，再往外每项加 0.30（两侧角度很大、投影变窄，间距同步收紧才有轻微叠压）；
 // 中心项不旋转，两侧按距离最多转到 70°（接近侧视，越外越靠后）；
 // 缩放 1.08 → 0.86，再往外每项收 0.09（下限 0.54）；
-// 透视强度按「相机距离 = 封面边长 × 3.0」，卡片与屏幕一起变大时透视比例不变。
-// Compose 的 cameraDistance 以 1/160 dp 为单位（默认 8 ≈ 1280dp），因此要除以 160
+// 透视强度按「相机距离 = 封面像素边长 × 3.0」，卡片与屏幕一起变大时透视比例不变。
+// cameraDistance 传的是像素，Skia 内部按 inches 换算（×72），所以换算回像素要再除以 72
 private const val COVER_FLOW_FIRST_GAP_RATIO = 0.58f
 private const val COVER_FLOW_STEP_GAP_RATIO = 0.30f
 private const val COVER_FLOW_RANGE_RATIO = 0.44f
@@ -82,13 +82,13 @@ private const val COVER_FLOW_NEIGHBOR_SCALE = 0.86f
 private const val COVER_FLOW_SCALE_DECAY = 0.09f
 private const val COVER_FLOW_MIN_SCALE = 0.54f
 private const val COVER_FLOW_CAMERA_RATIO = 3.0f
-private const val COVER_FLOW_CAMERA_UNIT_DP = 160f
+private const val COVER_FLOW_CAMERA_UNIT = 72f
 
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
 // 计算封面尺寸时为信息条预留的高度（两行 + 与倒影的间距）
-private val CoverFlowLabelReserve = 46.dp
+private val CoverFlowLabelReserve = 54.dp
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -296,14 +296,14 @@ internal fun PlayQueueCoverFlow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(size, currentIndex, coverPx) {
+                        .pointerInput(size, currentIndex, coverPx, visibleRange) {
                             detectTapGestures(
                                 onTap = { position ->
                                     val centerX = this.size.width / 2f
                                     val baseSlot = floor(page).toInt()
                                     var hitSlot = Int.MIN_VALUE
                                     var hitDistance = Float.MAX_VALUE
-                                    for (slot in baseSlot - 3..baseSlot + 3) {
+                                    for (slot in baseSlot - visibleRange..baseSlot + visibleRange) {
                                         val cardCenterX = centerX +
                                             coverFlowOffsetDp(slot - page, coverSize.value) * density.density
                                         val d = abs(position.x - cardCenterX)
@@ -331,8 +331,8 @@ internal fun PlayQueueCoverFlow(
                 )
                 drawOrder.forEach { slot ->
                     val itemIndex = modulo(slot, size)
-                    // 用歌曲 id 做 key（不是槽位下标）：切随机/列表时队列会重排，卡片因此只是换位置，
-                    // 不会被销毁重建、图片也不会重新加载
+                    // 用「歌曲 id + 同曲出现序号」做 key（不是槽位下标）：切随机/列表时队列重排，
+                    // 卡片只是换位置，不会被销毁重建、图片也不会重新加载
                     key(queue[itemIndex].songId, songOccurrences[itemIndex]) {
                         CoverFlowCard(
                             item = queue[itemIndex],
@@ -404,8 +404,8 @@ private fun CoverFlowCard(
                     rotationY = coverFlowRotationDeg(delta)
                     scaleX = scale * playbackScale * handoffScale(distance)
                     scaleY = scale * playbackScale * handoffScale(distance)
-                    cameraDistance =
-                        coverSize.value * COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT_DP
+                    cameraDistance = coverSize.value * this@graphicsLayer.density *
+                        COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT
                     transformOrigin = TransformOrigin(0.5f, cardCenterPx / size.height.coerceAtLeast(1f))
                     alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) * handoffAlpha(distance)
                 }
