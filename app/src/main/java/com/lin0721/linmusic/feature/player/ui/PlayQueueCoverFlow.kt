@@ -196,8 +196,10 @@ internal fun PlayQueueCoverFlow(
             }
 
             // 拖动/落位过程中 page 每帧都在变，所以整条链路上不在（组合期）读它：
-            // 只有「整页跨到下一格」时用 derivedStateOf 触发一次重组，逐卡的几何全部放到绘制期算
+            // 只有「整页跨到下一格」「越过半格」时用 derivedStateOf 触发一次重组，逐卡的几何全部放到绘制期算
             val baseSlot by remember { derivedStateOf { floor(page).toInt() } }
+            // 离中心最近槽位：用来决定叠放顺序，拖动过半时新卡及时压到上层、接管中心
+            val focusSlot by remember { derivedStateOf { page.roundToInt() } }
             // 视口外的不组合：按中心距推算可见范围
             val visibleRange = ceil((maxWidth.value / 2f) / (coverSize.value * COVER_FLOW_RANGE_RATIO))
                 .toInt()
@@ -208,9 +210,9 @@ internal fun PlayQueueCoverFlow(
                     .sortedBy { abs(it - baseSlot) }
                     .distinctBy { modulo(it, size) }
             }
-            // 自远向近绘制，中心项最后画、自然压住两侧
-            val drawOrder = remember(visibleSlots, baseSlot) {
-                visibleSlots.sortedByDescending { abs(it - baseSlot) }
+            // 自远向近绘制，离中心最近的项最后画、自然压住两侧
+            val drawOrder = remember(visibleSlots, focusSlot) {
+                visibleSlots.sortedByDescending { abs(it - focusSlot) }
             }
             // 队列里同一首歌可能出现多次：按「songId + 第几次出现」给卡片做稳定 key，重排时复用而不是重建
             val songOccurrences = remember(queue) {
