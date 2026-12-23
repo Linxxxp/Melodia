@@ -13,7 +13,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,8 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,15 +75,15 @@ import kotlinx.coroutines.launch
 
 // 3D cover flow 的几何全部以封面边长为单位，取自参考仓库 vynody 的专辑 3D cover flow
 // （lib/pages/cover_flow/album_3d_cover_flow_view.dart）：
-// 相邻项中心距 0.58，再往外每项加 0.30（两侧角度很大、投影变窄，间距同步收紧才有轻微叠压）；
-// 中心项不旋转，两侧按距离最多转到 70°（接近侧视，越外越靠后）；
+// 相邻项中心距 0.52，再往外每项加 0.28（间距收紧、后方卡片略压在前一张后面）；
+// 中心项不旋转，两侧按距离最多转到 62°（明显侧转但还能看清封面）；
 // 缩放 1.08 → 0.86，再往外每项收 0.09（下限 0.54）；
 // 透视强度按「相机距离 = 封面像素边长 × 3.0」，卡片与屏幕一起变大时透视比例不变。
 // cameraDistance 传的是像素，Skia 内部按 inches 换算（×72），所以换算回像素要再除以 72
-private const val COVER_FLOW_FIRST_GAP_RATIO = 0.58f
-private const val COVER_FLOW_STEP_GAP_RATIO = 0.30f
+private const val COVER_FLOW_FIRST_GAP_RATIO = 0.52f
+private const val COVER_FLOW_STEP_GAP_RATIO = 0.28f
 private const val COVER_FLOW_RANGE_RATIO = 0.44f
-private const val COVER_FLOW_MAX_ROTATION_DEG = 70f
+private const val COVER_FLOW_MAX_ROTATION_DEG = 62f
 private const val COVER_FLOW_CENTER_SCALE = 1.08f
 private const val COVER_FLOW_NEIGHBOR_SCALE = 0.86f
 private const val COVER_FLOW_SCALE_DECAY = 0.09f
@@ -87,8 +94,8 @@ private const val COVER_FLOW_CAMERA_UNIT = 72f
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
-// 计算封面尺寸时为信息条预留的高度（两行 + 与倒影的间距）
-private val CoverFlowLabelReserve = 54.dp
+// 信息条直接叠在倒影上，只给封面很小的视口余量避免被底栏裁到
+private val CoverFlowLabelReserve = 20.dp
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -111,6 +118,15 @@ private const val COVER_FLOW_PAUSED_SCALE = 0.97f
 private const val COVER_FLOW_PLAYBACK_SCALE_MS = 220
 
 private val CoverFlowCorner = 14.dp
+// 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块
+private val CoverFlowReflectionFade = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.32f),
+    0.4f to Color.Black.copy(alpha = 0.12f),
+    0.75f to Color.Black.copy(alpha = 0.03f),
+    1f to Color.Transparent
+)
+// 当前播放曲目歌名前的小红点
+private val CurrentTrackDot = Color(0xFFFF453A)
 // easeOutCubic：与参考的 350ms 落位曲线一致
 private val CoverFlowSettleEasing = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
 
@@ -339,6 +355,7 @@ internal fun PlayQueueCoverFlow(
                         CoverFlowCard(
                             item = queue[itemIndex],
                             slot = slot,
+                            isCurrent = itemIndex == currentIndex,
                             pageProvider = pageProvider,
                             coverSize = coverSize,
                             playbackScale = playbackScale,
@@ -371,6 +388,7 @@ private fun modulo(value: Int, size: Int): Int = ((value % size) + size) % size
 private fun CoverFlowCard(
     item: QueueItem,
     slot: Int,
+    isCurrent: Boolean,
     pageProvider: () -> Float,
     coverSize: Dp,
     playbackScale: Float,
@@ -422,12 +440,20 @@ private fun CoverFlowCard(
                 AntiFlickerCoverImage(url = coverUrl, modifier = Modifier.fillMaxSize())
             }
             // 低开销倒影：复用同一张已缓存的封面位图，整张镜像后只露出封面底部的一段，
-            // 圆角遮罩与封面一致，再叠一层自上而下的暗色渐变让它自然淡出
+            // 圆角遮罩与封面一致；用 DstIn 蒙版做真正的透明度渐隐（顶部就很淡、向下几乎消失）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(coverSize * COVER_FLOW_REFLECTION_RATIO)
-                    .clip(shape)
+                    .graphicsLayer {
+                        this.shape = shape
+                        clip = true
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
+                    }
             ) {
                 AntiFlickerCoverImage(
                     url = coverUrl,
@@ -435,26 +461,17 @@ private fun CoverFlowCard(
                         .requiredSize(coverSize)
                         .graphicsLayer { scaleY = -1f }
                 )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.35f),
-                                1f to Color.Black.copy(alpha = 0.97f)
-                            )
-                        )
-                )
             }
         }
-        // 信息条挂在倒影下方；只跟随水平位移/缩放/透明度，不参与 rotationY，
+        // 信息条直接叠在倒影上层；只跟随水平位移/缩放/透明度，不参与 rotationY，
         // 侧后方的文字因此始终正向直立、可读
         CoverFlowCardLabel(
             item = item,
+            isCurrent = isCurrent,
             alpha = { labelAlpha(distanceProvider()) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = coverSize * COVER_FLOW_CARD_HEIGHT_RATIO)
+                .offset(y = coverSize)
                 .fillMaxWidth()
                 .graphicsLayer {
                     val delta = slot - pageProvider()
@@ -470,8 +487,8 @@ private fun CoverFlowCard(
     }
 }
 
-// 旋转角：|delta| 取 0.55 次幂，交接一开始就先转出去（最大角 70° 不变，静止姿态完全一致）。
-// 居中那张在拖动 1/4 页时已转到约 33°，1/2 页时约 48°，是「转出去」而不是横向被压扁
+// 旋转角：|delta| 取 0.55 次幂，交接一开始就先转出去（最大角 62° 不变，静止姿态完全一致）。
+// 居中那张在拖动 1/4 页时已转到约 29°，1/2 页时约 42°，是「转出去」而不是横向被压扁
 private fun coverFlowRotationDeg(delta: Float): Float =
     -COVER_FLOW_MAX_ROTATION_DEG * (if (delta < 0f) -1f else 1f) *
         minOf(abs(delta), 1f).pow(COVER_FLOW_ROTATION_POW)
@@ -516,23 +533,45 @@ private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Floa
     return alpha
 }
 
-// 卡片自己的歌名/歌手：跟随本卡片的位移/缩放/透明度，两行封顶，只对视口内的项组合
+// 卡片自己的歌名/歌手：跟随本卡片的位移/缩放/透明度，两行封顶，只对视口内的项组合；
+// 正在播放的那首在歌名前加一个红点
 @Composable
-private fun CoverFlowCardLabel(item: QueueItem, alpha: () -> Float, modifier: Modifier = Modifier) {
+private fun CoverFlowCardLabel(
+    item: QueueItem,
+    isCurrent: Boolean,
+    alpha: () -> Float,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha() }
-            .padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            .padding(top = 10.dp, start = 6.dp, end = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = item.title,
-            color = MelodiaColors.TextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(CurrentTrackDot)
+                )
+                Spacer(modifier = Modifier.size(5.dp))
+            }
+            Text(
+                text = item.title,
+                color = MelodiaColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
         Text(
             text = item.artist,
             color = MelodiaColors.TextSecondary,

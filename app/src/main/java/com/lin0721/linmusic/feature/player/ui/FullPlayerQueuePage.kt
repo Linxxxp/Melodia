@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -107,6 +109,15 @@ internal fun FullPlayerQueuePage(
                 animateMesh = isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
+                    // 整页吃掉所有触摸事件（子级手势先处理，这里只兜底消费），
+                    // 防止双击等手势穿透到底层全屏播放页
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                            }
+                        }
+                    }
                     // 仍然不透明（挡住下层播放页），但底色去一点饱和度、再压一层自上而下的暗渐变，
                     // 回到上一版那种柔和的取色底，而不是一块实色
                     .background(
