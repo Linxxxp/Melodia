@@ -1776,34 +1776,15 @@ private fun FullPlayerScreenContent(
             emptyMap()
         }
 
-        // 全屏播放页的播放列表整页：3D cover flow，停靠态与播放页以外的入口仍走下面的队列弹层
+        // 全屏播放页的播放列表整页：3D cover flow，外观沿用全屏歌词页；停靠态与播放页以外的入口仍走下面的队列弹层
         FullPlayerQueuePage(
             visible = showQueuePage,
             queue = queue,
             currentIndex = currentQueueIndex,
             isPlaying = isPlaying,
-            playMode = playMode,
-            playContext = playContext,
-            playSource = playSource,
-            onSourceClick = openPlaylistSource,
             podcastProgress = queuePodcastProgress,
-            sleepTimerRemaining = sleepTimerRemaining,
-            personalFmMode = personalFmMode,
+            colors = colors,
             onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
-            onReverseQueue = { viewModel.playerManager.reverseQueue() },
-            onToggleShuffle = viewModel.playerManager::toggleShuffle,
-            onClearQueue = {
-                viewModel.clearQueue()
-                showQueuePage = false
-            },
-            onDisableRoaming = { viewModel.playerManager.disableRoaming() },
-            onDisableIntelligence = { viewModel.playerManager.disableIntelligence() },
-            onDisablePersonalFm = viewModel::disablePersonalFm,
-            onPersonalFmModeClick = { showPersonalFmModeSheet = true },
-            onShowTimerClick = {
-                showQueuePage = false
-                showTimerSheet = true
-            },
             onDismiss = { showQueuePage = false }
         )
 

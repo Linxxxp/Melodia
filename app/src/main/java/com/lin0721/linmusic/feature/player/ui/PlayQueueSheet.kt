@@ -629,7 +629,7 @@ fun PlayQueueSheet(
 
 // 清空队列确认：弹层与全屏播放列表页共用
 @Composable
-internal fun QueueClearConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun QueueClearConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val queueStrings = S.player.queue
     val commonStrings = S.common
     AlertDialog(
@@ -719,7 +719,7 @@ private fun QueueHeader(
 }
 
 @Composable
-internal fun PlayModeInfoRow(
+private fun PlayModeInfoRow(
     playMode: PlayMode,
     playContext: String?,
     sourceLabel: String? = playContext,
@@ -821,7 +821,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-internal fun BottomActionRow(
+private fun BottomActionRow(
     playMode: PlayMode,
     playContext: String?,
     sleepTimerRemaining: Long,

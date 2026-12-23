@@ -33,10 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -124,7 +122,6 @@ internal fun PlayQueueCoverFlow(
         page = page.coerceIn(0f, lastIndex.toFloat())
     }
 
-    val accent = MelodiaColors.Accent
     Column(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(
             modifier = Modifier
@@ -175,15 +172,6 @@ internal fun PlayQueueCoverFlow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(accent.copy(alpha = 0.10f), Color.Transparent),
-                                center = Offset(size.width / 2f, size.height * 0.42f),
-                                radius = size.minDimension * 0.72f
-                            )
-                        )
-                    }
                     .draggable(
                         state = dragState,
                         orientation = Orientation.Horizontal,
