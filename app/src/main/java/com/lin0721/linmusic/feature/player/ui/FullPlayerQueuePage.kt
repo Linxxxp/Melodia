@@ -267,7 +267,7 @@ private fun QueuePageLyricBlock(
 }
 
 // 底栏控制条：心动模式开关（开启时高亮）、上一首、播放/暂停、下一首、播放模式（列表/单曲/随机三态循环）
-// 横竖屏都水平居中；样式与播放页的图标按钮一致，两边留出播放页的 MelodiaSpacing.md 边距，不贴屏幕边缘
+// 横竖屏都水平居中、整体再往中间收一点，不贴屏幕边缘
 @Composable
 private fun QueuePageControlStrip(
     isPlaying: Boolean,
@@ -282,8 +282,8 @@ private fun QueuePageControlStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.xs, Alignment.CenterHorizontally),
+            .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
         MelodiaIconButton(onClick = onToggleHeartMode) {

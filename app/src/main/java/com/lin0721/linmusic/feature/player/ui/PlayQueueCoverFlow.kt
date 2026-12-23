@@ -14,16 +14,15 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -31,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,10 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,44 +52,43 @@ import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
 import com.lin0721.linmusic.core.ui.components.AntiFlickerCoverImage
-import com.lin0721.linmusic.core.ui.components.PlayingEqualizerBars
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
-import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.roundToInt
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 // 3D cover flow 的几何全部以封面边长为单位，取自参考仓库 vynody 的专辑 3D cover flow
 // （lib/pages/cover_flow/album_3d_cover_flow_view.dart）：
-// 相邻项中心距 0.58，再往外每项加 0.34（角度加大后投影变窄，间距同步收紧才不会漏缝）；
-// 中心项不旋转，两侧按距离最多转到 72°（侧边卡片斜插入画面）；
-// 缩放 1.06 → 0.90，再往外每项收 0.08（下限 0.58）；透视强度等价于相机距离 = 封面边长 × 0.9（拉近，纵深感更强），
-// 卡片与屏幕一起变大时透视比例不变
-private const val COVER_FLOW_FIRST_GAP_RATIO = 0.48f
-private const val COVER_FLOW_STEP_GAP_RATIO = 0.26f
+// 相邻项中心距 0.58，再往外每项加 0.30（两侧角度很大、投影变窄，间距同步收紧才有轻微叠压）；
+// 中心项不旋转，两侧按距离最多转到 70°（接近侧视，越外越靠后）；
+// 缩放 1.08 → 0.86，再往外每项收 0.09（下限 0.54）；
+// 透视强度按「相机距离 = 封面边长 × 3.0」，卡片与屏幕一起变大时透视比例不变。
+// Compose 的 cameraDistance 以 1/160 dp 为单位（默认 8 ≈ 1280dp），因此要除以 160
+private const val COVER_FLOW_FIRST_GAP_RATIO = 0.58f
+private const val COVER_FLOW_STEP_GAP_RATIO = 0.30f
 private const val COVER_FLOW_RANGE_RATIO = 0.44f
-private const val COVER_FLOW_MAX_ROTATION_DEG = 78f
+private const val COVER_FLOW_MAX_ROTATION_DEG = 70f
 private const val COVER_FLOW_CENTER_SCALE = 1.08f
-private const val COVER_FLOW_NEIGHBOR_SCALE = 0.84f
-private const val COVER_FLOW_SCALE_DECAY = 0.10f
-private const val COVER_FLOW_MIN_SCALE = 0.52f
-private const val COVER_FLOW_CAMERA_RATIO = 0.95f
+private const val COVER_FLOW_NEIGHBOR_SCALE = 0.86f
+private const val COVER_FLOW_SCALE_DECAY = 0.09f
+private const val COVER_FLOW_MIN_SCALE = 0.54f
+private const val COVER_FLOW_CAMERA_RATIO = 3.0f
+private const val COVER_FLOW_CAMERA_UNIT_DP = 160f
 
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
-// 计算封面尺寸时为信息条预留的高度（两行 + 间距）
-private val CoverFlowLabelReserve = 42.dp
+// 计算封面尺寸时为信息条预留的高度（两行 + 与倒影的间距）
+private val CoverFlowLabelReserve = 46.dp
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -105,8 +102,8 @@ private const val COVER_FLOW_LABEL_FADE_MS = 160
 // 居中卡片的信息条常驻；其余项只在浏览时淡入
 private const val COVER_FLOW_LABEL_MAX_DISTANCE = 2.4f
 // 交接（转盘式旋入旋出）用到的曲线参数：旋转先转、位移先让、中点小幅收缩与淡出
-private const val COVER_FLOW_ROTATION_POW = 0.42f
-private const val COVER_FLOW_HANDOFF_GAP_POW = 0.85f
+private const val COVER_FLOW_ROTATION_POW = 0.55f
+private const val COVER_FLOW_HANDOFF_GAP_POW = 0.9f
 
 // 播放/暂停时整排封面的轻微缩放
 private const val COVER_FLOW_PLAYING_SCALE = 1.02f
@@ -135,6 +132,9 @@ internal fun PlayQueueCoverFlow(
     val scope = rememberCoroutineScope()
     var page by remember { mutableFloatStateOf(currentIndex.coerceAtLeast(0).toFloat()) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    // 上一次的队列实例与当前下标：用来区分「真正的切歌」和「切随机/列表导致的队列重排」
+    var lastQueue by remember { mutableStateOf(queue) }
+    var lastIndex by remember { mutableIntStateOf(currentIndex) }
 
     // 浏览中（拖动或落位动画未结束）：每张可见唱片下方显示自己的歌名/歌手；
     // 落位后整体淡出，只留居中项的信息。开关只在拖动开始/落位结束时各切一次，不逐帧改
@@ -212,6 +212,16 @@ internal fun PlayQueueCoverFlow(
             val drawOrder = remember(visibleSlots, baseSlot) {
                 visibleSlots.sortedByDescending { abs(it - baseSlot) }
             }
+            // 队列里同一首歌可能出现多次：按「songId + 第几次出现」给卡片做稳定 key，重排时复用而不是重建
+            val songOccurrences = remember(queue) {
+                val seen = HashMap<Long, Int>()
+                IntArray(queue.size) { i ->
+                    val id = queue[i].songId
+                    val occurrence = seen[id] ?: 0
+                    seen[id] = occurrence + 1
+                    occurrence
+                }
+            }
             // 屏幕边缘的淡出区间：卡片中心越过 fadeStart 开始二次淡出，超出 fadeEnd 完全透明
             val edgeFadeStart = maxWidth.value / 2f - 80f
             val edgeFadeEnd = edgeFadeStart + 80f + coverSize.value * 0.5f
@@ -223,13 +233,35 @@ internal fun PlayQueueCoverFlow(
                 maxOf(centered, browsingAlpha)
             }
 
-            // 只在「当前播放的歌曲」变化时平滑滑回居中；切播放模式/随机（歌曲不变）或打开页面都不动
-            LaunchedEffect(currentIndex, size, queue.getOrNull(currentIndex)?.songId) {
-                if (currentIndex !in 0 until size) return@LaunchedEffect
-                val target = currentIndex + ((page - currentIndex) / size).roundToInt() * size
-                if (abs(target - page) > 0.01f) {
-                    browsing = true
-                    settleTo(target.toFloat(), 0f)
+            // 队列重排（切随机/列表、反转、插删）时不强制回正，只把重排前居中的那首歌原地保留在新队列的对应槽位；
+            // 真正的切歌（当前播放项变了）才平滑滑回它所在的槽位。打开页面时 page 已经对准当前项，不会触发任何动画
+            LaunchedEffect(queue, currentIndex, size) {
+                val queueChanged = queue !== lastQueue
+                val oldQueue = lastQueue
+                val oldIndex = lastIndex
+                lastQueue = queue
+                lastIndex = currentIndex
+                if (size == 0 || currentIndex !in 0 until size) return@LaunchedEffect
+                val oldSongId = oldQueue.getOrNull(oldIndex)?.songId
+                val newSongId = queue.getOrNull(currentIndex)?.songId
+
+                if (queueChanged) {
+                    settleJob?.cancel()
+                    if (oldQueue.isNotEmpty()) {
+                        val centerSlot = page.roundToInt()
+                        val centerSongId = oldQueue[modulo(centerSlot, oldQueue.size)].songId
+                        val newIndex = queue.indexOfFirst { it.songId == centerSongId }
+                        if (newIndex >= 0) {
+                            // 保留小数偏移与环形圈数，重排后画面不跳、不转整圈
+                            val wrap = ((page - newIndex) / size).roundToInt() * size
+                            page = newIndex + wrap + (page - centerSlot)
+                        }
+                    }
+                }
+                // 当前播放的歌曲真的换了：平滑滑回它（重排但歌曲不变、或原本就在居中时都不会动）
+                if (newSongId != oldSongId || (!queueChanged && currentIndex != oldIndex)) {
+                    val target = currentIndex + ((page - currentIndex) / size).roundToInt() * size
+                    if (abs(target - page) > 0.01f) settleTo(target.toFloat(), 0f)
                 }
             }
 
@@ -243,7 +275,10 @@ internal fun PlayQueueCoverFlow(
                     .draggable(
                         state = dragState,
                         orientation = Orientation.Horizontal,
-                        onDragStarted = { browsing = true },
+                        onDragStarted = {
+                            settleJob?.cancel()
+                            browsing = true
+                        },
                         onDragStopped = { velocity ->
                             val threshold = COVER_FLOW_FLING_THRESHOLD_DP * density.density
                             val step = when {
@@ -298,7 +333,7 @@ internal fun PlayQueueCoverFlow(
                     val itemIndex = modulo(slot, size)
                     // 用歌曲 id 做 key（不是槽位下标）：切随机/列表时队列会重排，卡片因此只是换位置，
                     // 不会被销毁重建、图片也不会重新加载
-                    key(queue[itemIndex].songId) {
+                    key(queue[itemIndex].songId, songOccurrences[itemIndex]) {
                         CoverFlowCard(
                             item = queue[itemIndex],
                             slot = slot,
@@ -353,8 +388,7 @@ private fun CoverFlowCard(
     val distanceProvider = { abs(slot - pageProvider()) }
 
     Box(modifier = modifier.width(coverSize)) {
-        // 封面上单独成层并强制离屏合成：先按原尺寸栅格化（含圆角裁剪与阴影），再做一次 3D 变换采样，
-        // 避免阴影、圆角、边框、位图各自被 3D 变换重复重采样出毛边
+        // 封面与倒影一起成层做 3D 变换：圆角裁剪在各自子层内完成，旋转后不会露出直角
         Column(
             modifier = Modifier
                 .width(coverSize)
@@ -366,11 +400,12 @@ private fun CoverFlowCard(
 
                     translationX = offsetDp * this@graphicsLayer.density
                     // 中心不转，两侧转到最大角度；取负角度才是「内沿近、外沿向后收」的圆柱感。
-                    // 角度用 sqrt 缓动：交接时居中的那张先转出去，新来的旋入接管中心
+                    // 角度用指数缓动：交接时居中的那张先转出去，新来的旋入接管中心
                     rotationY = coverFlowRotationDeg(delta)
                     scaleX = scale * playbackScale * handoffScale(distance)
                     scaleY = scale * playbackScale * handoffScale(distance)
-                    cameraDistance = coverSize.value * COVER_FLOW_CAMERA_RATIO
+                    cameraDistance =
+                        coverSize.value * COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT_DP
                     transformOrigin = TransformOrigin(0.5f, cardCenterPx / size.height.coerceAtLeast(1f))
                     alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) * handoffAlpha(distance)
                 }
@@ -384,7 +419,8 @@ private fun CoverFlowCard(
             ) {
                 AntiFlickerCoverImage(url = coverUrl, modifier = Modifier.fillMaxSize())
             }
-            // 低开销倒影：与封面共用同一张已缓存的位图，单层镜像 + 圆角裁剪 + 一段自下而上的透明渐变
+            // 低开销倒影：复用同一张已缓存的封面位图，整张镜像后只露出封面底部的一段，
+            // 圆角遮罩与封面一致，再叠一层自上而下的暗色渐变让它自然淡出
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -394,7 +430,7 @@ private fun CoverFlowCard(
                 AntiFlickerCoverImage(
                     url = coverUrl,
                     modifier = Modifier
-                        .fillMaxSize()
+                        .requiredSize(coverSize)
                         .graphicsLayer { scaleY = -1f }
                 )
                 Box(
@@ -402,21 +438,21 @@ private fun CoverFlowCard(
                         .matchParentSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.55f),
-                                1f to Color.Black.copy(alpha = 0.98f)
+                                0f to Color.Black.copy(alpha = 0.35f),
+                                1f to Color.Black.copy(alpha = 0.97f)
                             )
                         )
                 )
             }
         }
-        // 信息条挂在封面下方；只跟随水平位移/缩放/透明度，不参与 rotationY，
+        // 信息条挂在倒影下方；只跟随水平位移/缩放/透明度，不参与 rotationY，
         // 侧后方的文字因此始终正向直立、可读
         CoverFlowCardLabel(
             item = item,
             alpha = { labelAlpha(distanceProvider()) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = coverSize)
+                .offset(y = coverSize * COVER_FLOW_CARD_HEIGHT_RATIO)
                 .fillMaxWidth()
                 .graphicsLayer {
                     val delta = slot - pageProvider()
@@ -432,8 +468,8 @@ private fun CoverFlowCard(
     }
 }
 
-// 旋转角：|delta| 取 0.42 次幂，交接一开始就先转出去（最大角 78° 不变，静止姿态完全一致）。
-// 居中那张在拖动 1/4 页时已转到约 44°，1/2 页时约 66°，是「转出去」而不是横向被压扁
+// 旋转角：|delta| 取 0.55 次幂，交接一开始就先转出去（最大角 70° 不变，静止姿态完全一致）。
+// 居中那张在拖动 1/4 页时已转到约 33°，1/2 页时约 48°，是「转出去」而不是横向被压扁
 private fun coverFlowRotationDeg(delta: Float): Float =
     -COVER_FLOW_MAX_ROTATION_DEG * (if (delta < 0f) -1f else 1f) *
         minOf(abs(delta), 1f).pow(COVER_FLOW_ROTATION_POW)
@@ -449,7 +485,7 @@ private fun handoffAlpha(distance: Float): Float = 1f - 0.34f * handoffProgress(
 // 卡片的水平位移（单位 dp，符号表示在中心的哪一侧）
 private fun coverFlowOffsetDp(delta: Float, coverSizeDp: Float): Float {
     val distance = abs(delta)
-    // 头一段用 |d|^0.85：交接刚开始就往外让，卡与卡之间先分开，而不是在中心互相压着
+    // 头一段用 |d|^0.9：交接刚开始就往外让，卡与卡之间先分开，而不是在中心互相压着
     val gapUnits = if (distance <= 1f) {
         COVER_FLOW_FIRST_GAP_RATIO * distance.pow(COVER_FLOW_HANDOFF_GAP_POW)
     } else {
@@ -468,7 +504,7 @@ private fun coverFlowScale(distance: Float): Float =
 
 // 越远越淡；再按卡片中心到视口边缘的距离做一次二次淡出，避免卡片在屏幕边被硬切
 private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Float, edgeFadeEnd: Float): Float {
-    var alpha = (1f - (distance - 1f) * 0.05f).coerceIn(0.55f, 1f)
+    var alpha = (1f - (distance - 1f) * 0.07f).coerceIn(0.48f, 1f)
     val distanceToCenter = abs(offsetDp)
     if (distanceToCenter > edgeFadeEnd) return 0f
     if (distanceToCenter > edgeFadeStart) {
@@ -484,7 +520,7 @@ private fun CoverFlowCardLabel(item: QueueItem, alpha: () -> Float, modifier: Mo
     Column(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha() }
-            .padding(top = 20.dp, start = 4.dp, end = 4.dp),
+            .padding(top = 12.dp, start = 4.dp, end = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
