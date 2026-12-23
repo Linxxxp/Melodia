@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import com.lin0721.linmusic.core.plugin.LayoutAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,7 +79,8 @@ fun MiniLyricLine(
     horizontalPadding: Dp = MelodiaSpacing.lg,
     textAlign: LayoutAlign? = null,
     // 放不下时横向滚动，否则截断加省略号
-    marquee: Boolean = false
+    marquee: Boolean = false,
+    fontSize: TextUnit = 14.sp
 ) {
     val content = resolveMiniLyricContent(lyrics, currentLyricIndex, isLoading, S.player.lyrics)
 
@@ -118,7 +120,7 @@ fun MiniLyricLine(
                     } else {
                         MelodiaColors.TextPrimary
                     },
-                    fontSize = 14.sp,
+                    fontSize = fontSize,
                     fontWeight = FontWeight.Medium,
                     fontFamily = LocalMelodiaFonts.current.lyrics,
                     maxLines = 1,
