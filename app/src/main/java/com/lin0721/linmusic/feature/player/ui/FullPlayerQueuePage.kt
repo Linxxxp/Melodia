@@ -34,6 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -104,7 +107,15 @@ internal fun FullPlayerQueuePage(
                 animateMesh = isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.base)
+                    // 仍然不透明（挡住下层播放页），但底色去一点饱和度、再压一层自上而下的暗渐变，
+                    // 回到上一版那种柔和的取色底，而不是一块实色
+                    .background(
+                        Brush.verticalGradient(
+                            0f to colors.base.desaturate(0.30f),
+                            0.55f to colors.base.desaturate(0.30f).darken(0.10f),
+                            1f to colors.base.desaturate(0.30f).darken(0.24f)
+                        )
+                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -118,20 +129,20 @@ internal fun FullPlayerQueuePage(
                         .padding(bottom = melodiaNavigationBarBottomPadding())
                 ) {
                     QueuePageTopBar(onDismiss = onDismiss)
-                    PlayQueueCoverFlow(
-                        queue = queue,
-                        currentIndex = currentIndex,
-                        isPlaying = isPlaying,
-                        onPlayAtIndex = onPlayAtIndex,
-                        modifier = Modifier.weight(1f)
-                    )
-                    // 底部这块接管原来固定歌曲信息的位置：当前歌词 + 下一句
+                    // 歌词回到顶部：当前句 + 下一句
                     QueuePageLyricBlock(
                         lyrics = lyrics,
                         currentLyricIndex = currentLyricIndex,
                         isPlaying = isPlaying,
                         isLoading = isLyricsLoading,
                         onOpenLyrics = onOpenLyrics
+                    )
+                    PlayQueueCoverFlow(
+                        queue = queue,
+                        currentIndex = currentIndex,
+                        isPlaying = isPlaying,
+                        onPlayAtIndex = onPlayAtIndex,
+                        modifier = Modifier.weight(1f)
                     )
                     QueuePageControlStrip(
                         isPlaying = isPlaying,
@@ -148,6 +159,14 @@ internal fun FullPlayerQueuePage(
         }
     }
 }
+
+// 底色柔化：往自身灰度方向混一点，降低饱和度但不改变明度
+private fun Color.desaturate(amount: Float): Color {
+    val luma = 0.299f * red + 0.587f * green + 0.114f * blue
+    return lerp(this, Color(luma, luma, luma, alpha), amount)
+}
+
+private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 
 // 顶栏与全屏歌词页同一套：左侧收起按钮（竖屏折叠箭头、横屏/宽屏退出全屏图标），
 // 歌词单独放在这一行下方居中，不会压到图标区域
@@ -178,7 +197,7 @@ private fun QueuePageTopBar(onDismiss: () -> Unit) {
     }
 }
 
-// 底部双行歌词：当前句加粗、字号更大，下一句小一号、透明度低一些；
+// 顶栏下的双行歌词：当前句加粗、字号更大，下一句小一号、透明度低一些；
 // 换句时整块向上滑出/滑入一次短过渡（不做逐字动画）。无歌词时退化为「纯音乐 / 暂无歌词 / 加载点」，
 // 高度留最小占位，避免整块忽有忽无把封面顶来顶去
 @Composable
@@ -200,8 +219,8 @@ private fun QueuePageLyricBlock(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpenLyrics)
-            .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.sm)
-            .heightIn(min = 54.dp),
+            .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm)
+            .heightIn(min = 66.dp),
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
@@ -224,23 +243,21 @@ private fun QueuePageLyricBlock(
                     Text(
                         text = line.text,
                         color = MelodiaColors.TextPrimary.copy(alpha = if (line.dimmed) 0.45f else 1f),
-                        fontSize = 17.sp,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        textAlign = TextAlign.Center
                     )
                     if (next != null) {
-                        Spacer(modifier = Modifier.size(MelodiaSpacing.xs))
+                        Spacer(modifier = Modifier.size(MelodiaSpacing.sm))
                         Text(
                             text = next,
                             color = MelodiaColors.TextSecondary.copy(alpha = 0.55f),
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -265,7 +282,7 @@ private fun QueuePageControlStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.xs),
+            .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.sm),
         horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.xs, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -274,7 +291,7 @@ private fun QueuePageControlStrip(
                 imageVector = MelodiaIcons.Sparkle,
                 contentDescription = S.player.core.heartModeDesc,
                 tint = if (isHeartModeActive) MelodiaColors.Accent else MelodiaColors.TextPrimary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
         MelodiaIconButton(onClick = onPlayPrevious) {
@@ -282,7 +299,7 @@ private fun QueuePageControlStrip(
                 imageVector = MelodiaIcons.SkipPrevious,
                 contentDescription = S.player.core.previousDesc,
                 tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
         MelodiaIconButton(onClick = onTogglePlayPause) {
@@ -290,7 +307,7 @@ private fun QueuePageControlStrip(
                 imageVector = if (isPlaying) MelodiaIcons.Pause else MelodiaIcons.Play,
                 contentDescription = null,
                 tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(34.dp)
             )
         }
         MelodiaIconButton(onClick = onPlayNext) {
@@ -298,7 +315,7 @@ private fun QueuePageControlStrip(
                 imageVector = MelodiaIcons.SkipNext,
                 contentDescription = S.player.core.nextDesc,
                 tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
         // 播放模式：图标与状态直接取 playMode，三态循环仍走 playerManager.rotatePlayMode
@@ -311,7 +328,7 @@ private fun QueuePageControlStrip(
                 },
                 contentDescription = S.player.core.playModeLabel(playMode),
                 tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
     }
