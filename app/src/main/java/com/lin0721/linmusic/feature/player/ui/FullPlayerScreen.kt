@@ -344,6 +344,12 @@ private fun FullPlayerScreenContent(
     val previousQueueItem by viewModel.playerManager.previousQueueItem.collectAsStateWithLifecycle()
     val nextQueueItem by viewModel.playerManager.nextQueueItem.collectAsStateWithLifecycle()
     var showQueueSheet by remember { mutableStateOf(false) }
+    // 全屏播放页状态下（手机全屏 / 平板面板全屏）队列用 3D cover flow 整页；停靠面板仍用底部弹层
+    val queueOpensFullPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
+    var showQueuePage by remember { mutableStateOf(false) }
+    val openQueue: () -> Unit = {
+        if (queueOpensFullPage) showQueuePage = true else showQueueSheet = true
+    }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     var isLyricsFullScreen by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
@@ -516,6 +522,10 @@ private fun FullPlayerScreenContent(
     val lyricsBackDismissState = rememberBackDismissState()
     val commentsBackDismissState = rememberBackDismissState()
     val commentFloorBackDismissState = rememberBackDismissState()
+
+    BackHandler(enabled = showQueuePage) {
+        showQueuePage = false
+    }
 
     BackHandler(enabled = showQueueSheet) {
         showQueueSheet = false
@@ -881,6 +891,14 @@ private fun FullPlayerScreenContent(
             isScrollGestureActive = false
             isGestureStartedAtTop = true
             isLyricsFullScreen = false
+            showQueuePage = false
+        }
+    }
+
+    // 平板面板退出全屏后回到停靠态，整页队列不再适用，直接收起
+    LaunchedEffect(isSidebarFullscreen) {
+        if (onToggleSidebarFullscreen != null && !isSidebarFullscreen) {
+            showQueuePage = false
         }
     }
 
@@ -960,7 +978,7 @@ private fun FullPlayerScreenContent(
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
             onToggleRepeat = viewModel.playerManager::toggleRepeat,
             onOutputDeviceClick = { showOutputDeviceSheet = true },
-            onQueueClick = { showQueueSheet = true },
+            onQueueClick = openQueue,
             onShareClick = { shareCurrentSong() },
             onMoreClick = { showMoreOptionsSheet = true },
             onOpenFullScreenLyrics = { isLyricsFullScreen = true },
@@ -1264,7 +1282,7 @@ private fun FullPlayerScreenContent(
                         onPersonalFmModeClick = { showPersonalFmModeSheet = true },
                         onTrashFm = viewModel::trashCurrentFmSong,
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
-                        onQueueClick = { showQueueSheet = true },
+                        onQueueClick = openQueue,
                         onShareClick = { shareCurrentSong() },
                         connectedDevice = connectedDevice,
                         remoteDeviceName = remoteDeviceName,
@@ -1484,7 +1502,7 @@ private fun FullPlayerScreenContent(
                     )
                     ActionButtons(
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
-                        onQueueClick = { showQueueSheet = true },
+                        onQueueClick = openQueue,
                         onShareClick = { shareCurrentSong() },
                         connectedDevice = connectedDevice,
                         remoteDeviceName = remoteDeviceName,
@@ -1772,6 +1790,28 @@ private fun FullPlayerScreenContent(
             onTimerDismiss = { showTimerSheet = false },
             onOutputDeviceSelected = { deviceId -> playerManager.setPreferredAudioDevice(deviceId) },
             onOutputDeviceDismiss = { showOutputDeviceSheet = false }
+        )
+
+        // 全屏播放页状态下的队列整页（3D cover flow）；停靠面板仍走上方的 PlayQueueSheet 弹层
+        FullPlayerQueuePage(
+            visible = showQueuePage && queue.isNotEmpty(),
+            queue = queue,
+            currentIndex = currentQueueIndex,
+            isPlaying = isPlaying,
+            playMode = playMode,
+            colors = colors,
+            lyrics = songDetailState.lyrics,
+            currentLyricIndex = currentLyricIndex,
+            isLyricsLoading = songDetailState.isLyricsLoading,
+            isHeartMode = intelligencePreferred || playContext == "intelligence",
+            isHeartModeAvailable = isHeartModeAvailable,
+            onTogglePlay = onTogglePlay,
+            onPlayNext = viewModel.playerManager::playNext,
+            onPlayPrevious = viewModel.playerManager::playPrevious,
+            onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
+            onToggleHeartMode = viewModel.playerManager::toggleIntelligence,
+            onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
+            onClose = { showQueuePage = false }
         )
 
         val commentSuccess = commentsState as? CommentsState.Success
