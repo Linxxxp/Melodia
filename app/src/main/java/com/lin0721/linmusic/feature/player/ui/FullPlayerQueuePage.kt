@@ -1,19 +1,27 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,14 +30,18 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.i18n.S
-import com.lin0721.linmusic.core.plugin.LayoutAlign
+import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
@@ -38,6 +50,9 @@ import com.lin0721.linmusic.core.ui.icons.FullscreenExit
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.Pause
 import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Repeat
+import com.lin0721.linmusic.core.ui.icons.RepeatOne
+import com.lin0721.linmusic.core.ui.icons.Shuffle
 import com.lin0721.linmusic.core.ui.icons.SkipNext
 import com.lin0721.linmusic.core.ui.icons.SkipPrevious
 import com.lin0721.linmusic.core.ui.icons.Sparkle
@@ -48,11 +63,11 @@ import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
-import com.lin0721.linmusic.feature.podcast.domain.PodcastProgressEntry
 
 // 全屏播放页里的播放列表整页：沿用全屏歌词页那一套外观（同一 Immersive 背景、同一顶栏收起按钮与整页进出），
-// 顶栏下方是跟随播放进度的单行歌词，中间只有 3D cover flow 与居中项的歌名/歌手/序号，
-// 底部左侧一条控制条（心动模式、上一首、播放/暂停、下一首）。不再挂队列弹层的标题、数量、反转/清空与模式行。
+// 顶栏下方是跟随播放进度的单行歌词，中间是 3D cover flow（居中那张自带歌名/歌手，浏览时每张都带），
+// 底部一条居中的控制条（心动模式、上一首、播放/暂停、下一首、播放模式）。
+// 不再挂队列弹层的标题、数量、反转/清空与模式行，也不再单独留一块底部歌曲信息。
 // 只在「播放页处于全屏态时点队列」这一入口使用；停靠态与播放页以外的入口仍走 PlayQueueSheet 弹层
 @Composable
 internal fun FullPlayerQueuePage(
@@ -61,16 +76,17 @@ internal fun FullPlayerQueuePage(
     currentIndex: Int,
     isPlaying: Boolean,
     isHeartModeActive: Boolean,
+    playMode: PlayMode,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isLyricsLoading: Boolean,
-    podcastProgress: Map<Long, PodcastProgressEntry>,
     colors: PlayerBackdropPalette,
     onPlayAtIndex: (Int) -> Unit,
     onToggleHeartMode: () -> Unit,
     onPlayPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPlayNext: () -> Unit,
+    onCyclePlayMode: () -> Unit,
     onOpenLyrics: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -80,11 +96,15 @@ internal fun FullPlayerQueuePage(
         exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
     ) {
         ImmersiveTheme(base = colors.base) {
+            // 整页盖住下层播放页：先铺一层不透明的 base 底色，再叠沉浸背景（背景本身是半透明的，
+            // 只靠它挡不住下面那张播放页，会透出封面和控件）
             PlayerBackdrop(
                 base = colors.base,
                 mode = BackdropMode.Immersive,
                 animateMesh = isPlaying,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.base)
             ) {
                 Column(
                     modifier = Modifier
@@ -98,33 +118,30 @@ internal fun FullPlayerQueuePage(
                         .padding(bottom = melodiaNavigationBarBottomPadding())
                 ) {
                     QueuePageTopBar(onDismiss = onDismiss)
-                    // 顶栏下方单独一行居中歌词：字号比播放页的小歌词大一号，宽屏时也只占中间一条
-                    MiniLyricLine(
-                        lyrics = lyrics,
-                        currentLyricIndex = currentLyricIndex,
-                        isPlaying = isPlaying,
-                        isLoading = isLyricsLoading,
-                        onClick = onOpenLyrics,
-                        horizontalPadding = MelodiaSpacing.lg,
-                        textAlign = LayoutAlign.CENTER,
-                        marquee = true,
-                        fontSize = 16.sp
-                    )
                     PlayQueueCoverFlow(
                         queue = queue,
                         currentIndex = currentIndex,
                         isPlaying = isPlaying,
-                        podcastProgress = podcastProgress,
                         onPlayAtIndex = onPlayAtIndex,
                         modifier = Modifier.weight(1f)
+                    )
+                    // 底部这块接管原来固定歌曲信息的位置：当前歌词 + 下一句
+                    QueuePageLyricBlock(
+                        lyrics = lyrics,
+                        currentLyricIndex = currentLyricIndex,
+                        isPlaying = isPlaying,
+                        isLoading = isLyricsLoading,
+                        onOpenLyrics = onOpenLyrics
                     )
                     QueuePageControlStrip(
                         isPlaying = isPlaying,
                         isHeartModeActive = isHeartModeActive,
+                        playMode = playMode,
                         onToggleHeartMode = onToggleHeartMode,
                         onPlayPrevious = onPlayPrevious,
                         onTogglePlayPause = onTogglePlayPause,
-                        onPlayNext = onPlayNext
+                        onPlayNext = onPlayNext,
+                        onCyclePlayMode = onCyclePlayMode
                     )
                 }
             }
@@ -161,16 +178,89 @@ private fun QueuePageTopBar(onDismiss: () -> Unit) {
     }
 }
 
-// 底栏控制条：心动模式开关（开启时高亮）、上一首、播放/暂停、下一首，横竖屏都水平居中；
-// 样式与播放页的图标按钮一致，两边留出播放页的 MelodiaSpacing.md 边距，不贴屏幕边缘
+// 底部双行歌词：当前句加粗、字号更大，下一句小一号、透明度低一些；
+// 换句时整块向上滑出/滑入一次短过渡（不做逐字动画）。无歌词时退化为「纯音乐 / 暂无歌词 / 加载点」，
+// 高度留最小占位，避免整块忽有忽无把封面顶来顶去
+@Composable
+private fun QueuePageLyricBlock(
+    lyrics: List<LyricLine>,
+    currentLyricIndex: Int,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onOpenLyrics: () -> Unit
+) {
+    val currentLine = resolveMiniLyricContent(lyrics, currentLyricIndex, isLoading, S.player.lyrics)
+    val nextText = if (!currentLine.dimmed && currentLine.text != null) {
+        lyrics.getOrNull(currentLyricIndex + 1)?.text?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenLyrics)
+            .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.sm)
+            .heightIn(min = 54.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = currentLine to nextText,
+            transitionSpec = {
+                (slideInVertically(tween(280)) { it / 2 } + fadeIn(tween(280))) togetherWith
+                    (slideOutVertically(tween(280)) { -it / 2 } + fadeOut(tween(180)))
+            },
+            label = "queue_page_lyric"
+        ) { state ->
+            val line = state.first
+            val next = state.second
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (line.text == null) {
+                    LoadingDotsAnimation(
+                        color = MelodiaColors.TextPrimary.copy(alpha = 0.35f),
+                        isPlaying = isPlaying
+                    )
+                } else {
+                    Text(
+                        text = line.text,
+                        color = MelodiaColors.TextPrimary.copy(alpha = if (line.dimmed) 0.45f else 1f),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (next != null) {
+                        Spacer(modifier = Modifier.size(MelodiaSpacing.xs))
+                        Text(
+                            text = next,
+                            color = MelodiaColors.TextSecondary.copy(alpha = 0.55f),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 底栏控制条：心动模式开关（开启时高亮）、上一首、播放/暂停、下一首、播放模式（列表/单曲/随机三态循环）
+// 横竖屏都水平居中；样式与播放页的图标按钮一致，两边留出播放页的 MelodiaSpacing.md 边距，不贴屏幕边缘
 @Composable
 private fun QueuePageControlStrip(
     isPlaying: Boolean,
     isHeartModeActive: Boolean,
+    playMode: PlayMode,
     onToggleHeartMode: () -> Unit,
     onPlayPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onPlayNext: () -> Unit
+    onPlayNext: () -> Unit,
+    onCyclePlayMode: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -209,6 +299,19 @@ private fun QueuePageControlStrip(
                 contentDescription = S.player.core.nextDesc,
                 tint = MelodiaColors.TextPrimary,
                 modifier = Modifier.size(24.dp)
+            )
+        }
+        // 播放模式：图标与状态直接取 playMode，三态循环仍走 playerManager.rotatePlayMode
+        MelodiaIconButton(onClick = onCyclePlayMode) {
+            Icon(
+                imageVector = when (playMode) {
+                    PlayMode.LIST_LOOP -> MelodiaIcons.Repeat
+                    PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne
+                    PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
+                },
+                contentDescription = S.player.core.playModeLabel(playMode),
+                tint = MelodiaColors.TextPrimary,
+                modifier = Modifier.size(22.dp)
             )
         }
     }
