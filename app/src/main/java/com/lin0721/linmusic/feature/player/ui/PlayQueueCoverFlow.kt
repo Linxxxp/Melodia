@@ -84,11 +84,13 @@ private const val COVER_FLOW_CAMERA_RATIO = 1.48f
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
 
-// 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项
-private const val COVER_FLOW_DRAG_RATIO = 0.70f
+// 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
+// 0.55 比参考实现的 0.70 更松：同样的手指位移能多翻约 27%，拖动更跟手
+private const val COVER_FLOW_DRAG_RATIO = 0.55f
 private const val COVER_FLOW_DRAG_OVERSHOOT = 0.4f
 private const val COVER_FLOW_SETTLE_MS = 350
-private const val COVER_FLOW_FLING_THRESHOLD_DP = 200f
+// 轻扫阈值同样下调（200 → 130 dp/s），小幅快扫也能翻页
+private const val COVER_FLOW_FLING_THRESHOLD_DP = 130f
 
 private val CoverFlowCorner = 14.dp
 // easeOutCubic：与参考的 350ms 落位曲线一致

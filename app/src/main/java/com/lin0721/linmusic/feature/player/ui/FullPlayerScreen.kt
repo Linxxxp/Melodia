@@ -1782,9 +1782,18 @@ private fun FullPlayerScreenContent(
             queue = queue,
             currentIndex = currentQueueIndex,
             isPlaying = isPlaying,
+            playMode = playMode,
+            lyrics = songDetailState.miniLyricLines,
+            currentLyricIndex = currentLyricIndex,
+            isLyricsLoading = songDetailState.isMiniLyricLoading,
             podcastProgress = queuePodcastProgress,
             colors = colors,
             onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
+            onToggleShuffle = viewModel.playerManager::toggleShuffle,
+            onOpenLyrics = {
+                showQueuePage = false
+                isLyricsFullScreen = true
+            },
             onDismiss = { showQueuePage = false }
         )
 
