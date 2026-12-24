@@ -115,9 +115,13 @@ internal fun FullScreenLyricsStage(
     // 唱片架迷你歌词：同一个 Stage 缩放绘制时置 1，整句单次绘制（无逐字流光/逐词强调/辉光/上浮），
     // 随形态进度连续过渡到 0（沉浸态保留逐字）。绘制期读取，不逐帧重组
     plainLineProvider: (() -> Float)? = null,
-    // 沉浸长句最多折 3 行，且单行超过 charsPerLine 个汉字位就换行；唱片架迷你歌词固定 1 行
-    wrapLines: Int = 3,
-    charsPerLine: Int = 10
+    // 沉浸长句按可用宽度自然折行（charsPerLine 已取消，仅为调用兼容保留）；唱片架迷你歌词固定 1 行
+    wrapLines: Int = 6,
+    charsPerLine: Int = 0,
+    // 唱片架迷你歌词固定字号：不参与宽度/高度自适应，避免随歌词长短时大时小
+    fixedMainFontSp: Float? = null,
+    // 唱片架迷你歌词整句静态绘制，无需 60fps 逐字帧循环；仅沉浸态/过渡期开启
+    sweepFrameLoop: Boolean = true
 ) {
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
@@ -133,7 +137,7 @@ internal fun FullScreenLyricsStage(
         contentAlignment = Alignment.Center
     ) {
         val currentText = lyrics.getOrNull(currentIndex)?.text?.ifBlank { "♪" } ?: ""
-        // 折行宽度与字号同源：单行最多 charsPerLine 个汉字位，超长先缩字号直到不超过 3 行
+        // 沉浸态按可用宽度自然折行、字号自适应但不低于 30sp；唱片架迷你歌词固定字号
         val layoutMetrics = rememberLyricLayoutMetrics(
             text = currentText,
             visibleWidth = maxWidth,
@@ -145,10 +149,13 @@ internal fun FullScreenLyricsStage(
             fontSizeSetting = fontSize,
             fontScale = fontScale,
             maxLines = wrapLines,
-            charsPerLine = charsPerLine
+            charsPerLine = charsPerLine,
+            fixedMainFontSp = fixedMainFontSp
         )
         val layoutWidthPx = layoutMetrics.wrapWidthPx
         val mainFontSize = layoutMetrics.fontSizeSp
+        // 行间距随字号等比（约 16dp @ 38sp）：共享 Stage 被缩放成迷你歌词时，当前/下一句间距与固定 22sp 布局一致
+        val lineGap = with(density) { (mainFontSize * LineGapRatio).sp.toDp() }
         // 当前句与下一句 / 辅助行保持固定比例
         val nextFontSize = mainFontSize * NextFontScale
         val secondaryFontSize = mainFontSize * SecondaryFontScale
@@ -280,9 +287,19 @@ internal fun FullScreenLyricsStage(
                     }
                 }
 
-                LaunchedEffect(shown, current?.timeMs, lineDurationMs, isPlaying, motionEnabled, isCurrentSlot) {
+                LaunchedEffect(
+                    shown,
+                    current?.timeMs,
+                    lineDurationMs,
+                    isPlaying,
+                    motionEnabled,
+                    isCurrentSlot,
+                    sweepFrameLoop
+                ) {
                     val line = current ?: return@LaunchedEffect
-                    if (!isCurrentSlot || !isPlaying || !motionEnabled) return@LaunchedEffect
+                    if (!shouldRunLyricSweepFrameLoop(isCurrentSlot, isPlaying, motionEnabled, sweepFrameLoop)) {
+                        return@LaunchedEffect
+                    }
                     val duration = lineDurationMs.takeIf { it > 0L } ?: DefaultSweepDurationMs
                     while (true) {
                         val finished = withFrameNanos { frameNanos ->
@@ -349,7 +366,7 @@ internal fun FullScreenLyricsStage(
                         }
                     }
                     if (next != null) {
-                        if (current != null) Spacer(modifier = Modifier.height(LineGap))
+                        if (current != null) Spacer(modifier = Modifier.height(lineGap))
                         // 旧句退出动画期间下一句已由新块接管，这里保留占位但隐藏，避免同句重叠
                         Text(
                             text = next.text.ifBlank { "♪" },
@@ -449,7 +466,7 @@ private fun SweepLyricLine(
                     val brightOverlay = ink.copy(alpha = ink.alpha * k)
                     val blockTop = (size.height - model.blockHeight) / 2f
 
-                    // 唱片架迷你歌词：整句单次绘制，无逐字流光/逐词强调/辉光/上浮，只留整句级轻过渡
+                    // 唱片架迷你歌词：整句单次绘制，无逐字流光/逐词强调/辉光/上浮
                     if (plainness >= 0.999f) {
                         val originX = (size.width - model.textWidth) / 2f
                         drawText(
@@ -459,88 +476,67 @@ private fun SweepLyricLine(
                         )
                         return@drawBehind
                     }
-                    // UiMotion 关闭：沉浸态也直接整句静态绘制，折行后每一行按整体居中基准摆放
-                    if (!motionEnabled) {
-                        val lineLeft = FloatArray(model.lineCount) {
-                            (size.width - model.lineWidths[it]) / 2f
-                        }
-                        for (glyph in model.glyphs) {
-                            val glyphLayout = glyph.layout ?: continue
-                            drawGlyph(
-                                layout = glyphLayout,
-                                tx = lineLeft[glyph.lineIndex] + glyph.x,
-                                ty = blockTop + glyph.y,
-                                scale = 1f,
-                                color = brightInk
-                            )
-                        }
-                        return@drawBehind
-                    }
 
-                    val sample = model.track?.sample(elapsedMs.toLong())
+                    // 以下逐字扫光/强调/辉光逻辑与基线 0e0b6c7d 保持一致；折行后仅把进度轴改为文本流坐标，
+                    // 每行各自水平居中，行内按 lineLeft 摆放。
+                    val sample = if (motionEnabled) model.track?.sample(elapsedMs.toLong()) else null
                     val feather = model.featherPx
                     val halfFeather = feather * 0.5f
-                    val sweepCenter = if (sample != null) {
-                        sample.distance + sample.featherOffset * feather
-                    } else {
-                        model.flowWidth + feather
+                    val center = when {
+                        !motionEnabled -> model.flowWidth + feather
+                        sample != null -> sample.distance + sample.featherOffset * feather
+                        else -> model.flowWidth + feather
                     }
-                    // 从唱片架迷你歌词过渡到沉浸时不出现「暗字闪一下」：逐字效果强度随形态进度淡入，
-                    // 扫光中心同时从整行末尾（全亮）连续接管到真实进度
-                    val effect = (1f - plainness).coerceIn(0f, 1f)
-                    val center = (model.flowWidth + feather) +
-                        (sweepCenter - (model.flowWidth + feather)) * effect
                     val fadeLeft = center - halfFeather
                     val fadeRight = center + halfFeather
-                    // 折行后逐字进度沿文本流推进：每行各自水平居中，行内按行首偏移摆放
+                    val allSwept = !motionEnabled || fadeLeft >= model.flowWidth
                     val lineLeft = FloatArray(model.lineCount) {
                         (size.width - model.lineWidths[it]) / 2f
                     }
-                    val allSwept = fadeLeft >= model.flowWidth
                     val em = emPx
                     val pivotY = model.pivotY
 
-                    // 1) 逐词 emphasis 的柔光先画，保证正文永远压在光晕之上（强度随 effect 淡入）
-                    if (effect > 0.001f) {
-                    for (glyph in model.glyphs) {
-                        val glyphLayout = glyph.layout ?: continue
-                        val group = glyph.token?.emphasisGroup ?: continue
-                        val timing = group.timing
-                        val start = timing.delayForCharacter(glyph.charIndexInGroup)
-                        if (elapsedMs <= start) continue
-                        val frame = emphasisSample(
-                            lineElapsedMs = elapsedMs,
-                            timing = timing,
-                            characterIndex = glyph.charIndexInGroup,
-                            totalCharacters = group.count
-                        )
-                        if (frame.glowAlpha <= 0.001f || frame.radiusFraction <= 0.001f) continue
-                        val radius = em * frame.glowRadiusEm
-                        if (radius <= 0.15f) continue
-                        val scale = frame.scale
-                        val tx = lineLeft[glyph.lineIndex] + glyph.x +
-                            glyph.width * 0.5f * (1f - scale) +
-                            em * frame.translateXEm * scale
-                        val ty = blockTop + glyph.y + pivotY * (1f - scale) +
-                            em * (frame.floatYEm + frame.translateYEm * scale)
-                        val sweepFactor = glowSweepFactor(
-                            glyph.flowStart + glyph.width * 0.5f,
-                            fadeLeft,
-                            fadeRight
-                        )
-                        val alpha = ink.alpha * k * frame.glowAlpha *
-                            frame.radiusFraction * sweepFactor * effect
-                        if (alpha <= 0.001f) continue
-                        drawHaloGlyph(
-                            layout = glyphLayout,
-                            ink = ink,
-                            tx = tx,
-                            ty = ty,
-                            scale = scale,
-                            radius = radius,
-                            alpha = alpha
-                        )
-                    }
+                    // 1) 逐词 emphasis 的柔光先画，保证正文永远压在光晕之上（与基线一致）
+                    if (motionEnabled) {
+                        for (glyph in model.glyphs) {
+                            val glyphLayout = glyph.layout ?: continue
+                            val group = glyph.token?.emphasisGroup ?: continue
+                            val timing = group.timing
+                            val start = timing.delayForCharacter(glyph.charIndexInGroup)
+                            if (elapsedMs <= start) continue
+                            val frame = emphasisSample(
+                                lineElapsedMs = elapsedMs,
+                                timing = timing,
+                                characterIndex = glyph.charIndexInGroup,
+                                totalCharacters = group.count
+                            )
+                            if (frame.glowAlpha <= 0.001f || frame.radiusFraction <= 0.001f) continue
+                            val radius = em * frame.glowRadiusEm
+                            if (radius <= 0.15f) continue
+                            val scale = frame.scale
+                            val tx = lineLeft[glyph.lineIndex] + glyph.x +
+                                glyph.width * 0.5f * (1f - scale) +
+                                em * frame.translateXEm * scale
+                            val ty = blockTop + glyph.y + pivotY * (1f - scale) +
+                                em * (frame.floatYEm + frame.translateYEm * scale)
+                            val sweepFactor = glowSweepFactor(
+                                glyph.flowStart + glyph.width * 0.5f,
+                                fadeLeft,
+                                fadeRight
+                            )
+                            val alpha = ink.alpha * k * frame.glowAlpha *
+                                frame.radiusFraction * sweepFactor
+                            if (alpha <= 0.001f) continue
+                            drawHaloGlyph(
+                                layout = glyphLayout,
+                                ink = ink,
+                                tx = tx,
+                                ty = ty,
+                                scale = scale,
+                                radius = radius,
+                                alpha = alpha
+                            )
+                        }
                     }
 
                     // 2) 正文：逐字变换（普通上浮 / emphasis 缩放错位上浮），再按扫光做暗部与亮部叠加
@@ -550,30 +546,31 @@ private fun SweepLyricLine(
                         var scale = 1f
                         var tx = glyph.x
                         var ty = 0f
-                        val group = token?.emphasisGroup
-                        val emphasisStart = group?.timing
-                            ?.delayForCharacter(glyph.charIndexInGroup)
-                            ?: Double.POSITIVE_INFINITY
-                        if (group != null && elapsedMs > emphasisStart) {
-                            val frame = emphasisSample(
-                                lineElapsedMs = elapsedMs,
-                                timing = group.timing,
-                                characterIndex = glyph.charIndexInGroup,
-                                totalCharacters = group.count
-                            )
-                            // 逐字效果强度随 effect 淡入：唱片架迷你歌词不出现缩放/上浮
-                            scale = 1f + (frame.scale - 1f) * effect
-                            tx = glyph.x + (glyph.width * 0.5f * (1f - scale) +
-                                em * frame.translateXEm * scale) * effect
-                            ty = (pivotY * (1f - scale) +
-                                em * (frame.floatYEm + frame.translateYEm * scale)) * effect
-                        } else if (group == null && token != null) {
-                            val lift = normalFloatYEm(
-                                sampleTimeMs = elapsedMs,
-                                wordStartMs = token.beginMs.toDouble(),
-                                wordDurationMs = token.durationMs.toDouble()
-                            )
-                            ty = em * lift * effect
+                        if (motionEnabled) {
+                            val group = token?.emphasisGroup
+                            val emphasisStart = group?.timing
+                                ?.delayForCharacter(glyph.charIndexInGroup)
+                                ?: Double.POSITIVE_INFINITY
+                            if (group != null && elapsedMs > emphasisStart) {
+                                val frame = emphasisSample(
+                                    lineElapsedMs = elapsedMs,
+                                    timing = group.timing,
+                                    characterIndex = glyph.charIndexInGroup,
+                                    totalCharacters = group.count
+                                )
+                                scale = frame.scale
+                                tx = glyph.x + glyph.width * 0.5f * (1f - scale) +
+                                    em * frame.translateXEm * scale
+                                ty = pivotY * (1f - scale) +
+                                    em * (frame.floatYEm + frame.translateYEm * scale)
+                            } else if (group == null && token != null) {
+                                val lift = normalFloatYEm(
+                                    sampleTimeMs = elapsedMs,
+                                    wordStartMs = token.beginMs.toDouble(),
+                                    wordDurationMs = token.durationMs.toDouble()
+                                )
+                                ty = em * lift
+                            }
                         }
                         val drawX = lineLeft[glyph.lineIndex] + tx
                         val drawY = blockTop + glyph.y + ty
@@ -603,9 +600,10 @@ private fun SweepLyricLine(
                                         color = brightOverlay
                                     )
                                 } else {
-                                    // 渐变锚定在该字的文本流坐标里，扣除字内缩放/位移，避免扫光随字形一起漂
-                                    val localStart = (fadeLeft - glyph.flowStart - tx) / scale
-                                    val localEnd = (fadeRight - glyph.flowStart - tx) / scale
+                                    // 渐变锚定在文本流坐标里，抵消逐字缩放/位移，避免扫光随字形一起漂
+                                    val flowTransform = tx - glyph.x
+                                    val localStart = (fadeLeft - glyph.flowStart - flowTransform) / scale
+                                    val localEnd = (fadeRight - glyph.flowStart - flowTransform) / scale
                                     val brush = Brush.horizontalGradient(
                                         colors = listOf(ink, ink.copy(alpha = 0f)),
                                         startX = localStart,
@@ -733,7 +731,8 @@ private fun rememberLyricLayoutMetrics(
     fontSizeSetting: Int,
     fontScale: Float,
     maxLines: Int,
-    charsPerLine: Int
+    charsPerLine: Int,
+    fixedMainFontSp: Float? = null
 ): LyricLayoutMetrics = remember(
     text,
     visibleWidth,
@@ -745,7 +744,8 @@ private fun rememberLyricLayoutMetrics(
     fontSizeSetting,
     fontScale,
     maxLines,
-    charsPerLine
+    charsPerLine,
+    fixedMainFontSp
 ) {
     computeLyricLayoutMetrics(
         text = text,
@@ -758,7 +758,8 @@ private fun rememberLyricLayoutMetrics(
         fontSizeSetting = fontSizeSetting,
         fontScale = fontScale,
         maxLines = maxLines,
-        charsPerLine = charsPerLine
+        charsPerLine = charsPerLine,
+        fixedMainFontSp = fixedMainFontSp
     )
 }
 
@@ -796,29 +797,36 @@ internal fun computeLyricLayoutMetrics(
     fontSizeSetting: Int,
     fontScale: Float,
     maxLines: Int = 1,
-    charsPerLine: Int = 10
+    charsPerLine: Int = 10,
+    fixedMainFontSp: Float? = null
 ): LyricLayoutMetrics {
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredLegacyCharLimit = charsPerLine
     if (visibleWidth <= 0.dp || visibleHeight <= 0.dp) {
         val fallbackWidth = with(density) {
             (visibleWidth - horizontalPadding * 2).toPx().coerceAtLeast(1f)
         }
-        return LyricLayoutMetrics(22f, fallbackWidth)
+        return LyricLayoutMetrics(fixedMainFontSp ?: 22f, fallbackWidth)
     }
     val contentWidth = (visibleWidth - horizontalPadding * 2).coerceAtLeast(1.dp)
     val contentWidthPx = with(density) { contentWidth.toPx().coerceAtLeast(1f) }
+    if (fixedMainFontSp != null) {
+        // 唱片架迷你歌词：字号固定，不随歌词长短/可用高度变化
+        return LyricLayoutMetrics(fixedMainFontSp, contentWidthPx)
+    }
     val targetLineWidthPx = with(density) {
         (contentWidth * LyricFitLineWidthFraction).toPx().coerceAtLeast(1f)
     }
     val scanText = text.ifBlank { "♪" }
     val lineLimit = maxLines.coerceAtLeast(1)
-    val charLimit = charsPerLine.coerceAtLeast(1)
     val refStyle = TextStyle(
         fontSize = 100.sp,
         fontWeight = FontWeight.Bold,
         fontFamily = lyricsFont
     )
-    // 长句折行时只按「一行能放下的字位数」反推字号，避免 25 字长句被压成一行小字
-    val refText = if (lineLimit > 1) scanText.take(charLimit) else scanText
+    // 字号基准只取固定长度的参考样本，用来估算常见句长的可读字号；实际换行不再按字数截断，
+    // 而是完全按可用内容宽度自然折行。
+    val refText = if (lineLimit > 1) scanText.take(NaturalWrapReferenceChars) else scanText
     val refLayout = measurer.measure(
         text = refText.ifBlank { "♪" },
         style = refStyle,
@@ -831,31 +839,15 @@ internal fun computeLyricLayoutMetrics(
     val settingScale = (fontSizeSetting / 22f) * fontScale
     val widthCap = contentWidth.value * LyricShortLineMaxWidthFraction * settingScale
     val heightCap = visibleHeight.value * LyricShortLineMaxHeightFraction * settingScale
-    // 沉浸歌词可读性下限 30sp；唱片架迷你歌词仍允许按单行适配缩小
+    // 沉浸歌词可读性下限 30sp；唱片架迷你歌词走 fixedMainFontSp 固定字号
     val minFontSp = if (lineLimit > 1) maxOf(LyricMinFontSp, 30f) else LyricMinFontSp
     val shortCapSp = minOf(widthCap, heightCap).coerceAtLeast(minFontSp)
     var size = fitSp.coerceAtMost(shortCapSp).coerceAtLeast(minFontSp)
     if (lineLimit <= 1) {
         return LyricLayoutMetrics(size, contentWidthPx)
     }
-    fun charLimitWidthPx(fontSp: Float): Float {
-        val style = TextStyle(
-            fontSize = fontSp.sp,
-            lineHeight = (fontSp * 1.32f).sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = lyricsFont
-        )
-        val probe = measurer.measure(
-            text = buildString { repeat(charLimit) { append('国') } },
-            style = style,
-            overflow = TextOverflow.Clip,
-            softWrap = false,
-            maxLines = 1
-        )
-        return probe.size.width.toFloat().coerceAtLeast(1f)
-    }
-    // 折行宽度上限在缩字号过程中保持不变：超长句缩字号后可在一行内容纳更多字位，最终不超过 3 行
-    val wrapWidthPx = minOf(contentWidthPx, charLimitWidthPx(size)).coerceAtLeast(1f)
+    // 取消 10 个字位换行：折行宽度直接使用可用内容宽度，由文本自然折行
+    val wrapWidthPx = contentWidthPx.coerceAtLeast(1f)
     val maxBlockHeightPx = with(density) { (visibleHeight * 0.92f).toPx() }
     var guard = 0
     while (guard < 20) {
@@ -885,6 +877,14 @@ internal fun computeLyricLayoutMetrics(
 }
 
 // 只取字号的上层调用方（唱片架迷你歌词缩放基准）：与 Stage 共用同一套折行/缩字号逻辑
+// 逐字扫光帧循环门槛：唱片架迷你歌词（sweepFrameLoop=false）不做 60fps 无效重绘
+internal fun shouldRunLyricSweepFrameLoop(
+    isCurrentSlot: Boolean,
+    isPlaying: Boolean,
+    motionEnabled: Boolean,
+    sweepFrameLoop: Boolean
+): Boolean = isCurrentSlot && isPlaying && motionEnabled && sweepFrameLoop
+
 internal fun computeLyricMainFontSize(
     text: String,
     visibleWidth: Dp,
@@ -896,7 +896,8 @@ internal fun computeLyricMainFontSize(
     fontSizeSetting: Int,
     fontScale: Float,
     maxLines: Int = 1,
-    charsPerLine: Int = 10
+    charsPerLine: Int = 0,
+    fixedMainFontSp: Float? = null
 ): Float = computeLyricLayoutMetrics(
     text = text,
     visibleWidth = visibleWidth,
@@ -908,7 +909,8 @@ internal fun computeLyricMainFontSize(
     fontSizeSetting = fontSizeSetting,
     fontScale = fontScale,
     maxLines = maxLines,
-    charsPerLine = charsPerLine
+    charsPerLine = charsPerLine,
+    fixedMainFontSp = fixedMainFontSp
 ).fontSizeSp
 
 private val RowEase = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
@@ -936,10 +938,13 @@ private const val LyricFitLineWidthFraction = 0.78f
 private const val LyricShortLineMaxWidthFraction = 0.17f
 private const val LyricShortLineMaxHeightFraction = 0.105f
 private const val LyricMinFontSp = 12f
+// 字号基准参考样本长度（仅用于估算字号上限，不限制实际每行字数/折行宽度）
+private const val NaturalWrapReferenceChars = 8
 private const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L
-private val LineGap = 16.dp
+// 行间距与字号等比：16dp / 38sp ≈ 0.42，缩放成迷你歌词时行距也保持固定比例
+private const val LineGapRatio = 0.42f
 
 // ---------------------------------------------------------------------------
 // 逐字/逐词模型与 olbyine AmllWordMotion / LyricSweep 的纯 Kotlin 移植

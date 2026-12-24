@@ -745,8 +745,9 @@ private fun CoverFlowCard(
                     val offsetDp = coverFlowOffsetDp(delta, coverSize.value)
                     val scale = coverFlowScale(distance)
                     translationX = offsetDp * this@graphicsLayer.density
-                    // 越靠后的卡片信息抬高一点，与中心卡底部信息错开
-                    translationY = -16.dp.toPx() * minOf(distance, 1f)
+                    // 越靠后的卡片信息抬高一点，与中心卡底部信息错开；两侧用 |slot-page| 同一比例，
+                    // 左右对称保持同一高度，不偏向任一侧
+                    translationY = -24.dp.toPx() * minOf(distance, 1f)
                     scaleX = scale * playbackScale
                     scaleY = scale * playbackScale
                     // 相邻卡信息按重叠程度淡出已由 labelAlphaProvider 统一处理，这里只跟随卡片本身

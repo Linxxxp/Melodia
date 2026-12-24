@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,9 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.MusicNote
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // 扫光骨架屏背景：surfaceVariant/surface 之间无限循环平移渐变，贴合项目深色低调基调
 @Composable
@@ -101,6 +106,8 @@ fun AntiFlickerCoverImage(
     onImageLoaded: ((android.graphics.Bitmap) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestOnImageLoaded by rememberUpdatedState(onImageLoaded)
     var isLoaded by remember(url) { mutableStateOf(false) }
     var isError by remember(url) { mutableStateOf(false) }
 
@@ -123,13 +130,21 @@ fun AntiFlickerCoverImage(
                         is AsyncImagePainter.State.Success -> {
                             isLoaded = true
                             isError = false
-                            val bitmap = try {
-                                state.result.image.toBitmap()
-                            } catch (e: Exception) {
-                                null
-                            }
-                            if (bitmap != null) {
-                                onImageLoaded?.invoke(bitmap)
+                            // 只有调用方需要位图时才转：无回调场景（封面流/列表等）完全跳过整图拷贝；
+                            // 有回调时把 toBitmap 从主线程挪到 Default，避免车机首帧/滚动掉帧
+                            val callback = latestOnImageLoaded
+                            if (callback != null) {
+                                val image = state.result.image
+                                scope.launch(Dispatchers.Default) {
+                                    val bitmap = try {
+                                        image.toBitmap()
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                    if (bitmap != null) {
+                                        withContext(Dispatchers.Main) { callback(bitmap) }
+                                    }
+                                }
                             }
                         }
                         is AsyncImagePainter.State.Error -> {

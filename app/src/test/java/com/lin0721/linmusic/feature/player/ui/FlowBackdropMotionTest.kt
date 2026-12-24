@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,12 +45,45 @@ class FlowBackdropMotionTest {
             for (spot in frame.spots) {
                 assertTrue(spot.centerX in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
                 assertTrue(spot.centerY in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
-                assertTrue(spot.radiusFraction > 0f && spot.radiusFraction < 1f)
-                assertTrue(spot.alpha in 0f..0.35f)
+                assertTrue(
+                    spot.radiusFraction in FlowBackdropMotion.SPOT_RADIUS_MIN..FlowBackdropMotion.SPOT_RADIUS_MAX
+                )
+                assertTrue(spot.alpha in 0f..FlowBackdropMotion.SPOT_ALPHA_MAX)
+                assertTrue(kotlin.math.abs(spot.hueShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
+                assertTrue(spot.coreStop in 0.35f..0.55f)
             }
+            assertTrue(kotlin.math.abs(frame.baseWarmShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
+            assertTrue(kotlin.math.abs(frame.baseCoolShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
+            assertTrue(kotlin.math.abs(frame.sheenHueShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
+            assertTrue(frame.sheenAlpha in 0.14f..0.26f)
             assertTrue(frame.crossfade in 0f..1f)
             phase += FlowBackdropMotion.TICK_MS
         }
+    }
+
+    @Test
+    fun `two spots keep distinct warm and cool hues with bounded fill`() {
+        val frame = FlowBackdropMotion.frame(phaseMs = 0L, crossfade = 1f)
+        // 两枚光斑色相一暖一冷，避免只剩单一颜色
+        assertTrue(frame.spots[0].hueShiftDeg > 0f)
+        assertTrue(frame.spots[1].hueShiftDeg < 0f)
+        val delta = kotlin.math.abs(frame.spots[0].hueShiftDeg - frame.spots[1].hueShiftDeg)
+        assertTrue(delta >= 30f)
+        // 轻量预算：光斑半径和核心集中度比旧版更小/更紧，总覆盖面积受控
+        val area = frame.spots.sumOf { (it.radiusFraction * it.radiusFraction).toDouble() }
+        assertTrue(area < 0.46)
+        // 渐变底冷暖漂移方向相反，让画面有明确层次
+        assertTrue(frame.baseCoolShiftDeg < 0f)
+        assertTrue(frame.sheenAlpha > 0f)
+        // 色相随时间缓慢漂移，但单帧变化很小（不闪烁）
+        val later = FlowBackdropMotion.frame(
+            phaseMs = FlowBackdropMotion.TICK_MS * 2,
+            crossfade = 1f
+        )
+        assertTrue(later.spots[0].hueShiftDeg != frame.spots[0].hueShiftDeg)
+        assertTrue(
+            kotlin.math.abs(later.spots[0].hueShiftDeg - frame.spots[0].hueShiftDeg) < 2f
+        )
     }
 
     @Test
@@ -73,6 +107,55 @@ class FlowBackdropMotionTest {
         val step = kotlin.math.abs(after.baseOffsetX - before.baseOffsetX)
         assertTrue(step > 0f)
         assertTrue(step < 0.01f)
+    }
+
+    @Test
+    fun `new layered backdrop stays below previous fill budget`() {
+        val frame = FlowBackdropMotion.frame(phaseMs = 0L, crossfade = 1f)
+        val pi = kotlin.math.PI.toFloat()
+        // 旧实现：2 层 1.4x overscan 渐变底 + 半径 0.64/0.50 两枚光斑
+        val oldFill = 2f * 1.4f * 1.4f + pi * (0.64f * 0.64f + 0.50f * 0.50f)
+        // 新实现：2 层 1.36x 渐变底 + 半径 0.46/0.38 两枚光斑
+        val spotArea = frame.spots.sumOf { (it.radiusFraction * it.radiusFraction).toDouble() }
+            .toFloat()
+        val newFill = 2f * 1.36f * 1.36f + pi * spotArea
+        assertTrue(newFill < oldFill)
+        // 实测模型填充量下降约 20%，三层色彩层次靠色相/渐变而非更大面积堆叠
+        assertTrue(newFill <= oldFill * 0.85f)
+    }
+
+    @Test
+    fun `flow advance gate stops when paused backgrounded or UiMotion off`() {
+        assertTrue(FlowBackdropMotion.shouldAdvance(playing = true, motionEnabled = true, resumed = true))
+        assertFalse(
+            FlowBackdropMotion.shouldAdvance(playing = false, motionEnabled = true, resumed = true)
+        )
+        assertFalse(
+            FlowBackdropMotion.shouldAdvance(playing = true, motionEnabled = true, resumed = false)
+        )
+        assertFalse(
+            FlowBackdropMotion.shouldAdvance(playing = true, motionEnabled = false, resumed = true)
+        )
+    }
+
+    @Test
+    fun `shelf lyric skips 60fps sweep loop while immersive runs it`() {
+        assertFalse(
+            shouldRunLyricSweepFrameLoop(
+                isCurrentSlot = true,
+                isPlaying = true,
+                motionEnabled = true,
+                sweepFrameLoop = false
+            )
+        )
+        assertTrue(
+            shouldRunLyricSweepFrameLoop(
+                isCurrentSlot = true,
+                isPlaying = true,
+                motionEnabled = true,
+                sweepFrameLoop = true
+            )
+        )
     }
 
     @Test

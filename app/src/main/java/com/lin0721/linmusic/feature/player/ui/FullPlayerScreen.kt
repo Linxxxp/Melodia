@@ -396,7 +396,6 @@ private fun FullPlayerScreenContent(
     // 侧边停靠面板由外部传入持久化状态，保证从迷你条重新拉起时恢复上次停留的模式
     var localShowQueuePage by remember { mutableStateOf(false) }
     // 沉浸态自己的侧边/全屏状态：与普通播放页的面板全屏标志分开，互不影响
-    var immersiveFullscreen by remember { mutableStateOf(false) }
     // 沉浸页自己的形态（唱片架 / 沉浸歌词）：与普通播放页的歌词全屏标志分开，
     // 在沉浸里点形态按钮只改这里，回普通页后歌词开关依然有效
     var localImmersiveLyricsMode by rememberSaveable { mutableStateOf(false) }
@@ -1940,8 +1939,9 @@ private fun FullPlayerScreenContent(
             onControlsSideChange = { controlsOnRight = it },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
-            isImmersiveFullscreen = immersiveFullscreen,
-            onToggleImmersiveFullscreen = { immersiveFullscreen = !immersiveFullscreen },
+            // 层归属唯一来源是宿主的真实面板全屏状态；沉浸不再维护会写回面板的独立全屏标志
+            isImmersiveFullscreen = isSidebarFullscreen,
+            onToggleImmersiveFullscreen = onToggleSidebarFullscreen ?: {},
             onClosePlayer = onClose,
             onExitImmersive = exitImmersive,
             onSetLyricsFullScreen = { setLyricsFullScreen(it) },
@@ -2343,10 +2343,12 @@ private fun FullPlayerQueueFormHost(
         queueFormVisible = queueFormVisible,
         onClosePlayer = onClosePlayer,
         onExitImmersive = closeQueueForm,
-        onToggleSidebarFullscreen = if (queueFormVisible) onToggleImmersiveFullscreen else onToggleSidebarFullscreen,
-        isSidebarFullscreen = if (queueFormVisible) isImmersiveFullscreen else isSidebarFullscreen,
-        isImmersiveFullscreen = isImmersiveFullscreen,
-        onToggleImmersiveFullscreen = onToggleImmersiveFullscreen,
+        // 全屏/退出全屏按钮在所有形态下都只切换宿主层的面板全屏状态：
+        // 侧边↔全屏迁移必须由用户主动点击触发，且切换播放页/唱片架/沉浸不会改变层归属
+        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        isSidebarFullscreen = isSidebarFullscreen,
+        isImmersiveFullscreen = isSidebarFullscreen,
+        onToggleImmersiveFullscreen = onToggleSidebarFullscreen ?: {},
         onOpenQueuePage = onOpenQueuePage,
         modifier = modifier
     )
