@@ -49,6 +49,10 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 
+// 底栏水平落点：左半屏贴左（x=0，父容器已留 40dp），右半屏贴右（x=maxOffset）；夹在 [0, maxOffset]
+internal fun floatingControlBarOffset(maxOffset: Dp, controlsOnRight: Boolean): Dp =
+    if (controlsOnRight) maxOffset.coerceAtLeast(0.dp) else 0.dp
+
 // 唱片架 / 全屏歌词页底部的浮动控制条：五枚小巧的圆形半透明按钮横向排开，
 // 按最后一次触摸的横向位置靠左下或靠右下，切换位置时先淡出再在另一侧淡入
 @Composable
@@ -64,10 +68,6 @@ internal fun PlayerFloatingControlBar(
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
     visible: Boolean = true,
-    // 水平锚点：沉浸态左侧封面的水平中心（绝对坐标）；null 时退回容器居中
-    anchorCenterX: Dp? = null,
-    // 父容器已经让出的左右安全边距，用于把锚点换算到本组件的坐标并守住最小留白
-    horizontalInset: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -84,10 +84,8 @@ internal fun PlayerFloatingControlBar(
         val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(34.dp, 40.dp)
         val barWidth = buttonSize * 5 + spacing * 4
         val maxOffset = (maxWidth - barWidth).coerceAtLeast(0.dp)
-        // 水平基准换成沉浸态左侧封面的中心：左半屏触摸落到左侧，右半屏按同一边距镜像到右侧；
-        // 两端各自夹在 [0, maxOffset]，配合父容器的 40dp 安全边距永远不会被推出屏幕或贴边
-        val anchoredCenter = anchorCenterX?.let { it - horizontalInset } ?: (maxWidth / 2)
-        val leftOffset = (anchoredCenter - barWidth / 2).coerceIn(0.dp, maxOffset)
+        // 左右各 40dp 安全边距已由父容器让出；左半屏触摸贴左侧（x=0），右半屏贴右侧（x=maxOffset）。
+        // 不再用封面中心做固定锚点，否则居中封面会把左右镜像叠加成同一位置，看起来完全不跟随触摸。
         // 位置切换不用平移：旧的先淡出，切换到另一侧后再淡入，避免两套同时可见
         var shownOnRight by remember { mutableStateOf(controlsOnRight) }
         val barAlpha = remember { Animatable(1f) }
@@ -107,7 +105,7 @@ internal fun PlayerFloatingControlBar(
             ) {
                 Row(
                     modifier = Modifier
-                        .offset(x = if (shownOnRight) maxOffset - leftOffset else leftOffset)
+                        .offset(x = floatingControlBarOffset(maxOffset, shownOnRight))
                         .alpha(barAlpha.value)
                         .width(barWidth),
                     horizontalArrangement = Arrangement.spacedBy(spacing),

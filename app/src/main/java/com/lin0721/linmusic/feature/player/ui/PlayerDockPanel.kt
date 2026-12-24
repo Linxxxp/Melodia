@@ -49,14 +49,9 @@ fun PlayerDockPanel(
     fullscreenWidth: Dp,
     isPlayerVisible: Boolean = true,
     edgeToEdgeCards: Boolean = false,
-    // 侧边播放页当前是否停在唱片架页（由外部持久化记忆）
-    queuePageOpen: Boolean = false,
-    onQueuePageOpenChange: (Boolean) -> Unit = {},
-    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词），与普通播放页的歌词全屏标志互相独立
-    immersiveLyricsMode: Boolean? = null,
-    onImmersiveLyricsModeChange: ((Boolean) -> Unit)? = null,
-    onLyricsFullScreenChange: (Boolean) -> Unit = {},
-    lyricsFullScreen: Boolean? = null,
+    // 当前宿主层（侧边停靠 / 全屏）独立的完整形态：播放页 / 唱片架 / 沉浸歌词
+    presentation: PlayerLayerState = PlayerLayerState(),
+    onPresentationChange: (PlayerLayerState) -> Unit = {},
     queueControlsVisible: Boolean = true,
     onQueueControlsVisibleChange: (Boolean) -> Unit = {},
     onNavigateToPrivateChat: (Long) -> Unit = {}
@@ -114,12 +109,8 @@ fun PlayerDockPanel(
                 isSidebarFullscreen = isFullscreen,
                 sidebarFullscreenProgress = fullscreenProgress,
                 fullscreenContentWidth = fullscreenWidth,
-                queuePageOpen = queuePageOpen,
-                onQueuePageOpenChange = onQueuePageOpenChange,
-                immersiveLyricsMode = immersiveLyricsMode,
-                onImmersiveLyricsModeChange = onImmersiveLyricsModeChange,
-                onLyricsFullScreenChange = onLyricsFullScreenChange,
-                lyricsFullScreen = lyricsFullScreen,
+                presentation = presentation,
+                onPresentationChange = onPresentationChange,
                 queueControlsVisible = queueControlsVisible,
                 onQueueControlsVisibleChange = onQueueControlsVisibleChange
             )

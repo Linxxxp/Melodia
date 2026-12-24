@@ -146,6 +146,9 @@ class SettingsPreferences(
         private val KEY_SIDE_PLAYER_POSITION = stringPreferencesKey("side_player_position")
         // 侧边播放页上次停留的是唱片架（3D cover flow）页，默认 false（普通播放页）
         private val KEY_SIDE_PLAYER_SHELF_OPEN = booleanPreferencesKey("side_player_shelf_open")
+        // 六态隔离：侧边停靠层与全屏层各自保存 播放页/唱片架/沉浸歌词 三态，不再共享布尔组合
+        private val KEY_DOCKED_PLAYER_MODE = stringPreferencesKey("docked_player_mode")
+        private val KEY_FULLSCREEN_PLAYER_MODE = stringPreferencesKey("fullscreen_player_mode")
         // 沉浸页上次停留的形态：false = 唱片架，true = 沉浸歌词；与普通播放页的歌词全屏标志互不影响
         private val KEY_IMMERSIVE_LYRICS_MODE = booleanPreferencesKey("immersive_lyrics_mode")
         // 平板全局沉浸，默认 false
@@ -816,6 +819,34 @@ class SettingsPreferences(
         dataStore.edit { prefs ->
             prefs[KEY_IMMERSIVE_LYRICS_MODE] = enabled
         }
+    }
+
+    // 侧边停靠层形态："player" / "shelf" / "immersive"；旧版本只有两个共享布尔，首次按旧值迁移
+    val dockedPlayerMode: Flow<String> = dataStore.data.map { prefs ->
+        prefs[KEY_DOCKED_PLAYER_MODE] ?: legacyPlayerMode(prefs)
+    }
+
+    suspend fun saveDockedPlayerMode(mode: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DOCKED_PLAYER_MODE] = mode
+        }
+    }
+
+    // 全屏层形态与侧边层彻底隔离，旧共享布尔不写回全屏层（默认从普通播放页开始）
+    val fullscreenPlayerMode: Flow<String> = dataStore.data.map { prefs ->
+        prefs[KEY_FULLSCREEN_PLAYER_MODE] ?: "player"
+    }
+
+    suspend fun saveFullscreenPlayerMode(mode: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FULLSCREEN_PLAYER_MODE] = mode
+        }
+    }
+
+    private fun legacyPlayerMode(prefs: Preferences): String = when {
+        prefs[KEY_SIDE_PLAYER_SHELF_OPEN] != true -> "player"
+        prefs[KEY_IMMERSIVE_LYRICS_MODE] == true -> "immersive"
+        else -> "shelf"
     }
 
     // 平板全局沉浸 Flow

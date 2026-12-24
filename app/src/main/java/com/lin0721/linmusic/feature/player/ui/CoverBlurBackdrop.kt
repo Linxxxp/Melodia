@@ -204,8 +204,8 @@ private fun scaledToEdge(bitmap: Bitmap, edge: Int): Bitmap {
 
 // ---------------------------------------------------------------------------
 // 唱片架 / 沉浸歌词共用的轻量流光背景：
-// 一层静态渐变底（按尺寸/主色渲染一次进位图缓存，之后只改绘制偏移复用缓存）
-// + 两枚缓慢游走的径向渐变光斑 + 一层暗色 scrim。
+// 一层矢量渐变底（封面主色 + 调色板多色相混色，按 overscan 位移不露边）
+// + 三枚不同色相、不同周期缓慢游走的径向渐变光斑 + 一层暗色 scrim。
 // 全程没有每帧 RenderEffect 模糊、没有 AGSL、没有低分辨率离屏放大合成；
 // 相位只用约 15fps 的低频循环推进，且只在播放中且页面可见时推进。
 // ---------------------------------------------------------------------------
@@ -216,7 +216,9 @@ internal data class FlowSpotFrame(
     val centerY: Float,
     val radiusFraction: Float,
     val alpha: Float,
-    // 光斑相对主色的色相漂移（度）：第一枚偏暖、第二枚偏冷，保证画面能看出多种颜色层次
+    // 使用的调色板色槽（0 主色 / 1 次色 / 2 互补或第三色），三枚光斑取出不同色相
+    val colorSlot: Int,
+    // 光斑在自身色槽颜色上的小幅色相呼吸漂移（度），绘制期缓慢摆动
     val hueShiftDeg: Float,
     // 光斑内部渐变核心锐度：越大核心越集中，避免整屏糊成单一色块
     val coreStop: Float
@@ -245,27 +247,30 @@ internal object FlowBackdropMotion {
     // 切歌封面主色交叉淡入时长
     const val CROSSFADE_MS = 900L
 
-    // 周期 9–12s：渐变底与两枚光斑各自错相
+    // 周期 9–14s：渐变底与三枚光斑各自错相、不同周期，画面持续缓慢流动
     private const val BASE_PERIOD_X_MS = 11_000L
     private const val BASE_PERIOD_Y_MS = 9_400L
     private const val LIGHT_PERIOD_X_MS = 10_800L
     private const val LIGHT_PERIOD_Y_MS = 9_700L
     private const val LIGHT2_PERIOD_X_MS = 12_200L
     private const val LIGHT2_PERIOD_Y_MS = 10_400L
+    private const val LIGHT3_PERIOD_X_MS = 13_600L
+    private const val LIGHT3_PERIOD_Y_MS = 11_800L
     // 色相漂移周期更慢，避免颜色快速变化造成视觉噪点
     private const val HUE_PERIOD_MS = 17_000L
     private const val HUE_SECONDARY_PERIOD_MS = 13_600L
+    private const val HUE_TERTIARY_PERIOD_MS = 15_200L
 
     // 渐变底位移幅度：约屏宽 16%（渐变底按 1.36 倍 overscan 渲染，不会露边）
     const val BASE_AMPLITUDE_X = 0.16f
     const val BASE_AMPLITUDE_Y = 0.10f
 
-    // 两枚光斑的游走范围、半径与透明度上限，便于单测断言「幅度有界、不过曝」
+    // 三枚光斑的游走范围、半径与透明度上限，便于单测断言「幅度有界、不过曝」
     const val SPOT_MIN = -0.10f
     const val SPOT_MAX = 1.10f
-    const val SPOT_RADIUS_MIN = 0.30f
-    const val SPOT_RADIUS_MAX = 0.50f
-    const val SPOT_ALPHA_MAX = 0.35f
+    const val SPOT_RADIUS_MIN = 0.22f
+    const val SPOT_RADIUS_MAX = 0.42f
+    const val SPOT_ALPHA_MAX = 0.36f
     const val HUE_SHIFT_MAX_DEG = 55f
 
     // 推进条件纯函数：播放中 + UiMotion 开启 + 前台 RESUMED；暂停/不可见/后台立即停
@@ -291,30 +296,42 @@ internal object FlowBackdropMotion {
             baseOffsetX = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS),
             baseOffsetY = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS),
             spots = listOf(
-                // 暖色亮斑：从左上游走到右下，色相向暖侧漂移
+                // 主色亮斑：从左上游走到右下，色相小幅暖向呼吸
                 FlowSpotFrame(
                     centerX = 0.5f + 0.42f * sineWave(phaseMs + 3_300L, LIGHT_PERIOD_X_MS),
-                    centerY = 0.42f + 0.28f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS),
-                    radiusFraction = 0.46f,
+                    centerY = 0.42f + 0.30f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS),
+                    radiusFraction = 0.40f,
                     alpha = 0.34f,
-                    hueShiftDeg = 30f + hueDrift,
+                    colorSlot = 0,
+                    hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
                 ),
-                // 冷色亮斑：反向错相、半径更小，与暖斑形成明显色彩层次
+                // 次色亮斑：反向错相、半径略小，使用调色板中与主色差异明显的第二色
                 FlowSpotFrame(
                     centerX = 0.5f - 0.40f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
-                    centerY = 0.58f - 0.26f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
-                    radiusFraction = 0.38f,
+                    centerY = 0.58f - 0.28f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
+                    radiusFraction = 0.33f,
                     alpha = 0.30f,
-                    hueShiftDeg = -42f + hueDrift2,
+                    colorSlot = 1,
+                    hueShiftDeg = hueDrift2,
                     coreStop = 0.42f
+                ),
+                // 互补 / 第三色亮斑：更慢的独立周期穿过画面中部，形成第三层可辨认的色彩流动
+                FlowSpotFrame(
+                    centerX = 0.46f + 0.34f * sineWave(phaseMs + 5_900L, LIGHT3_PERIOD_X_MS),
+                    centerY = 0.54f - 0.32f * sineWave(phaseMs + 1_700L, LIGHT3_PERIOD_Y_MS),
+                    radiusFraction = 0.25f,
+                    alpha = 0.26f,
+                    colorSlot = 2,
+                    hueShiftDeg = -hueDrift2 * 0.8f + 6f,
+                    coreStop = 0.40f
                 )
             ),
             crossfade = progress,
             baseWarmShiftDeg = 8f + hueDrift * 0.5f,
             baseCoolShiftDeg = -18f - hueDrift2 * 0.6f,
             sheenHueShiftDeg = 40f + hueDrift,
-            sheenAlpha = (0.20f + 0.04f * sineWave(phaseMs + 6_200L, HUE_SECONDARY_PERIOD_MS))
+            sheenAlpha = (0.20f + 0.04f * sineWave(phaseMs + 6_200L, HUE_TERTIARY_PERIOD_MS))
                 .coerceIn(0.14f, 0.26f)
         )
     }
@@ -333,6 +350,7 @@ private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 @Composable
 fun FlowCoverBackdrop(
     baseColor: Color,
+    paletteColors: List<Color> = emptyList(),
     playing: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {}
@@ -353,14 +371,18 @@ fun FlowCoverBackdrop(
     val animate = FlowBackdropMotion.shouldAdvance(playing, motion.enabled, resumed)
     // 相位：低频循环里累加，只在绘制块读取（只触发重绘，不触发重组）
     val phaseMs = remember { mutableLongStateOf(0L) }
-    // 切歌交叉淡入：只跟踪主色的变化，不重建任何位图/模糊层
-    var shownColor by remember { mutableStateOf(baseColor) }
-    var outgoingColor by remember { mutableStateOf<Color?>(null) }
+    // 切歌交叉淡入：从封面调色板解析出 3 个差异明显的色相（主色 + 次色/互补），
+    // 只跟踪调色板结果变化，不重建任何位图/模糊层
+    val targetColors = remember(baseColor, paletteColors) {
+        resolveFlowPalette(baseColor, paletteColors)
+    }
+    var shownColors by remember { mutableStateOf(targetColors) }
+    var outgoingColors by remember { mutableStateOf<List<Color>?>(null) }
     var crossfadeStart by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(baseColor) {
-        if (baseColor != shownColor) {
-            outgoingColor = shownColor
-            shownColor = baseColor
+    LaunchedEffect(targetColors) {
+        if (targetColors != shownColors) {
+            outgoingColors = shownColors
+            shownColors = targetColors
             crossfadeStart = phaseMs.longValue
         }
     }
@@ -377,20 +399,20 @@ fun FlowCoverBackdrop(
         }
     }
 
-    val outgoing = outgoingColor
+    val outgoing = outgoingColors
     Box(modifier) {
         Canvas(Modifier.matchParentSize()) {
             val widthPx = size.width.roundToInt().coerceAtLeast(1)
             val heightPx = size.height.roundToInt().coerceAtLeast(1)
-            // 暂停/不可见或关闭动效时直接落到目标主色，不卡在半旧半新的中间态
+            // 暂停/不可见或关闭动效时直接落到目标调色板，不卡在半旧半新的中间态
             val crossfade = if (!motion.enabled || !animate) 1f else {
                 FlowBackdropMotion.crossfadeProgress(crossfadeStart, phaseMs.longValue)
             }
             drawFlowBackdrop(
                 widthPx = widthPx,
                 heightPx = heightPx,
-                currentColor = shownColor,
-                outgoingColor = if (crossfade < 1f) outgoing else null,
+                currentColors = shownColors,
+                outgoingColors = if (crossfade < 1f) outgoing else null,
                 phaseMs = phaseMs.longValue,
                 crossfade = crossfade
             )
@@ -400,12 +422,64 @@ fun FlowCoverBackdrop(
     }
 }
 
-// 渐变底 + 两枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大
+// 从封面主色 + 调色板解析 3 个色相差异明显的颜色：优先取调色板里与已选色相差最大的次色，
+// 不足时用主色的互补/三分色补齐。纯函数，便于单测断言多色相来源。
+internal fun resolveFlowPalette(baseColor: Color, paletteColors: List<Color>): List<Color> {
+    val base = baseColor.copy(alpha = 1f)
+    val chosen = mutableListOf(base)
+    val paletteCandidates = paletteColors
+        .filter { it.alpha > 0f && it.flowSaturation() >= 0.10f }
+        .map { it.copy(alpha = 1f) }
+    for (candidate in paletteCandidates) {
+        if (chosen.size >= 3) break
+        if (chosen.all { hueDistanceDeg(it, candidate) >= 28f }) chosen += candidate
+    }
+    val synthetic = listOf(
+        base.hueShift(140f),
+        base.hueShift(-118f),
+        base.hueShift(78f),
+        base.hueShift(-66f),
+        base.hueShift(180f)
+    )
+    while (chosen.size < 3) {
+        val next = synthetic.maxByOrNull { candidate ->
+            chosen.minOf { hueDistanceDeg(it, candidate) }
+        } ?: base
+        chosen += next
+    }
+    return chosen
+}
+
+private fun hueDistanceDeg(a: Color, b: Color): Float {
+    val diff = kotlin.math.abs(a.flowHueDegrees() - b.flowHueDegrees()) % 360f
+    return minOf(diff, 360f - diff)
+}
+
+internal fun Color.flowHueDegrees(): Float {
+    val max = maxOf(red, green, blue)
+    val min = minOf(red, green, blue)
+    val delta = max - min
+    if (delta <= 0.0001f) return 0f
+    val hue = when (max) {
+        red -> 60f * (((green - blue) / delta) % 6f)
+        green -> 60f * (((blue - red) / delta) + 2f)
+        else -> 60f * (((red - green) / delta) + 4f)
+    }
+    return (hue + 360f) % 360f
+}
+
+private fun Color.flowSaturation(): Float {
+    val max = maxOf(red, green, blue)
+    val min = minOf(red, green, blue)
+    return if (max <= 0.0001f) 0f else (max - min) / max
+}
+
+// 渐变底 + 三枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大
 private fun DrawScope.drawFlowBackdrop(
     widthPx: Int,
     heightPx: Int,
-    currentColor: Color,
-    outgoingColor: Color?,
+    currentColors: List<Color>,
+    outgoingColors: List<Color>?,
     phaseMs: Long,
     crossfade: Float
 ) {
@@ -418,20 +492,23 @@ private fun DrawScope.drawFlowBackdrop(
     val top = -marginY + frame.baseOffsetY * heightPx
     val baseSize = Size(baseWidth, baseHeight)
 
-    fun drawBase(c: Color, alpha: Float) {
-        if (alpha <= 0.001f) return
-        // 借鉴 olbyine 的「同图多层/多色相」思路：不引入位图与模糊，只在矢量渐变里把主色
-        // 提饱和并拆成暖高光、主色、冷阴影三层色相，避免整屏只剩同一色调
-        val vivid = c.vivid(1.45f)
-        val warm = vivid.hueShift(frame.baseWarmShiftDeg).lighten(0.18f)
-        val cool = vivid.hueShift(frame.baseCoolShiftDeg).darken(0.16f)
-        val deep = vivid.hueShift(frame.baseCoolShiftDeg * 1.4f).darken(0.52f)
+    fun drawBase(colors: List<Color>, alpha: Float) {
+        if (alpha <= 0.001f || colors.isEmpty()) return
+        val primary = colors[0].vivid(1.45f)
+        val secondary = colors.getOrElse(1) { primary }.vivid(1.55f)
+        val third = colors.getOrElse(2) { primary.hueShift(140f) }.vivid(1.55f)
+        // 渐变底直接混入调色板的次色/互补色，不再只对单一色做明暗变化
+        val warm = lerp(primary, secondary, 0.42f)
+            .hueShift(frame.baseWarmShiftDeg).lighten(0.12f)
+        val cool = lerp(primary, third, 0.48f)
+            .hueShift(frame.baseCoolShiftDeg).darken(0.14f)
+        val deep = cool.darken(0.46f)
         val gradient = Brush.verticalGradient(
             colors = listOf(
                 warm,
-                lerp(warm, c, 0.55f),
-                c,
-                lerp(c, cool, 0.72f),
+                lerp(warm, primary, 0.55f),
+                primary,
+                lerp(primary, cool, 0.72f),
                 deep
             ),
             startY = top,
@@ -443,12 +520,13 @@ private fun DrawScope.drawFlowBackdrop(
             size = baseSize,
             alpha = alpha
         )
-        // 斜向色相薄层：暖/冷两色交错，形成可辨认的色带层次而非一片灰蒙蒙
-        val sheenTint = vivid.hueShift(frame.sheenHueShiftDeg)
+        // 斜向色相薄层：次色/第三色交错，形成可辨认的多色带层次而非一片单色
+        val sheenTint = lerp(primary, secondary, 0.65f).hueShift(frame.sheenHueShiftDeg)
         val sheen = Brush.linearGradient(
-            0f to sheenTint.lighten(0.12f).copy(alpha = frame.sheenAlpha),
+            0f to sheenTint.lighten(0.10f).copy(alpha = frame.sheenAlpha),
             0.45f to Color.Transparent,
-            1f to vivid.hueShift(-frame.sheenHueShiftDeg).copy(alpha = frame.sheenAlpha * 0.55f),
+            1f to lerp(primary, third, 0.70f).hueShift(-frame.sheenHueShiftDeg)
+                .copy(alpha = frame.sheenAlpha * 0.60f),
             start = Offset(left, top),
             end = Offset(left + baseWidth, top + baseHeight)
         )
@@ -460,26 +538,37 @@ private fun DrawScope.drawFlowBackdrop(
         )
     }
 
-    // 交叉淡入期间旧色铺底、新色按进度叠在上面：既不闪黑也不会瞬间跳色
-    val hasOutgoing = outgoingColor != null
-    val blended = outgoingColor?.let { lerp(it, currentColor, crossfade) } ?: currentColor
-    if (outgoingColor != null) {
-        drawBase(outgoingColor, 1f)
+    // 交叉淡入期间旧调色板铺底、新调色板按进度逐色叠加：既不闪黑也不会瞬间跳色
+    val outgoing = outgoingColors
+    val blended = if (outgoing != null) {
+        List(3) { index ->
+            lerp(
+                outgoing.getOrElse(index) { outgoing[0] },
+                currentColors.getOrElse(index) { currentColors[0] },
+                crossfade
+            )
+        }
+    } else {
+        currentColors
     }
-    drawBase(blended, if (hasOutgoing) crossfade.coerceIn(0f, 1f) else 1f)
+    if (outgoing != null) {
+        drawBase(outgoing, 1f)
+    }
+    drawBase(blended, if (outgoing != null) crossfade.coerceIn(0f, 1f) else 1f)
 
     val longEdge = maxOf(size.width, size.height)
     for (index in frame.spots.indices) {
         val spot = frame.spots[index]
         val center = Offset(spot.centerX * size.width, spot.centerY * size.height)
         val radius = longEdge * spot.radiusFraction
-        // 每枚光斑明确偏向不同色相（暖金 / 冷青紫），核心更集中、边缘透明，色层次更清楚
-        val spotColor = blended.vivid(1.6f).hueShift(spot.hueShiftDeg)
+        val slotColor = blended.getOrElse(spot.colorSlot) { blended[0] }
+        // 每枚光斑直接使用不同色槽的调色板颜色并提饱和，色相彼此拉开
+        val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg)
         val core = lerp(spotColor, Color.White, 0.10f)
         drawCircle(
             brush = Brush.radialGradient(
                 0f to core.copy(alpha = spot.alpha),
-                spot.coreStop to spotColor.copy(alpha = spot.alpha * 0.62f),
+                spot.coreStop to spotColor.copy(alpha = spot.alpha * 0.64f),
                 1f to spotColor.copy(alpha = 0f),
                 center = center,
                 radius = radius

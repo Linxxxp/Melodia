@@ -48,6 +48,7 @@ import com.lin0721.linmusic.core.ui.theme.uiEnter
 import com.lin0721.linmusic.core.ui.theme.uiExit
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import com.lin0721.linmusic.feature.player.ui.FullPlayerScreen
+import com.lin0721.linmusic.feature.player.ui.PlayerLayerState
 import com.lin0721.linmusic.feature.settings.ui.UpdateBanner
 import dev.chrisbanes.haze.HazeState
 import com.lin0721.linmusic.core.preferences.BottomBarItemSetting
@@ -384,13 +385,10 @@ fun MelodiaFullPlayerOverlay(
     onRadioClick: (Long) -> Unit = {},
     onNavigateToProfile: (Long) -> Unit = {},
     onNavigateToPrivateChat: (Long) -> Unit = {},
-    onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
-    lyricsFullScreen: Boolean? = null,
-    queuePageOpen: Boolean? = null,
-    onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
-    immersiveLyricsMode: Boolean? = null,
-    onImmersiveLyricsModeChange: ((Boolean) -> Unit)? = null,
+    // 全屏层独立的完整形态：播放页 / 唱片架 / 沉浸歌词（与侧边停靠层互不共享）
+    presentation: PlayerLayerState = PlayerLayerState(),
+    onPresentationChange: (PlayerLayerState) -> Unit = {},
     queueControlsVisible: Boolean = true,
     onQueueControlsVisibleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -446,13 +444,9 @@ fun MelodiaFullPlayerOverlay(
                 onNavigateToProfile = onNavigateToProfile,
                 onNavigateToPrivateChat = onNavigateToPrivateChat,
                 fitCoverAboveNavigationBar = true,
-                onLyricsFullScreenChange = onLyricsFullScreenChange,
                 onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange,
-                lyricsFullScreen = lyricsFullScreen,
-                queuePageOpen = queuePageOpen,
-                onQueuePageOpenChange = onQueuePageOpenChange,
-                immersiveLyricsMode = immersiveLyricsMode,
-                onImmersiveLyricsModeChange = onImmersiveLyricsModeChange,
+                presentation = presentation,
+                onPresentationChange = onPresentationChange,
                 queueControlsVisible = queueControlsVisible,
                 onQueueControlsVisibleChange = onQueueControlsVisibleChange
             )

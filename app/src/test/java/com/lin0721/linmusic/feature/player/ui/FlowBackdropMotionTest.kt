@@ -41,7 +41,7 @@ class FlowBackdropMotionTest {
             val frame = FlowBackdropMotion.frame(phaseMs = phase, crossfade = 1f)
             assertTrue(kotlin.math.abs(frame.baseOffsetX) <= FlowBackdropMotion.BASE_AMPLITUDE_X + 1e-6f)
             assertTrue(kotlin.math.abs(frame.baseOffsetY) <= FlowBackdropMotion.BASE_AMPLITUDE_Y + 1e-6f)
-            assertEquals(2, frame.spots.size)
+            assertEquals(3, frame.spots.size)
             for (spot in frame.spots) {
                 assertTrue(spot.centerX in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
                 assertTrue(spot.centerY in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
@@ -49,6 +49,7 @@ class FlowBackdropMotionTest {
                     spot.radiusFraction in FlowBackdropMotion.SPOT_RADIUS_MIN..FlowBackdropMotion.SPOT_RADIUS_MAX
                 )
                 assertTrue(spot.alpha in 0f..FlowBackdropMotion.SPOT_ALPHA_MAX)
+                assertTrue(spot.colorSlot in 0..2)
                 assertTrue(kotlin.math.abs(spot.hueShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
                 assertTrue(spot.coreStop in 0.35f..0.55f)
             }
@@ -62,16 +63,17 @@ class FlowBackdropMotionTest {
     }
 
     @Test
-    fun `two spots keep distinct warm and cool hues with bounded fill`() {
+    fun `three spots use distinct palette slots with bounded fill`() {
         val frame = FlowBackdropMotion.frame(phaseMs = 0L, crossfade = 1f)
-        // 两枚光斑色相一暖一冷，避免只剩单一颜色
-        assertTrue(frame.spots[0].hueShiftDeg > 0f)
-        assertTrue(frame.spots[1].hueShiftDeg < 0f)
-        val delta = kotlin.math.abs(frame.spots[0].hueShiftDeg - frame.spots[1].hueShiftDeg)
-        assertTrue(delta >= 30f)
-        // 轻量预算：光斑半径和核心集中度比旧版更小/更紧，总覆盖面积受控
+        // 三枚光斑分别取主色/次色/互补色槽，不再对同一色做明暗变化
+        assertEquals(listOf(0, 1, 2), frame.spots.map { it.colorSlot })
+        assertEquals(3, frame.spots.map { it.colorSlot }.distinct().size)
+        // 位置/周期各自错开，画面有流动感而非同步呼吸
+        assertEquals(3, frame.spots.map { it.centerX }.distinct().size)
+        assertEquals(3, frame.spots.map { it.centerY }.distinct().size)
+        // 轻量预算：三枚光斑半径总和受控，填充量仍低于旧双大光斑实现
         val area = frame.spots.sumOf { (it.radiusFraction * it.radiusFraction).toDouble() }
-        assertTrue(area < 0.46)
+        assertTrue(area < 0.36)
         // 渐变底冷暖漂移方向相反，让画面有明确层次
         assertTrue(frame.baseCoolShiftDeg < 0f)
         assertTrue(frame.sheenAlpha > 0f)
@@ -115,13 +117,51 @@ class FlowBackdropMotionTest {
         val pi = kotlin.math.PI.toFloat()
         // 旧实现：2 层 1.4x overscan 渐变底 + 半径 0.64/0.50 两枚光斑
         val oldFill = 2f * 1.4f * 1.4f + pi * (0.64f * 0.64f + 0.50f * 0.50f)
-        // 新实现：2 层 1.36x 渐变底 + 半径 0.46/0.38 两枚光斑
+        // 新实现：2 层 1.36x 渐变底 + 半径 0.40/0.33/0.25 三枚光斑
         val spotArea = frame.spots.sumOf { (it.radiusFraction * it.radiusFraction).toDouble() }
             .toFloat()
         val newFill = 2f * 1.36f * 1.36f + pi * spotArea
         assertTrue(newFill < oldFill)
-        // 实测模型填充量下降约 20%，三层色彩层次靠色相/渐变而非更大面积堆叠
-        assertTrue(newFill <= oldFill * 0.85f)
+        // 实测模型填充量仍显著下降；多层色彩靠调色板色相与三光斑而非堆面积
+        assertTrue(newFill <= oldFill * 0.90f)
+    }
+
+    @Test
+    fun `resolved flow palette picks distinct hues from cover palette`() {
+        val base = androidx.compose.ui.graphics.Color(0xFFE53935) // 红
+        val palette = listOf(
+            androidx.compose.ui.graphics.Color(0xFFE53935),
+            androidx.compose.ui.graphics.Color(0xFF43A047), // 绿
+            androidx.compose.ui.graphics.Color(0xFF1E88E5)  // 蓝
+        )
+        val colors = resolveFlowPalette(base, palette)
+        assertEquals(3, colors.size)
+        val hues = colors.map { it.flowHueDegrees() }
+        for (i in hues.indices) {
+            for (j in i + 1 until hues.size) {
+                val diff = kotlin.math.abs(hues[i] - hues[j]) % 360f
+                val distance = minOf(diff, 360f - diff)
+                assertTrue(distance >= 28f)
+            }
+        }
+    }
+
+    @Test
+    fun `resolved flow palette falls back to complementary hues when palette is grayscale`() {
+        val base = androidx.compose.ui.graphics.Color(0xFF336699)
+        val colors = resolveFlowPalette(
+            base,
+            listOf(
+                androidx.compose.ui.graphics.Color(0xFF777777),
+                androidx.compose.ui.graphics.Color(0xFFBBBBBB)
+            )
+        )
+        assertEquals(3, colors.size)
+        val baseHue = base.flowHueDegrees()
+        for (color in colors.drop(1)) {
+            val diff = kotlin.math.abs(baseHue - color.flowHueDegrees()) % 360f
+            assertTrue(minOf(diff, 360f - diff) >= 28f)
+        }
     }
 
     @Test

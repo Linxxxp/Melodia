@@ -160,6 +160,8 @@ import com.lin0721.linmusic.core.player.PlayerManager
 import com.lin0721.linmusic.core.player.PlayerPageRequests
 import com.lin0721.linmusic.core.player.SleepTimerRequests
 import com.lin0721.linmusic.feature.player.ui.OutputDeviceSheet
+import com.lin0721.linmusic.feature.player.ui.PlayerLayerState
+import com.lin0721.linmusic.feature.player.ui.PlayerLayerStateSaver
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaWindowSizeClass
@@ -480,14 +482,29 @@ fun MelodiaApp() {
     // Expanded 断点下播放器是否展开为常驻侧栏面板；与手机端 playerSheet 完全独立的状态机。
     // 面板在任意页面都保持展开态（不局限于 Tab 根页面）
     var isPanelExpanded by rememberSaveable { mutableStateOf(false) }
-    // 侧边播放页上次停留在普通页还是唱片架页：跨进程持久化，从迷你条重新拉起时恢复
-    var sidePlayerShelfOpen by rememberSaveable { mutableStateOf(false) }
-    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词）：独立于普通播放页的歌词全屏标志，
-    // 在沉浸里切形态不会写回普通页那个标志（否则回普通页后歌词开关会失效）
-    var immersiveLyricsMode by rememberSaveable { mutableStateOf(false) }
+    // 六态彻底隔离：侧边停靠层与全屏层各自持有一份不可拆分的层状态（播放页 / 唱片架 / 沉浸歌词），
+    // 不再用共享布尔组合出「侧边沉浸 + 全屏歌词全屏」这类非法现场；两层各自持久化
+    var dockedPresentation by rememberSaveable(stateSaver = PlayerLayerStateSaver) {
+        mutableStateOf(PlayerLayerState())
+    }
+    var fullscreenPresentation by rememberSaveable(stateSaver = PlayerLayerStateSaver) {
+        mutableStateOf(PlayerLayerState())
+    }
+    val updateDockedPresentation: (PlayerLayerState) -> Unit = { next ->
+        dockedPresentation = next
+        scope.launch { settingsPreferences.saveDockedPlayerMode(next.persistedMode) }
+    }
+    val updateFullscreenPresentation: (PlayerLayerState) -> Unit = { next ->
+        fullscreenPresentation = next
+        scope.launch { settingsPreferences.saveFullscreenPlayerMode(next.persistedMode) }
+    }
     LaunchedEffect(Unit) {
-        sidePlayerShelfOpen = settingsPreferences.sidePlayerShelfOpen.first()
-        immersiveLyricsMode = settingsPreferences.immersiveLyricsMode.first()
+        dockedPresentation = PlayerLayerState.fromPersisted(
+            settingsPreferences.dockedPlayerMode.first()
+        )
+        fullscreenPresentation = PlayerLayerState.fromPersisted(
+            settingsPreferences.fullscreenPlayerMode.first()
+        )
     }
     // 宽屏下是否用侧栏面板承载播放页；否则与手机一样走底部上滑的全屏播放页
     val usePanel = windowSizeClass == MelodiaWindowSizeClass.Expanded && when (playerPageMode) {
@@ -504,7 +521,9 @@ fun MelodiaApp() {
     // 面板铺满全屏：由面板左上角的侧栏按钮切换；面板收起或离开 Expanded 时一并退出
     var isPanelFullscreen by rememberSaveable { mutableStateOf(false) }
     val panelFullscreen = remember { Animatable(if (isPanelFullscreen) 1f else 0f) }
-    var isLyricsFullScreen by rememberSaveable { mutableStateOf(false) }
+    val panelPresentation = if (isPanelFullscreen) fullscreenPresentation else dockedPresentation
+    val panelLyricsFullScreen = panelPresentation.lyricsFullScreen
+    val fullscreenLyricsFullScreen = fullscreenPresentation.lyricsFullScreen
     var isLyricsControlsVisible by rememberSaveable { mutableStateOf(true) }
     // 唱片架/纯歌词页顶栏与底栏按钮显隐：由页面级保存状态持有，跨断点、密度变化迁移承载树时不重置
     var queuePageControlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -515,7 +534,7 @@ fun MelodiaApp() {
     var fullscreenBackProgress by remember { mutableFloatStateOf(0f) }
 
     val latestUsePanel by rememberUpdatedState(usePanel)
-    val latestLyricsFullscreen by rememberUpdatedState(isLyricsFullScreen)
+    val latestLyricsFullscreen by rememberUpdatedState(panelLyricsFullScreen)
     val latestSidePlayerPinned by rememberUpdatedState(sidePlayerPinned)
     val latestSidebarOpen by rememberUpdatedState(sidebar.isOpen)
     val latestMotion by rememberUpdatedState(motion)
@@ -665,9 +684,9 @@ fun MelodiaApp() {
 
     val isTabletImmersive = windowSizeClass == MelodiaWindowSizeClass.Expanded && tabletImmersiveMode
     val shouldHideSystemBars = isTabletImmersive || if (usePanel) {
-        isLyricsFullScreen
+        panelLyricsFullScreen
     } else {
-        isLyricsFullScreen && !isLyricsControlsVisible
+        fullscreenLyricsFullScreen && !isLyricsControlsVisible
     }
 
     DisposableEffect(shouldHideSystemBars, insetsController) {
@@ -962,21 +981,21 @@ fun MelodiaApp() {
         enabled = isPanelFullscreen,
         onProgress = { event ->
             if (fullscreenBackSession.state == PanelBackSession.Undecided) {
-                if (isPanelFullscreen && !isLyricsFullScreen) {
+                if (isPanelFullscreen && !panelLyricsFullScreen) {
                     fullscreenBackSession.state = PanelBackSession.Active
                     fullscreenBackProgress = event.progress
                     fullscreenBackPhase = PanelBackPhase.Seeking
                 } else {
                     fullscreenBackSession.state = PanelBackSession.Ignored
                 }
-            } else if (fullscreenBackSession.state == PanelBackSession.Active && isPanelFullscreen && !isLyricsFullScreen) {
+            } else if (fullscreenBackSession.state == PanelBackSession.Active && isPanelFullscreen && !panelLyricsFullScreen) {
                 fullscreenBackProgress = event.progress
             }
         },
         onCancel = {
             val wasActive = fullscreenBackSession.state == PanelBackSession.Active
             fullscreenBackSession.state = PanelBackSession.Undecided
-            if (wasActive && isPanelFullscreen && !isLyricsFullScreen && fullscreenBackPhase == PanelBackPhase.Seeking) {
+            if (wasActive && isPanelFullscreen && !panelLyricsFullScreen && fullscreenBackPhase == PanelBackPhase.Seeking) {
                 fullscreenBackPhase = PanelBackPhase.Canceling
             }
         },
@@ -1322,14 +1341,14 @@ fun MelodiaApp() {
                         // 首次展开后保留组合，收起时不测量也不摆放（不绘制、不接收触摸），再次展开无需重建整个播放器
                         .then(if (isPanelShown) Modifier else Modifier.layout { _, _ -> layout(0, 0) {} })
                         .padding(
-                            top = if (isLyricsFullScreen) 0.dp else statusBarTop,
-                            bottom = if (isLyricsFullScreen || panelEdgeToEdge) 0.dp else navigationBarBottom
+                            top = if (panelLyricsFullScreen) 0.dp else statusBarTop,
+                            bottom = if (panelLyricsFullScreen || panelEdgeToEdge) 0.dp else navigationBarBottom
                         )
                         .layout { measurable, constraints ->
                             val sidebarWidthPx = panelWidth.roundToPx()
                             val dockedWidthPx = sidebarWidthPx + MelodiaSpacing.sm.roundToPx()
                             val fullscreenWidthPx = constraints.maxWidth
-                            val progress = if (isLyricsFullScreen) 1f else panelFullscreen.value.coerceIn(0f, 1f)
+                            val progress = if (panelLyricsFullScreen) 1f else panelFullscreen.value.coerceIn(0f, 1f)
                             val width = (dockedWidthPx + (fullscreenWidthPx - dockedWidthPx) * progress)
                                 .roundToInt()
                                 .coerceAtMost(constraints.maxWidth)
@@ -1338,7 +1357,7 @@ fun MelodiaApp() {
                         }
                         .fillMaxHeight()
                         .graphicsLayer {
-                            if (isLyricsFullScreen) {
+                            if (panelLyricsFullScreen) {
                                 clip = false
                                 alpha = 1f
                             } else {
@@ -1420,18 +1439,14 @@ fun MelodiaApp() {
                         fullscreenWidth = contentLayerWidth,
                         isPlayerVisible = isPanelVisible && !showRecognition && !showSidebarWebLogin,
                         edgeToEdgeCards = panelEdgeToEdge,
-                        queuePageOpen = sidePlayerShelfOpen,
-                        onQueuePageOpenChange = { open ->
-                            sidePlayerShelfOpen = open
-                            scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
+                        presentation = panelPresentation,
+                        onPresentationChange = { next ->
+                            if (isPanelFullscreen) {
+                                updateFullscreenPresentation(next)
+                            } else {
+                                updateDockedPresentation(next)
+                            }
                         },
-                        immersiveLyricsMode = immersiveLyricsMode,
-                        onImmersiveLyricsModeChange = { enabled ->
-                            immersiveLyricsMode = enabled
-                            scope.launch { settingsPreferences.saveImmersiveLyricsMode(enabled) }
-                        },
-                        onLyricsFullScreenChange = { isLyricsFullScreen = it },
-                        lyricsFullScreen = isLyricsFullScreen,
                         queueControlsVisible = queuePageControlsVisible,
                         onQueueControlsVisibleChange = { queuePageControlsVisible = it }
                     )
@@ -1512,22 +1527,9 @@ fun MelodiaApp() {
                 }
                 playerSheet.animateTo(false, 0f)
             },
-            onLyricsFullScreenChange = {
-                isLyricsFullScreen = it
-                if (!it) isLyricsControlsVisible = true
-            },
             onLyricsControlsVisibilityChange = { isLyricsControlsVisible = it },
-            lyricsFullScreen = isLyricsFullScreen,
-            queuePageOpen = sidePlayerShelfOpen,
-            onQueuePageOpenChange = { open ->
-                sidePlayerShelfOpen = open
-                scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
-            },
-            immersiveLyricsMode = immersiveLyricsMode,
-            onImmersiveLyricsModeChange = { enabled ->
-                immersiveLyricsMode = enabled
-                scope.launch { settingsPreferences.saveImmersiveLyricsMode(enabled) }
-            },
+            presentation = fullscreenPresentation,
+            onPresentationChange = updateFullscreenPresentation,
             queueControlsVisible = queuePageControlsVisible,
             onQueueControlsVisibleChange = { queuePageControlsVisible = it },
             modifier = Modifier.zIndex(1f)

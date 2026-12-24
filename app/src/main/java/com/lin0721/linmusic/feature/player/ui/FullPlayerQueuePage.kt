@@ -59,7 +59,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
@@ -137,6 +136,8 @@ internal fun FullPlayerQueuePage(
     colors: PlayerBackdropPalette,
     // 流光背景使用的封面主色目标（原始未动画色，内部自己做 900ms 交叉淡入）
     backdropBaseColor: Color = colors.base,
+    // 封面调色板里的多色调抽色，用于流光背景的多色相光斑；空时退化为基于主色的互补色
+    backdropPalette: List<Color> = emptyList(),
     onPlayAtIndex: (Int) -> Unit,
     onPlayPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -238,10 +239,8 @@ internal fun FullPlayerQueuePage(
     var stageImmersive by remember { mutableStateOf(lyricsMode) }
     // 居中封面真实外接框查询器；过渡起点在切换瞬间取一次快照，不再随每个绘制帧变化
     val coverCenterBounds = remember { CoverFlowCenterBounds() }
-    // 共享歌词元素：相对同一内容容器测量，避免父级下滑拖动位移影响过渡坐标（歌词跟随整页一起位移）
-    val contentRootCoords = remember { CoordsRef() }
-    val miniLyricCoords = remember { CoordsRef() }
-    val stageBoxCoords = remember { CoordsRef() }
+    // 共享歌词元素过渡矩形：只在 onGloballyPositioned 时读取已附着节点的 boundsInRoot 快照。
+    // 绝不在绘制期对可能已卸载的 LayoutCoordinates 做相对换算（会抛 isAttached 异常导致切形态闪退）。
     val miniLyricBounds = remember { mutableStateOf<Rect?>(null) }
     val lyricsTargetBounds = remember { mutableStateOf<Rect?>(null) }
     // 从普通播放页进入：封面从播放页封面外接框连续移动到目标位置（尺寸、位置、圆角都不跳变）
@@ -253,6 +252,18 @@ internal fun FullPlayerQueuePage(
     val normalCoverBounds = remember { MorphStartBounds() }
     DisposableEffect(Unit) {
         onDispose { playerCoverBounds?.hidden = false }
+    }
+    // 对应层卸载后立即丢弃坐标快照，避免下一次进入/切换时拿旧矩形做过渡
+    LaunchedEffect(pageRendered) {
+        if (!pageRendered) {
+            miniLyricBounds.value = null
+            lyricsTargetBounds.value = null
+        }
+    }
+    LaunchedEffect(queueLayerComposed) {
+        if (!queueLayerComposed) {
+            miniLyricBounds.value = null
+        }
     }
     LaunchedEffect(visible) {
         if (visible) {
@@ -335,6 +346,7 @@ internal fun FullPlayerQueuePage(
                 ) {
                     FlowCoverBackdrop(
                         baseColor = backdropBaseColor,
+                        paletteColors = backdropPalette,
                         playing = isPlaying && visible,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -343,7 +355,6 @@ internal fun FullPlayerQueuePage(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .onGloballyPositioned { contentRootCoords.value = it }
                         // 除封面本体与各个按钮外的所有位置（含倒影/信息条/背景）双击都回到当前播放唱片居中；
                         // 封面与按钮会消费触摸，不会冒泡到这里
                         .pointerInput(Unit) {
@@ -496,7 +507,6 @@ internal fun FullPlayerQueuePage(
                                         .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm)
                                         .heightIn(min = 66.dp)
                                         .onGloballyPositioned {
-                                            miniLyricCoords.value = it
                                             miniLyricBounds.value = it.boundsInRoot()
                                         },
                                     contentAlignment = Alignment.Center
@@ -574,7 +584,6 @@ internal fun FullPlayerQueuePage(
                                     end = sidePadding
                                 )
                                 .onGloballyPositioned {
-                                    stageBoxCoords.value = it
                                     lyricsTargetBounds.value = it.boundsInRoot()
                                 }
                         ) {
@@ -598,28 +607,25 @@ internal fun FullPlayerQueuePage(
                                     .graphicsLayer {
                                         alpha = presence.value.coerceIn(0f, 1f)
                                         val p = morphRead().coerceIn(0f, 1f)
-                                        // 相对同一内容容器测量：父级下滑拖动时整页（含迷你歌词）一起位移
-                                        val root = contentRootCoords.value
-                                        val start = if (root != null && miniLyricCoords.value != null) {
-                                            root.localBoundingBoxOf(miniLyricCoords.value!!, false)
-                                        } else {
-                                            miniLyricBounds.value
-                                        }
-                                        val target = if (root != null && stageBoxCoords.value != null) {
-                                            root.localBoundingBoxOf(stageBoxCoords.value!!, false)
-                                        } else {
-                                            lyricsTargetBounds.value
-                                        }
+                                        // 迷你歌词与目标盒都由已附着时采集的 boundsInRoot 快照提供；
+                                        // 父级下滑拖动会同时等量平移两者，插值结果不受影响，也避免读到已卸载坐标
+                                        val start = miniLyricBounds.value
+                                        val target = lyricsTargetBounds.value
                                         if (start != null && target != null && target.width > 0f) {
-                                            val scale = miniLyricScale + (1f - miniLyricScale) * p
-                                            scaleX = scale
-                                            scaleY = scale
+                                            val scale = (miniLyricScale + (1f - miniLyricScale) * p)
+                                                .takeIf { it.isFinite() && it > 0f }
+                                            if (scale != null) {
+                                                scaleX = scale
+                                                scaleY = scale
+                                            }
                                             val startCenter = start.center
                                             val targetCenter = target.center
-                                            translationX = startCenter.x +
+                                            val dx = startCenter.x +
                                                 (targetCenter.x - startCenter.x) * p - targetCenter.x
-                                            translationY = startCenter.y +
+                                            val dy = startCenter.y +
                                                 (targetCenter.y - startCenter.y) * p - targetCenter.y
+                                            if (dx.isFinite()) translationX = dx
+                                            if (dy.isFinite()) translationY = dy
                                         }
                                     },
                                 horizontalPadding = horizontalPadding,
@@ -671,11 +677,15 @@ internal fun FullPlayerQueuePage(
                                     val visible = pres < 0.999f || p > 0.001f
                                     alpha = if (visible && position != null && layoutRect != null) 1f else 0f
                                     if (position != null && layoutRect != null && layoutRect.width > 0f) {
-                                        translationX = position.center.x - layoutRect.center.x
-                                        translationY = position.center.y - layoutRect.center.y
+                                        val dx = position.center.x - layoutRect.center.x
+                                        val dy = position.center.y - layoutRect.center.y
                                         val scale = position.width / layoutRect.width
-                                        scaleX = scale
-                                        scaleY = scale
+                                        if (dx.isFinite()) translationX = dx
+                                        if (dy.isFinite()) translationY = dy
+                                        if (scale.isFinite() && scale > 0f) {
+                                            scaleX = scale
+                                            scaleY = scale
+                                        }
                                     }
                                 }
                                 .clip(coverShape)
@@ -716,9 +726,7 @@ internal fun FullPlayerQueuePage(
                                 isQueueActive = !lyricsMode,
                                 isPlaying = isPlaying,
                                 playMode = playMode,
-                                controlsOnRight = false,
-                                anchorCenterX = if (hostSideDocked) null else coverTargetLeft + coverSize / 2,
-                                horizontalInset = 40.dp,
+                                controlsOnRight = controlsOnRight,
                                 onToggleView = { onToggleLyricsMode(!lyricsMode) },
                                 onPlayPrevious = onPlayPrevious,
                                 onTogglePlayPause = onTogglePlayPause,
@@ -756,11 +764,6 @@ internal fun FullPlayerQueuePage(
 // 形态过渡起点快照（普通引用，不触发重组；由绘制帧驱动重算）
 private class MorphStartBounds {
     var value: Rect? = null
-}
-
-// 布局坐标引用（普通引用，绘制期读取；用于相对同一父容器计算过渡矩形，避免拖动位移干扰）
-private class CoordsRef {
-    var value: LayoutCoordinates? = null
 }
 
 // 两个外接框按进度整体插值（中心、宽高一起走，共享封面只做平移+缩放）
