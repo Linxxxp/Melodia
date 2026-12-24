@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -101,7 +102,9 @@ internal fun FullPlayerQueuePage(
     onToggleLyricsFullScreen: () -> Unit = {},
     // 侧边停靠面板的「侧边 ↔ 全屏」切换；手机全屏页为 null
     onToggleSidebarFullscreen: (() -> Unit)? = null,
-    isSidebarFullscreen: Boolean = false
+    isSidebarFullscreen: Boolean = false,
+    // 居中封面的屏幕矩形，供切到歌词页时做封面平移过渡
+    onCenteredCoverBoundsChange: ((Rect) -> Unit)? = null
 ) {
     // 空白处双击让正在播放的那张唱片回中：只递增计数，真正回中由唱片架自己落位
     var recenterRequest by remember { mutableIntStateOf(0) }
@@ -110,8 +113,11 @@ internal fun FullPlayerQueuePage(
     // 底部浮动控制条独立计时：与唱片架静置回中同从最后一次触摸起算，互不阻塞
     val barInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     var floatingBarVisible by remember { mutableStateOf(true) }
+    // 切到歌词页时整页淡出、不再下滑，让居中封面与歌词页里的封面衔接成一次平移
+    var exitToLyrics by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
+        exitToLyrics = false
         while (true) {
             floatingBarVisible = true
             val touched = withTimeoutOrNull(FloatingBarIdleHideMs) { barInteractionChannel.receive() }
@@ -124,7 +130,11 @@ internal fun FullPlayerQueuePage(
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
-        exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
+        exit = if (exitToLyrics) {
+            fadeOut(uiTween(180))
+        } else {
+            slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
+        }
     ) {
         ImmersiveTheme(base = colors.base) {
             // 整页盖住下层播放页：先铺一层不透明的 base 底色，再叠沉浸背景（背景本身是半透明的，
@@ -194,6 +204,7 @@ internal fun FullPlayerQueuePage(
                         onPlayAtIndex = onPlayAtIndex,
                         recenterRequest = recenterRequest,
                         interactionChannel = interactionChannel,
+                        onCenteredCoverBoundsChange = onCenteredCoverBoundsChange,
                         modifier = Modifier.weight(1f)
                     )
                     PlayerFloatingControlBar(
@@ -201,7 +212,10 @@ internal fun FullPlayerQueuePage(
                         isPlaying = isPlaying,
                         playMode = playMode,
                         controlsOnRight = controlsOnRight,
-                        onToggleView = onToggleLyricsFullScreen,
+                        onToggleView = {
+                            exitToLyrics = true
+                            onToggleLyricsFullScreen()
+                        },
                         onPlayPrevious = onPlayPrevious,
                         onTogglePlayPause = onTogglePlayPause,
                         onPlayNext = onPlayNext,

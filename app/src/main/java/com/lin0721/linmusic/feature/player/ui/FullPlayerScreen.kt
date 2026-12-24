@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -383,6 +384,9 @@ private fun FullPlayerScreenContent(
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     var isLyricsFullScreen by remember { mutableStateOf(false) }
+    // 唱片架居中封面的屏幕矩形与切到歌词页时的过渡起点（仅从唱片架进入时非空）
+    var queueCoverBounds by remember { mutableStateOf<Rect?>(null) }
+    var lyricsCoverStartBounds by remember { mutableStateOf<Rect?>(null) }
     // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
     var controlsOnRight by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
@@ -395,6 +399,7 @@ private fun FullPlayerScreenContent(
         onLyricsFullScreenChange(isLyricsFullScreen)
         if (!isLyricsFullScreen) {
             onLyricsControlsVisibilityChange(true)
+            lyricsCoverStartBounds = null
         }
     }
     DisposableEffect(Unit) {
@@ -1771,6 +1776,7 @@ private fun FullPlayerScreenContent(
                 null
             },
             trackId = currentTrack.mediaId,
+            coverStartBounds = lyricsCoverStartBounds,
             modifier = Modifier.backDismissPreview(lyricsBackDismissState, TransformOrigin(0.5f, 1f))
         )
 
@@ -1815,12 +1821,14 @@ private fun FullPlayerScreenContent(
             controlsOnRight = controlsOnRight,
             onControlsSideChange = { controlsOnRight = it },
             onToggleLyricsFullScreen = {
+                lyricsCoverStartBounds = queueCoverBounds
                 updateQueuePage(false)
                 isLyricsFullScreen = true
             },
             onDismiss = { updateQueuePage(false) },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-            isSidebarFullscreen = isSidebarFullscreen
+            isSidebarFullscreen = isSidebarFullscreen,
+            onCenteredCoverBoundsChange = { queueCoverBounds = it }
         )
 
         FullPlayerSheets(
@@ -2254,7 +2262,8 @@ private fun FullPlayerQueueOverlay(
     onToggleLyricsFullScreen: () -> Unit,
     onDismiss: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
-    isSidebarFullscreen: Boolean
+    isSidebarFullscreen: Boolean,
+    onCenteredCoverBoundsChange: ((Rect) -> Unit)? = null
 ) {
     FullPlayerQueuePage(
         visible = visible,
@@ -2276,6 +2285,7 @@ private fun FullPlayerQueueOverlay(
         onControlsSideChange = onControlsSideChange,
         onToggleLyricsFullScreen = onToggleLyricsFullScreen,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-        isSidebarFullscreen = isSidebarFullscreen
+        isSidebarFullscreen = isSidebarFullscreen,
+        onCenteredCoverBoundsChange = onCenteredCoverBoundsChange
     )
 }

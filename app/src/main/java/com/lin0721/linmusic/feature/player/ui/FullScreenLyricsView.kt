@@ -9,12 +9,19 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.union
@@ -41,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.preferences.PlayerButtonLayout
+import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.uiSpring
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import dev.chrisbanes.haze.HazeState
@@ -68,7 +77,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.feature.player.presentation.hasSecondaryText
-import com.lin0721.linmusic.feature.player.share.LyricShareSheet
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import org.koin.compose.koinInject
@@ -121,6 +129,8 @@ fun FullScreenLyricsView(
     onTrashFm: () -> Unit = {},
     coverage: LyricsOverlayCoverage? = null,
     isFullyEntered: () -> Boolean = { true },
+    // 从唱片架切到歌词页时，居中封面的起始屏幕矩形，用于封面平移到左侧固定位
+    coverStartBounds: Rect? = null,
     // 插件布局：替换整页内容，歌词列表与页面操作经 slots 交给布局
     pluginContent: (@Composable (LyricsPageSlots) -> Unit)? = null
 ) {
@@ -153,7 +163,7 @@ fun FullScreenLyricsView(
     val hasTranslation = remember(lyrics) { hasSecondaryText(lyrics, "translation") }
     val hasRoma = remember(lyrics) { hasSecondaryText(lyrics, "roma") }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var showShareSheet by remember { mutableStateOf(false) }
+    val motionEnabled = LocalUiMotion.current.enabled
 
     val scheduleAutoHide: () -> Unit = {
         autoHideJob?.cancel()
@@ -199,8 +209,6 @@ fun FullScreenLyricsView(
             onControlsVisibilityChange(true)
         }
     }
-    val handleShareLyrics: () -> Unit = { showShareSheet = true }
-
     val handleToggleSecondaryMode: () -> Unit = {
         val nextMode = when {
             hasTranslation && hasRoma -> when (fullScreenLyricSecondaryMode) {
@@ -382,15 +390,11 @@ fun FullScreenLyricsView(
                         secondaryMode = fullScreenLyricSecondaryMode,
                         isPlaying = isPlaying,
                         gestureModifier = gestureModifier,
-                        onLyricClick = { line ->
+                        // 点击歌词不再跳转播放进度；仅在自动隐藏模式下用于收起控制栏
+                        onLyricClick = {
                             if (fullScreenLyricAutoHideControls && areControlsVisible) {
-                                // 当控制栏显示时，轻触屏幕任意区域（包括歌词行）均立即隐藏控制栏，且不误触跳转进度
                                 autoHideJob?.cancel()
                                 areControlsVisible = false
-                            } else {
-                                // 控制栏处于隐藏状态（或未开启自动隐藏）时，点击歌词行正常跳转播放进度
-                                timerJob?.cancel()
-                                handleSeek(line.timeMs)
                             }
                         }
                     )
@@ -423,77 +427,96 @@ fun FullScreenLyricsView(
                         )
                     }
                 } else {
-                AnimatedVisibility(
-                    visible = areControlsVisible,
-                    enter = fadeIn(uiTween(260)) + slideInVertically(uiTween(260)) { -it / 3 },
-                    exit = fadeOut(uiTween(220)) + slideOutVertically(uiTween(220)) { -it / 3 },
-                    modifier = Modifier.pointerInput(fullScreenLyricAutoHideControls) {
-                        if (fullScreenLyricAutoHideControls) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent()
-                                    scheduleAutoHide()
+                    // 正文区：左侧固定封面 + 右侧两句大字流光歌词；顶栏左上角按钮组叠加在正文上方
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        val wide = maxWidth >= 600.dp
+                        val coverSize = if (wide) {
+                            minOf(maxWidth * 0.30f, maxHeight * 0.55f, 280.dp)
+                        } else {
+                            minOf(maxWidth * 0.27f, maxHeight * 0.42f).coerceIn(84.dp, 160.dp)
+                        }
+                        val sidePadding = if (wide) 28.dp else 14.dp
+                        val coverGap = if (wide) 24.dp else 12.dp
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(modifier = Modifier.width(sidePadding))
+                            LyricsPageCover(
+                                coverUrl = coverUrl,
+                                startBounds = coverStartBounds,
+                                motionEnabled = motionEnabled,
+                                modifier = Modifier.size(coverSize)
+                            )
+                            Spacer(modifier = Modifier.width(coverGap))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                lyricsList(Modifier.fillMaxSize())
+                            }
+                            Spacer(modifier = Modifier.width(sidePadding))
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = areControlsVisible && floatingBarVisible,
+                            enter = fadeIn(uiTween(150)) + slideInVertically(uiTween(150)) { -it / 4 },
+                            exit = fadeOut(uiTween(180)) + slideOutVertically(uiTween(180)) { -it / 4 },
+                            modifier = Modifier.align(Alignment.TopStart)
+                        ) {
+                            FullScreenLyricsHeader(
+                                title = title,
+                                artist = artist,
+                                onClose = onClose,
+                                onDragDelta = { delta -> dragState.onHeaderDrag(delta) },
+                                onDragStart = { dragState.onHeaderDragStart() },
+                                onDragRelease = { velocity -> dragState.handleDragRelease(velocity = velocity) }
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = areControlsVisible,
+                        enter = fadeIn(uiTween(260)) + slideInVertically(uiTween(260)) { it / 3 },
+                        exit = fadeOut(uiTween(220)) + slideOutVertically(uiTween(220)) { it / 3 },
+                        modifier = Modifier.pointerInput(fullScreenLyricAutoHideControls) {
+                            if (fullScreenLyricAutoHideControls) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent()
+                                        scheduleAutoHide()
+                                    }
                                 }
                             }
                         }
-                    }
-                ) {
-                    FullScreenLyricsHeader(
-                        title = title,
-                        artist = artist,
-                        onClose = onClose,
-                        onMoreClick = onMoreClick,
-                        onDragDelta = { delta -> dragState.onHeaderDrag(delta) },
-                        onDragStart = { dragState.onHeaderDragStart() },
-                        onDragRelease = { velocity -> dragState.handleDragRelease(velocity = velocity) }
-                    )
-                }
-
-                lyricsList(Modifier.fillMaxWidth().weight(1f))
-
-                AnimatedVisibility(
-                    visible = areControlsVisible,
-                    enter = fadeIn(uiTween(260)) + slideInVertically(uiTween(260)) { it / 3 },
-                    exit = fadeOut(uiTween(220)) + slideOutVertically(uiTween(220)) { it / 3 },
-                    modifier = Modifier.pointerInput(fullScreenLyricAutoHideControls) {
-                        if (fullScreenLyricAutoHideControls) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent()
-                                    scheduleAutoHide()
-                                }
-                            }
+                    ) {
+                        // 纯歌词页底栏只保留那组圆形播放控制
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 18.dp)
+                        ) {
+                            PlayerFloatingControlBar(
+                                isQueueActive = false,
+                                isPlaying = isPlaying,
+                                playMode = playMode,
+                                controlsOnRight = controlsOnRight,
+                                onToggleView = onOpenQueuePage,
+                                onPlayPrevious = onPlayPrevious,
+                                onTogglePlayPause = onTogglePlay,
+                                onPlayNext = onPlayNext,
+                                onCyclePlayMode = onCyclePlayMode,
+                                visible = floatingBarVisible
+                            )
                         }
                     }
-                ) {
-                    val lyricButtonLayout by settingsPreferences.playerButtonLayout
-                        .collectAsStateWithLifecycle(initialValue = PlayerButtonLayout.DEFAULT)
-                    FullScreenControls(
-                        isPlaying = isPlaying,
-                        currentPositionProvider = currentPositionProvider,
-                        duration = duration,
-                        onSeek = handleSeek,
-                        onTogglePlay = onTogglePlay,
-                        onPlayNext = onPlayNext,
-                        onPlayPrevious = onPlayPrevious,
-                        playMode = playMode,
-                        onToggleShuffle = onToggleShuffle,
-                        onToggleRepeat = onToggleRepeat,
-                        onCyclePlayMode = onCyclePlayMode,
-                        controlsOnRight = controlsOnRight,
-                        onOpenQueuePage = onOpenQueuePage,
-                        secondaryMode = fullScreenLyricSecondaryMode,
-                        hasTranslation = hasTranslation,
-                        hasRoma = hasRoma,
-                        onToggleSecondaryMode = handleToggleSecondaryMode,
-                        onShareLyrics = handleShareLyrics,
-                        onLyricsSettingsClick = { showSettingsSheet = true },
-                        isPersonalFm = isPersonalFm,
-                        onTrashFm = onTrashFm,
-                        playerButtonLayout = lyricButtonLayout,
-                        floatingBarVisible = floatingBarVisible
-                    )
-                }
                 }
             }
 
@@ -557,21 +580,6 @@ fun FullScreenLyricsView(
             )
         }
 
-        if (showShareSheet) {
-            LyricShareSheet(
-                lyrics = lyrics,
-                currentIndex = currentIndex,
-                title = title,
-                artist = artist,
-                coverUrl = coverUrl,
-                durationMs = duration,
-                songLink = songLink,
-                qrUrl = qrUrl,
-                songId = songId,
-                onDismiss = { showShareSheet = false },
-                onNavigateToPrivateChat = onNavigateToPrivateChat
-            )
-        }
     }
 }
 

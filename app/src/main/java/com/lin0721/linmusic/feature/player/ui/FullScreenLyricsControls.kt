@@ -715,139 +715,21 @@ fun FullScreenControls(
     floatingBarVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val motion = LocalUiMotion.current
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekPosition by remember { mutableFloatStateOf(0f) }
-    val currentOnSeek by rememberUpdatedState(onSeek)
-
-    val currentPosition = currentPositionProvider()
-    val progress = if (duration > 0) {
-        if (isSeeking) seekPosition else currentPosition.toFloat() / duration
-    } else 0f
-
-    Column(
+    PlayerFloatingControlBar(
+        isQueueActive = false,
+        isPlaying = isPlaying,
+        playMode = playMode,
+        controlsOnRight = controlsOnRight,
+        onToggleView = onOpenQueuePage,
+        onPlayPrevious = onPlayPrevious,
+        onTogglePlayPause = onTogglePlay,
+        onPlayNext = onPlayNext,
+        onCyclePlayMode = onCyclePlayMode,
+        visible = floatingBarVisible,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = MelodiaSpacing.lg)
-            .padding(bottom = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 720.dp)
-        ) {
-            // 1. 顶部插入操作工具栏（翻译/罗马音多态切换、分享、歌词设置）
-        FullScreenLyricsToolbar(
-            secondaryMode = secondaryMode,
-            hasTranslation = hasTranslation,
-            hasRoma = hasRoma,
-            onToggleSecondaryMode = onToggleSecondaryMode,
-            onShareClick = onShareLyrics,
-            onSettingsClick = onLyricsSettingsClick
-        )
-
-        Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
-
-        // 2. 进度条
-        var trackWidthPx by remember { mutableFloatStateOf(0f) }
-        val density = LocalDensity.current
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .onSizeChanged { trackWidthPx = it.width.toFloat() }
-                .pointerInput(duration) {
-                    // 点按与拖动合成一套手势并消费全部事件，避免外层滚动中途接手
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (trackWidthPx <= 0f || duration <= 0L) return@awaitEachGesture
-                        down.consume()
-                        isSeeking = true
-                        seekPosition = (down.position.x / trackWidthPx).coerceIn(0f, 1f)
-                        var released = false
-                        try {
-                            while (true) {
-                                val change = awaitPointerEvent().changes
-                                    .firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    released = true
-                                    break
-                                }
-                                if (change.positionChanged()) {
-                                    seekPosition = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                                    change.consume()
-                                }
-                            }
-                        } finally {
-                            isSeeking = false
-                            if (released) currentOnSeek((seekPosition * duration).toLong())
-                        }
-                    }
-                },
-            contentAlignment = Alignment.CenterStart
-        ) {
-            // 背景底轨
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(MelodiaColors.Overlay.copy(alpha = 0.2f))
-            )
-            // 播放高亮条
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress.coerceIn(0f, 1f))
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(MelodiaColors.TextPrimary)
-            )
-            // 进度滑块 Thumb
-            val thumbSize = if (isSeeking) 14.dp else 8.dp
-            val thumbRadiusPx = with(density) { (thumbSize / 2).toPx() }
-            val thumbOffsetPx = (progress.coerceIn(0f, 1f) * trackWidthPx - thumbRadiusPx)
-                .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2).coerceAtLeast(0f))
-            val thumbOffsetDp = with(density) { thumbOffsetPx.toDp() }
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffsetDp)
-                    .size(thumbSize)
-                    .background(MelodiaColors.TextPrimary, CircleShape)
-            )
-        }
-
-        // 3. 当前播放时间与总时长（两端完全对齐进度条轨道与工具栏两端）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            val displayPosition = if (isSeeking) (seekPosition * duration).toLong() else currentPosition
-            Text(formatTime(displayPosition), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
-            Text(formatTime(duration), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
-        }
-
-        Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
-
-        }
-        // 4. 底部播放控制：圆形半透明五键（全屏歌词 ↔ 唱片架切换、上一首、播放暂停、下一首、播放模式三态）
-        PlayerFloatingControlBar(
-            isQueueActive = false,
-            isPlaying = isPlaying,
-            playMode = playMode,
-            controlsOnRight = controlsOnRight,
-            onToggleView = onOpenQueuePage,
-            onPlayPrevious = onPlayPrevious,
-            onTogglePlayPause = onTogglePlay,
-            onPlayNext = onPlayNext,
-            onCyclePlayMode = onCyclePlayMode,
-            visible = floatingBarVisible,
-            modifier = Modifier.padding(top = MelodiaSpacing.sm)
-        )
-    }
+            .padding(bottom = 20.dp)
+    )
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -19,12 +20,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import com.lin0721.linmusic.core.plugin.LayoutCoverColors
 import com.lin0721.linmusic.core.plugin.resolve
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.ui.theme.ImmersiveTheme
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.uiSpring
+import com.lin0721.linmusic.core.ui.theme.uiTween
 import dev.chrisbanes.haze.HazeState
 
 // 全屏歌词是否完整盖住下层播放页：进场动画结束且未下拉。只应在绘制阶段读取，下层据此跳过整页绘制
@@ -73,6 +76,8 @@ fun FullPlayerLyricsOverlay(
     onNavigateToPrivateChat: (Long) -> Unit = {},
     pluginContent: (@Composable (LyricsPageSlots) -> Unit)? = null,
     trackId: String = "",
+    // 从唱片架切到歌词页时，居中封面的起始屏幕矩形
+    coverStartBounds: Rect? = null,
     modifier: Modifier = Modifier
 ) {
     var isDragClosed by remember { mutableStateOf(false) }
@@ -85,13 +90,18 @@ fun FullPlayerLyricsOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(
-            initialOffsetY = { it },
-            animationSpec = uiSpring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
+        // 从唱片架切过来时整页淡入不下滑，让封面从唱片架居中位置连续平移到左侧
+        enter = if (coverStartBounds != null) {
+            fadeIn(uiTween(200))
+        } else {
+            slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = uiSpring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
             )
-        ),
+        },
         exit = if (isDragClosed) {
             ExitTransition.None
         } else {
@@ -160,6 +170,7 @@ fun FullPlayerLyricsOverlay(
                 onTrashFm = onTrashFm,
                 onControlsVisibilityChange = onControlsVisibilityChange,
                 onNavigateToPrivateChat = onNavigateToPrivateChat,
+                coverStartBounds = coverStartBounds,
                 pluginContent = pluginContent
             )
         }

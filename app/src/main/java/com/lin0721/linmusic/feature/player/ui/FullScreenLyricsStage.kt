@@ -85,8 +85,8 @@ internal fun FullScreenLyricsStage(
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
     val fontScale = lyricsStyle?.fontScale ?: 1f
-    val mainFontSize = (fontSize * MainFontMultiplier * fontScale).coerceIn(24f, 56f)
-    val nextFontSize = (mainFontSize * NextFontScale).coerceIn(18f, 40f)
+    val mainFontSize = (fontSize * MainFontMultiplier * fontScale).coerceIn(22f, 48f)
+    val nextFontSize = (mainFontSize * NextFontScale).coerceIn(16f, 34f)
     val secondaryFontSize = (mainFontSize * SecondaryFontScale).coerceIn(13f, 22f)
     val ink = sungColor ?: MelodiaColors.TextPrimary
     val lyricsFont = LocalMelodiaFonts.current.lyrics
@@ -333,7 +333,7 @@ private fun lyricPlayDurationMs(line: LyricLine, next: LyricLine?): Long {
 private const val UnsungAlpha = 0.46f
 private const val NextLineAlpha = 0.38f
 private const val SecondaryAlpha = 0.66f
-private const val MainFontMultiplier = 1.65f
+private const val MainFontMultiplier = 1.35f
 private const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L

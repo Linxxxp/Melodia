@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +51,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,9 +114,11 @@ private const val COVER_FLOW_FLING_THRESHOLD_DP = 70f
 // 甩动速度每超过阈值这么多倍，额外多滑一张（封顶多滑 2 张，即最多 3 张）
 private const val COVER_FLOW_FLING_EXTRA_STEP_FACTOR = 2.0f
 private const val COVER_FLOW_FLING_MAX_EXTRA_STEPS = 2
-// 落位/回中统一用的临界阻尼弹簧：初速大时先快后慢收敛，不回弹
+// 落位/回中统一用的临界阻尼弹簧：初速大时先快后慢收敛，不回弹；
+// 峰值速度用上限压回接近旧版 350ms 缓出的水平，避免甩动时一上来窜太快
 private const val COVER_FLOW_SETTLE_DAMPING = 1.0f
-private const val COVER_FLOW_SETTLE_STIFFNESS = 300f
+private const val COVER_FLOW_SETTLE_STIFFNESS = 200f
+private const val COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS = 8.0f
 // 拖动跟手轻快，越过半个卡位后阻力逐渐增大到最低灵敏度
 private const val COVER_FLOW_DRAG_RESIST_START = 0.55f
 private const val COVER_FLOW_DRAG_RESIST_MIN = 0.38f
@@ -171,6 +177,8 @@ internal fun PlayQueueCoverFlow(
     recenterRequest: Int = 0,
     // 整页任意触摸都会投递一次，用来重置静置计时
     interactionChannel: ReceiveChannel<Unit>? = null,
+    // 居中封面的屏幕矩形，供切到歌词页时把封面从唱片架平滑平移到左侧
+    onCenteredCoverBoundsChange: ((Rect) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val size = queue.size
@@ -200,11 +208,13 @@ internal fun PlayQueueCoverFlow(
         label = "cover_flow_playback_scale"
     )
 
+    var flowOrigin by remember { mutableStateOf(Offset.Zero) }
     Column(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .onGloballyPositioned { flowOrigin = it.positionInRoot() }
         ) {
             // 先扣掉信息条的高度，保证「封面 + 倒影 + 两行信息」整块落在视口内，不会被底栏裁掉
             val coverSize = minOf(
@@ -218,6 +228,26 @@ internal fun PlayQueueCoverFlow(
                 ).coerceAtLeast(0.dp) + CoverFlowVerticalShift
             val centeredLeft = (maxWidth - coverSize) / 2
             val cardTopPx = with(density) { cardTop.toPx() }
+            val centeredLeftPx = with(density) { centeredLeft.toPx() }
+
+            // 居中且静止时把封面本体矩形报给上层（含中心卡 1.08 缩放与播放态微缩放），
+            // 切到歌词页时作为平移动画起点，衔接不跳尺寸
+            val boundsCallback = rememberUpdatedState(onCenteredCoverBoundsChange)
+            val centerVisualScale = COVER_FLOW_CENTER_SCALE * playbackScale
+            LaunchedEffect(flowOrigin, coverPx, cardTopPx, centeredLeftPx, centerVisualScale) {
+                val callback = boundsCallback.value ?: return@LaunchedEffect
+                val centerX = flowOrigin.x + centeredLeftPx + coverPx * 0.5f
+                val centerY = flowOrigin.y + cardTopPx + coverPx * 0.5f
+                val half = coverPx * 0.5f * centerVisualScale
+                callback(
+                    Rect(
+                        left = centerX - half,
+                        top = centerY - half,
+                        right = centerX + half,
+                        bottom = centerY + half
+                    )
+                )
+            }
 
             fun settleTo(target: Float, velocityPxPerSec: Float) {
                 settleJob?.cancel()
@@ -232,7 +262,8 @@ internal fun PlayQueueCoverFlow(
                     return
                 }
                 // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
-                val velocitySlots = velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO)
+                val velocitySlots = (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
+                    .coerceIn(-COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS, COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS)
                 settleJob = scope.launch {
                     animate(
                         initialValue = page,
