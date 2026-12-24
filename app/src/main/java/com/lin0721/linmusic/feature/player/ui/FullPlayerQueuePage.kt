@@ -87,6 +87,7 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
+import com.lin0721.linmusic.core.ui.theme.melodiaStatusBarTopPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -97,7 +98,8 @@ import org.koin.compose.koinInject
 // 纯歌词态：居中的播放封面从中间平移缩放到左侧固定位，大字歌词从顶部迷你歌词位置同步滑入到两栏右侧并真正上下居中；
 // 底栏与顶栏都是覆盖层，不参与内容列高，7 秒静置淡出、触摸淡入。
 private val QueueTopBarReserve = 52.dp
-private val QueueBottomBarReserve = 70.dp
+// 底栏预留 = 顶/底内边距 + 按钮高度（与底栏实际 padding 同步）
+private val QueueBottomBarReserve = 76.dp
 private val QueueLyricBlockCenter = 93.dp
 private val QueueCoverCorner = 14.dp
 // 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
@@ -430,32 +432,15 @@ internal fun FullPlayerQueuePage(
                         }
                     }
 
-                    // 顶栏：两种形态共用；静置 7 秒淡出、触摸淡入；退出全屏统一用向下收起图标
-                    AnimatedVisibility(
-                        visible = showFloatingBar,
-                        enter = fadeIn(uiTween(150)) + slideInVertically(uiTween(150)) { -it / 4 },
-                        exit = fadeOut(uiTween(180)) + slideOutVertically(uiTween(180)) { -it / 4 },
-                        modifier = Modifier.align(Alignment.TopStart)
-                    ) {
-                        QueuePageTopBar(
-                            lyricsMode = lyricsMode,
-                            title = title,
-                            artist = artist,
-                            onDismiss = onDismiss,
-                            onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-                            isSidebarFullscreen = isSidebarFullscreen
-                        )
-                    }
-
                     // 底栏：覆盖在内容之上，不参与内容列高；圆形中性按钮组
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .padding(bottom = melodiaNavigationBarBottomPadding())
-                            // 左右与下边距都再放大一档，横竖屏/侧边/全屏统一
-                            .padding(horizontal = MelodiaSpacing.xl)
-                            .padding(top = 4.dp, bottom = 26.dp)
+                            // 控制栏整体向内收：左右 40dp、下 32dp，横竖屏/侧边/全屏统一
+                            .padding(horizontal = 40.dp)
+                            .padding(top = 4.dp, bottom = 32.dp)
                     ) {
                         PlayerFloatingControlBar(
                             isQueueActive = !lyricsMode,
@@ -470,6 +455,24 @@ internal fun FullPlayerQueuePage(
                             visible = showFloatingBar
                         )
                     }
+                }
+                // 顶栏在页面级只渲染这一处，不区分唱片架/纯歌词形态：
+                // 与主播放页共用 FullPlayerCollapseButtons、同一条 modifier 链、同一套状态栏 inset，
+                // 两种形态下按钮尺寸、间距、基线与屏幕位置完全一致；静置淡出、触摸淡入
+                AnimatedVisibility(
+                    visible = showFloatingBar,
+                    enter = fadeIn(uiTween(150)) + slideInVertically(uiTween(150)) { -it / 4 },
+                    exit = fadeOut(uiTween(180)) + slideOutVertically(uiTween(180)) { -it / 4 },
+                    modifier = Modifier.align(Alignment.TopStart)
+                ) {
+                    QueuePageTopBar(
+                        lyricsMode = lyricsMode,
+                        title = title,
+                        artist = artist,
+                        onDismiss = onDismiss,
+                        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+                        isSidebarFullscreen = isSidebarFullscreen
+                    )
                 }
             }
         }
@@ -499,24 +502,14 @@ private fun QueuePageTopBar(
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean
 ) {
-    val configuration = LocalConfiguration.current
-    val isLandscapeOrWide = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
-        configuration.screenWidthDp >= 600
-    val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(
-                WindowInsets.statusBars
-                    .union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Top)
-            )
-            .padding(
-                start = if (isLandscapeOrWide) MelodiaSpacing.lg else MelodiaSpacing.sm,
-                end = if (isLandscapeOrWide) MelodiaSpacing.lg else 6.dp
-            )
-            .padding(top = MelodiaSpacing.md, bottom = MelodiaSpacing.xs),
+            // 与主播放页 FullPlayerSourceBar 对齐：状态栏 padding 只在页面根部消费一次，
+            // 水平 16dp，不再叠加内容区的状态栏 inset / 额外 top padding
+            .padding(top = melodiaStatusBarTopPadding())
+            .padding(horizontal = MelodiaSpacing.lg)
+            .padding(bottom = MelodiaSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 与全屏/侧边播放页共用同一组左上角按钮组件：同一尺寸、间距与基线，两种形态位置完全一致

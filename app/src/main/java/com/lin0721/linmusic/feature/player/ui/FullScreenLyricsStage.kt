@@ -5,6 +5,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -102,7 +104,8 @@ internal fun FullScreenLyricsStage(
     val mainStyle = TextStyle(
         fontSize = mainFontSize.sp,
         lineHeight = (mainFontSize * 1.32f).sp,
-        fontWeight = FontWeight.SemiBold,
+        // 对齐 olbyine-music LyricKt 的行重：当前句 700，背景句 500；非静态行无额外字距变化
+        fontWeight = FontWeight.Bold,
         fontFamily = lyricsFont
     )
     val measurer = rememberTextMeasurer(cacheSize = 4)
@@ -128,13 +131,33 @@ internal fun FullScreenLyricsStage(
                 targetState = currentIndex,
                 transitionSpec = {
                     val forward = targetState >= initialState
-                    val enterSpec = motion.spec(spring(dampingRatio = 0.9f, stiffness = 300f, visibilityThreshold = IntOffset(1, 1)))
-                    val exitSpec = motion.spec(spring(dampingRatio = 0.9f, stiffness = 300f, visibilityThreshold = IntOffset(1, 1)))
-                    (slideInVertically(enterSpec) { if (forward) it / 2 else -it / 2 } +
-                        fadeIn(motion.tween(260)))
+                    // 对齐 olbyine-music PlayerLyricPreview 的换句弹簧：damping 0.9 / stiffness 300，
+                    // 位移半行；同时叠加 LyricKt 当前句 emphasis spring（mass 2 / stiffness 100 / damping 25）
+                    // 从正常态 0.97 弹入 1.0、旧句反向退回 0.97，落地时带一点收势
+                    val slideSpec = motion.spec(
+                        spring<IntOffset>(
+                            dampingRatio = LineSwitchDampingRatio,
+                            stiffness = LineSwitchStiffness,
+                            visibilityThreshold = IntOffset(1, 1)
+                        )
+                    )
+                    val scaleSpec = motion.spec(
+                        spring<Float>(
+                            dampingRatio = ActiveScaleDampingRatio,
+                            stiffness = ActiveScaleStiffness,
+                            visibilityThreshold = 0.001f
+                        )
+                    )
+                    (slideInVertically(slideSpec) {
+                        ((if (forward) it else -it) * LineSwitchOffsetFraction).toInt()
+                    } + fadeIn(motion.tween(260)) +
+                        scaleIn(animationSpec = scaleSpec, initialScale = LineInactiveScale))
                         .togetherWith(
-                            slideOutVertically(exitSpec) { if (forward) -it / 2 else it / 2 } +
-                                fadeOut(motion.tween(200))
+                            slideOutVertically(slideSpec) {
+                                ((-if (forward) it else -it) * LineSwitchOffsetFraction).toInt()
+                            } +
+                                fadeOut(motion.tween(200)) +
+                                scaleOut(animationSpec = scaleSpec, targetScale = LineInactiveScale)
                         )
                 },
                 contentAlignment = Alignment.Center,
@@ -218,12 +241,16 @@ internal fun FullScreenLyricsStage(
                             fontSize = nextFontSize.sp,
                             lineHeight = (nextFontSize * 1.32f).sp,
                             fontFamily = lyricsFont,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = ink.copy(alpha = ink.alpha * NextLineAlpha),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
+                                .graphicsLayer {
+                                    scaleX = LineInactiveScale
+                                    scaleY = LineInactiveScale
+                                }
                                 .pressable(MelodiaPress.None) { onLyricClick(next) }
                         )
                     }
@@ -339,6 +366,16 @@ private fun lyricPlayDurationMs(line: LyricLine, next: LyricLine?): Long {
 }
 
 // 对齐 olbyine-music LyricSweepLine / PlayerLyricPreview 的参数
+// 换句位移弹簧：PlayerLyricPreview 的 spring(dampingRatio = 0.9, stiffness = 300)，位移为行高的一半
+private const val LineSwitchDampingRatio = 0.9f
+private const val LineSwitchStiffness = 300f
+private const val LineSwitchOffsetFraction = 0.5f
+// 当前句强调缩放：LyricKt LyricSpring.scale（mass 2.0 / stiffness 100 / damping 25）换算成 Compose 参数
+// dampingRatio = 25 / (2 * sqrt(100 * 2)) ≈ 0.8839，stiffness = 100 / 2 = 50
+private const val ActiveScaleDampingRatio = 0.8839f
+private const val ActiveScaleStiffness = 50f
+// 背景句正常缩放：LyricKt LyricMotion.normalScale = 0.97，当前句强调到 1.0
+private const val LineInactiveScale = 0.97f
 private const val UnsungAlpha = 0.46f
 private const val NextLineAlpha = 0.38f
 private const val SecondaryAlpha = 0.66f
