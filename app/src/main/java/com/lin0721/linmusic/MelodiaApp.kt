@@ -482,8 +482,12 @@ fun MelodiaApp() {
     var isPanelExpanded by rememberSaveable { mutableStateOf(false) }
     // 侧边播放页上次停留在普通页还是唱片架页：跨进程持久化，从迷你条重新拉起时恢复
     var sidePlayerShelfOpen by rememberSaveable { mutableStateOf(false) }
+    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词）：独立于普通播放页的歌词全屏标志，
+    // 在沉浸里切形态不会写回普通页那个标志（否则回普通页后歌词开关会失效）
+    var immersiveLyricsMode by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         sidePlayerShelfOpen = settingsPreferences.sidePlayerShelfOpen.first()
+        immersiveLyricsMode = settingsPreferences.immersiveLyricsMode.first()
     }
     // 宽屏下是否用侧栏面板承载播放页；否则与手机一样走底部上滑的全屏播放页
     val usePanel = windowSizeClass == MelodiaWindowSizeClass.Expanded && when (playerPageMode) {
@@ -1421,6 +1425,11 @@ fun MelodiaApp() {
                             sidePlayerShelfOpen = open
                             scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
                         },
+                        immersiveLyricsMode = immersiveLyricsMode,
+                        onImmersiveLyricsModeChange = { enabled ->
+                            immersiveLyricsMode = enabled
+                            scope.launch { settingsPreferences.saveImmersiveLyricsMode(enabled) }
+                        },
                         onLyricsFullScreenChange = { isLyricsFullScreen = it },
                         lyricsFullScreen = isLyricsFullScreen,
                         queueControlsVisible = queuePageControlsVisible,
@@ -1513,6 +1522,11 @@ fun MelodiaApp() {
             onQueuePageOpenChange = { open ->
                 sidePlayerShelfOpen = open
                 scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
+            },
+            immersiveLyricsMode = immersiveLyricsMode,
+            onImmersiveLyricsModeChange = { enabled ->
+                immersiveLyricsMode = enabled
+                scope.launch { settingsPreferences.saveImmersiveLyricsMode(enabled) }
             },
             queueControlsVisible = queuePageControlsVisible,
             onQueueControlsVisibleChange = { queuePageControlsVisible = it },

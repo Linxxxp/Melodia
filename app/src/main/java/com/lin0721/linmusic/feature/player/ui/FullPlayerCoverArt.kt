@@ -8,8 +8,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -327,7 +330,10 @@ fun FullPlayerSourceBar(
             playContext = playContext,
             podcastRadioName = podcastRadioName,
             onPlaylistClick = onPlaylistClick,
-            modifier = Modifier.weight(1f)
+            // 左右各让出一点内边距：播放来源文案不与两角的按钮贴边/压字
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = MelodiaSpacing.sm)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onFullscreenLyricsClick != null) {
@@ -365,16 +371,27 @@ fun FullPlayerCollapseButtons(
     onOpenQueue: (() -> Unit)? = null,
     // 当前处于沉浸态（唱片架或沉浸歌词）
     inImmersive: Boolean = false,
-    onExitImmersive: (() -> Unit)? = null
+    onExitImmersive: (() -> Unit)? = null,
+    // 沉浸态（唱片架/沉浸歌词）用半透明圆形底；普通播放页保持原样式不加圆形底
+    circularBackdrop: Boolean = inImmersive
 ) {
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
     val coreStrings = S.player.core
+    // 三种形态同一个按钮尺寸/间距/视觉偏移：只有圆底随形态切换
+    val circle: Modifier = if (circularBackdrop) {
+        Modifier
+            .background(MelodiaColors.TextPrimary.copy(alpha = 0.10f), CircleShape)
+            .border(0.5.dp, MelodiaColors.TextPrimary.copy(alpha = 0.16f), CircleShape)
+    } else {
+        Modifier
+    }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (inImmersive) {
             MelodiaIconButton(
                 onClick = onExitImmersive ?: onClose,
                 modifier = Modifier
                     .size(FullPlayerTopBarButtonSize)
+                    .then(circle)
                     .offset(x = (-FullPlayerCollapseButtonOffset))
             ) {
                 Icon(
@@ -389,6 +406,7 @@ fun FullPlayerCollapseButtons(
                 onClick = onOpenQueue,
                 modifier = Modifier
                     .size(FullPlayerTopBarButtonSize)
+                    .then(circle)
                     .offset(x = (-FullPlayerCollapseButtonOffset))
             ) {
                 Icon(
@@ -403,6 +421,7 @@ fun FullPlayerCollapseButtons(
                 onClick = onClose,
                 modifier = Modifier
                     .size(FullPlayerTopBarButtonSize)
+                    .then(circle)
                     .offset(x = (-FullPlayerCollapseButtonOffset))
             ) {
                 Icon(
@@ -426,6 +445,7 @@ fun FullPlayerCollapseButtons(
                 onClick = onToggleSidebarFullscreen,
                 modifier = Modifier
                     .size(FullPlayerTopBarButtonSize)
+                    .then(circle)
                     .offset(x = (-FullPlayerCollapseButtonOffset))
             ) {
                 Icon(

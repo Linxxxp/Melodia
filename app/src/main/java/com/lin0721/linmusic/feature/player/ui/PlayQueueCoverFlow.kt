@@ -44,8 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -746,8 +748,14 @@ private fun CoverFlowCard(
                     translationX = offsetDp * this@graphicsLayer.density
                     scaleX = scale * playbackScale
                     scaleY = scale * playbackScale
+                    // 相邻卡信息越靠近中心（重叠越多）淡得越狠，中心卡信息永远最上层、保持满不透明
+                    val overlapFade = if (distance < 0.5f) {
+                        1f
+                    } else {
+                        ((distance - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    }
                     alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
-                        handoffAlpha(distance) * centerReveal()
+                        handoffAlpha(distance) * centerReveal() * overlapFade
                 }
         )
     }
@@ -808,10 +816,21 @@ private fun CoverFlowCardLabel(
     alpha: () -> Float,
     modifier: Modifier = Modifier
 ) {
+    // 中心卡信息永远最上层，并加一层极轻底衬，保证与相邻卡信息重叠时仍可读
+    val backing = MelodiaColors.Scrim.copy(alpha = 0.38f)
     Column(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha() }
-            .padding(top = 11.dp, start = 6.dp, end = 6.dp),
+            .padding(top = 11.dp, start = 6.dp, end = 6.dp)
+            .drawBehind {
+                if (!isCurrent) return@drawBehind
+                drawRoundRect(
+                    color = backing,
+                    topLeft = Offset(4.dp.toPx(), 0f),
+                    size = Size(size.width - 8.dp.toPx(), size.height),
+                    cornerRadius = CornerRadius(8.dp.toPx())
+                )
+            },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 歌名始终按卡片中线居中；当前曲目红点只是画在文本左侧的独立装饰，不参与宽度计算

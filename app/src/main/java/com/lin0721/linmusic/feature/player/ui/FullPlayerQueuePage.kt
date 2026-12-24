@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -106,16 +107,20 @@ import org.koin.compose.koinInject
 // 底栏与顶栏都是覆盖层，不参与内容列高，7 秒静置淡出、触摸淡入。
 private val QueueTopBarReserve = 52.dp
 // 底栏预留 = 顶/底内边距 + 按钮高度（与底栏实际 padding 同步）
-private val QueueBottomBarReserve = 76.dp
+private val QueueBottomBarReserve = 108.dp
 private val QueueLyricBlockCenter = 93.dp
-private val QueueCoverCorner = 14.dp
+// 迷你歌词字号：唱片架顶部那行大字，与沉浸态共用同一套排版、只是缩放到这个字号
+private const val MiniLyricFontSp = 26f
+// 迷你歌词点击命中：按当前句实际渲染宽度左右各放宽，高度覆盖整行
+private val MiniLyricClickToleranceX = 40.dp
+private val MiniLyricClickHeight = 52.dp
+// 共享歌词元素垂直居中时当前句略高于盒子中心（下一句在下方），点击框同步上移同样的量
+private val MiniLyricClickTextCenterShift = 20.dp
 // 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
 private const val QueuePageIdleHideMs = 5_000L
-// 迷你歌词点击命中：只覆盖当前句文字本身的排版矩形，两侧与上下留白不响应
-private val MiniLyricClickToleranceX = 16.dp
-private val MiniLyricClickHeight = 38.dp
-// 共享歌词元素垂直居中时当前句略高于盒子中心（下一句在下方），点击矩形同步上移同样的量
-private val MiniLyricClickTextCenterShift = 10.dp
+// 形态过渡与进出场统一用同一条弹簧：三种形态之间来回都走这条曲线
+private const val MorphSpringDamping = 0.92f
+private const val MorphSpringStiffness = 210f
 
 @Composable
 internal fun FullPlayerQueuePage(
@@ -161,8 +166,6 @@ internal fun FullPlayerQueuePage(
     onBarVisibleChange: (Boolean) -> Unit = {},
     // 从普通播放页切进唱片架/沉浸时递增，强制显示按钮并重置 5 秒静置计时
     visibilityResetKey: Int = 0,
-    // 当前下滑收起的位移（px）：唱片架态用来把顶部迷你歌词固定在原位，只做透明度渐隐
-    dragOffsetProvider: () -> Float = { 0f }
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
@@ -237,12 +240,14 @@ internal fun FullPlayerQueuePage(
     var entryStart by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(visible) {
         if (!visible) {
+            // 退出也要对称：共用封面沿同一条弹簧回到普通播放页封面位置，全程只有一个封面
+            entry.animateTo(0f, motion.spec(spring(dampingRatio = MorphSpringDamping, stiffness = MorphSpringStiffness)))
             entryStart = null
             return@LaunchedEffect
         }
         entryStart = playerCoverBounds?.bounds
         entry.snapTo(0f)
-        entry.animateTo(1f, motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f)))
+        entry.animateTo(1f, motion.spec(spring(dampingRatio = MorphSpringDamping, stiffness = MorphSpringStiffness)))
         entryStart = null
     }
 
@@ -267,7 +272,7 @@ internal fun FullPlayerQueuePage(
             (entryAnchor ?: coverCenterBounds.current())?.let { morphStartBounds.value = it }
             morph.animateTo(
                 targetValue = 1f,
-                animationSpec = motion.spec(spring(dampingRatio = 0.95f, stiffness = 240f))
+                animationSpec = motion.spec(spring(dampingRatio = MorphSpringDamping, stiffness = MorphSpringStiffness))
             )
             queueLayerComposed = false
         } else {
@@ -284,7 +289,7 @@ internal fun FullPlayerQueuePage(
             coverCenterBounds.current()?.let { morphStartBounds.value = it }
             morph.animateTo(
                 targetValue = 0f,
-                animationSpec = motion.spec(spring(dampingRatio = 0.95f, stiffness = 240f))
+                animationSpec = motion.spec(spring(dampingRatio = MorphSpringDamping, stiffness = MorphSpringStiffness))
             )
             lyricsLayerComposed = false
         }
@@ -300,8 +305,9 @@ internal fun FullPlayerQueuePage(
             // 整页盖住下层播放页：先铺一层不透明的 base 底色，再叠沉浸背景（背景本身是半透明的，
             // 只靠它挡不住下面那张播放页，会透出封面和控件）
             FlowCoverBackdrop(
-                coverUrl = coverUrl,
                 baseColor = colors.base,
+                // 只在播放中且页面可见时推进流光：暂停/收起就停在当前相位
+                playing = visible && isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
                     // 除封面本体与各个按钮外的所有位置（含倒影/信息条/背景）双击都回到当前播放唱片居中；
@@ -381,7 +387,7 @@ internal fun FullPlayerQueuePage(
                         } else {
                             (maxH - fullCoverSize) / 2
                         }
-                        val coverShape = RoundedCornerShape(QueueCoverCorner)
+                        val coverShape = RoundedCornerShape(CoverFlowCorner)
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         // 封面占位与字号来自同一组可用宽度：歌词栏 = 面板宽 - 封面占位 - 侧留白
                         val horizontalPadding = if (wide) 12.dp else 6.dp
@@ -405,9 +411,17 @@ internal fun FullPlayerQueuePage(
                             fontSizeSetting = effectiveLyricTextSize,
                             fontScale = fontScale
                         )
-                        val miniLyricScale = (19f / bigMainFontSp).coerceIn(0.2f, 1.8f)
+                        val miniLyricScale = (MiniLyricFontSp / bigMainFontSp).coerceIn(0.2f, 1.8f)
                         val morphRead: () -> Float = {
                             if (motion.enabled) morph.value else if (lyricsMode) 1f else 0f
+                        }
+                        // 迷你歌词只在唱片架形态生效；用 derivedStateOf 让布尔值只在跨过中点时翻转，
+                        // 不在每个绘制帧里触发重组
+                        val miniLyricMode by remember(motion.enabled) {
+                            derivedStateOf {
+                                val p = if (motion.enabled) morph.value else if (lyricsMode) 1f else 0f
+                                p < 0.5f
+                            }
                         }
 
                         // 唱片架态：顶栏下方迷你歌词占位 + 居中 cover flow；迷你歌词的文字由下方共享歌词元素绘制
@@ -421,7 +435,7 @@ internal fun FullPlayerQueuePage(
                             ) {
                                 Spacer(modifier = Modifier.height(QueueTopBarReserve))
                                 // 与旧 QueuePageLyricBlock 同尺寸的占位，负责给出迷你歌词外接框；
-                                // 只有当前句文字实际占用的矩形（按文字排版结果算）可点击进入沉浸
+                                // 命中区按当前句实际渲染宽度（左右各放宽 40dp）+ 整行高度算，不铺满屏宽
                                 BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -436,12 +450,13 @@ internal fun FullPlayerQueuePage(
                                         val layout = lyricMeasurer.measure(
                                             AnnotatedString(miniText),
                                             style = TextStyle(
-                                                fontSize = 19.sp,
+                                                fontSize = MiniLyricFontSp.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 fontFamily = lyricsFont
                                             )
                                         )
-                                        (with(density) { layout.size.width.toDp() } + MiniLyricClickToleranceX)
+                                        (with(density) { layout.size.width.toDp() } +
+                                            MiniLyricClickToleranceX * 2)
                                             .coerceAtMost(maxWidth)
                                     }
                                     Box(
@@ -528,19 +543,14 @@ internal fun FullPlayerQueuePage(
                                             translationY = startCenter.y +
                                                 (targetCenter.y - startCenter.y) * p - targetCenter.y
                                         }
-                                        // 唱片架态下滑收起：整页在父级下移，这里反向抵消，让迷你歌词固定在原位，
-                                        // 只随位移渐隐（沉浸态跟随整页移动）
-                                        if (p < 0.5f) {
-                                            val drag = dragOffsetProvider()
-                                            if (drag > 0f) {
-                                                translationY -= drag
-                                                alpha *= (1f - (drag / 260f)).coerceIn(0f, 1f)
-                                            }
-                                        }
+                                        // 下滑收起时整页在父级统一位移，迷你歌词与页面同一位移来源、
+                                        // 同一比例，这里不再做任何独立抵消或渐隐
                                     },
                                 horizontalPadding = horizontalPadding,
                                 panelWidth = lyricsColumnWidth,
-                                nextLineAlphaMorphProvider = morphRead
+                                nextLineAlphaMorphProvider = morphRead,
+                                // 唱片架顶部那行是迷你歌词：只做整句级轻过渡，单次绘制、不做逐字流光
+                                miniMode = miniLyricMode
                             )
                         }
 
@@ -598,9 +608,9 @@ internal fun FullPlayerQueuePage(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                // 控制栏整体向内收：左右 40dp、下 32dp，横竖屏/侧边/全屏统一
+                                // 控制栏整体向内收：左右 40dp、下 64dp，横竖屏/侧边/全屏统一
                                 .padding(horizontal = 40.dp)
-                                .padding(top = 4.dp, bottom = 32.dp)
+                                .padding(top = 4.dp, bottom = 64.dp)
                         ) {
                             PlayerFloatingControlBar(
                                 isQueueActive = !lyricsMode,

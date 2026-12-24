@@ -52,6 +52,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -181,6 +182,9 @@ fun FullPlayerScreen(
     // 侧边停靠面板的唱片架打开状态由外部持有并持久化；手机全屏不传时保持内部状态
     queuePageOpen: Boolean? = null,
     onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
+    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词）；与普通播放页的歌词全屏标志解耦
+    immersiveLyricsMode: Boolean? = null,
+    onImmersiveLyricsModeChange: ((Boolean) -> Unit)? = null,
     isPlayerVisible: Boolean = isPlayerOpen,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
@@ -250,6 +254,8 @@ fun FullPlayerScreen(
             fullscreenContentWidth = fullscreenContentWidth,
             queuePageOpen = queuePageOpen,
             onQueuePageOpenChange = onQueuePageOpenChange,
+            immersiveLyricsMode = immersiveLyricsMode,
+            onImmersiveLyricsModeChange = onImmersiveLyricsModeChange,
             isPlayerVisible = isPlayerVisible,
             onLyricsFullScreenChange = onLyricsFullScreenChange,
             onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange,
@@ -321,6 +327,9 @@ private fun FullPlayerScreenContent(
     // 侧边停靠面板的唱片架打开状态由外部持有并持久化；手机全屏不传时保持内部状态
     queuePageOpen: Boolean? = null,
     onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
+    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词）；与普通播放页的歌词全屏标志解耦
+    immersiveLyricsMode: Boolean? = null,
+    onImmersiveLyricsModeChange: ((Boolean) -> Unit)? = null,
     isPlayerVisible: Boolean = isPlayerOpen,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
@@ -394,6 +403,18 @@ private fun FullPlayerScreenContent(
             onQueuePageOpenChange?.invoke(open)
         } else {
             localShowQueuePage = open
+        }
+    }
+    // 沉浸页自己的形态（唱片架 / 沉浸歌词）：与普通播放页的歌词全屏标志分开，
+    // 在沉浸里点形态按钮只改这里，回普通页后歌词开关依然有效
+    var localImmersiveLyricsMode by rememberSaveable { mutableStateOf(false) }
+    val controlledImmersiveLyricsMode = immersiveLyricsMode
+    val showImmersiveLyrics = controlledImmersiveLyricsMode ?: localImmersiveLyricsMode
+    val updateImmersiveLyricsMode: (Boolean) -> Unit = { target ->
+        if (controlledImmersiveLyricsMode != null) {
+            onImmersiveLyricsModeChange?.invoke(target)
+        } else {
+            localImmersiveLyricsMode = target
         }
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
@@ -874,8 +895,7 @@ private fun FullPlayerScreenContent(
     // 宿主横屏：左列（停靠竖排那一套）常驻，右侧歌词栏宽度随面板铺开增长，停靠态为 0。
     // 侧栏 ↔ 全屏因此只剩一个宽度动画，没有两套左列并存的过渡帧
     val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
-    // 左上角按钮始终打开唱片架整页；底部列表按钮保持旧行为：停靠态走队列弹窗，全屏态走唱片架整页
-    val isFullscreenPlayerPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
+    // 左上角按钮始终打开唱片架整页；底部列表按钮保持旧行为：走原来的队列弹窗，不再打开唱片架整页
     // 从普通播放页打开唱片架时递增：新页面首帧即显示顶栏/底栏并重置 5 秒静置计时
     var queueFormResetKey by remember { mutableIntStateOf(0) }
     val openQueuePage: () -> Unit = {
@@ -883,13 +903,7 @@ private fun FullPlayerScreenContent(
         queueFormResetKey++
         updateQueuePage(true)
     }
-    val openQueue: () -> Unit = {
-        if (isFullscreenPlayerPage) {
-            openQueuePage()
-        } else {
-            showQueueSheet = true
-        }
-    }
+    val openQueue: () -> Unit = { showQueueSheet = true }
     // 普通播放页的小歌词点击：与唱片架/沉浸共用同一套形态切换状态，直接进入沉浸（纯歌词）
     val openImmersiveLyrics: () -> Unit = {
         onQueueControlsVisibleChange(true)
@@ -898,6 +912,8 @@ private fun FullPlayerScreenContent(
         if (legacy) {
             updateQueuePage(false)
         } else {
+            // 只写沉浸页自己的形态，不动普通播放页的歌词全屏标志
+            updateImmersiveLyricsMode(true)
             updateQueuePage(true)
         }
         setLyricsFullScreen(true)
@@ -1656,7 +1672,8 @@ private fun FullPlayerScreenContent(
                         previousKey = previousQueueItem?.songId?.toString(),
                         nextKey = nextQueueItem?.songId?.toString(),
                         contentScale = ContentScale.Crop,
-                        shape = RoundedCornerShape(RadiusCompact),
+                        // 圆角唯一来源：与唱片架中心卡、沉浸封面、普通播放页封面同值
+                        shape = RoundedCornerShape(CoverFlowCorner),
                         elevation = PlayerColumnMetrics.CoverElevation,
                         contentPadding = coverPadding,
                         modifier = coverModifier,
@@ -1899,6 +1916,8 @@ private fun FullPlayerScreenContent(
             useSharedPlayerTopControls = useSharedPlayerTopControls,
             hasLegacyLyricsOverlay = hasLegacyLyricsOverlay,
             isLyricsFullScreen = isLyricsFullScreen,
+            immersiveLyricsMode = showImmersiveLyrics,
+            onImmersiveLyricsModeChange = updateImmersiveLyricsMode,
             queue = queue,
             currentQueueIndex = currentQueueIndex,
             isPlaying = isPlaying,
@@ -1927,7 +1946,6 @@ private fun FullPlayerScreenContent(
             onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
             queueControlsVisible = queueTopBarVisible,
             queueResetKey = queueFormResetKey,
-            dragOffsetProvider = { offsetY },
             modifier = Modifier.align(Alignment.TopStart)
         )
 
@@ -2231,6 +2249,8 @@ private fun FullPlayerQueueFormHost(
     useSharedPlayerTopControls: Boolean,
     hasLegacyLyricsOverlay: Boolean,
     isLyricsFullScreen: Boolean,
+    immersiveLyricsMode: Boolean,
+    onImmersiveLyricsModeChange: (Boolean) -> Unit,
     queue: List<QueueItem>,
     currentQueueIndex: Int,
     isPlaying: Boolean,
@@ -2259,7 +2279,6 @@ private fun FullPlayerQueueFormHost(
     onQueueTopBarVisibleChange: (Boolean) -> Unit,
     queueControlsVisible: Boolean = true,
     queueResetKey: Int = 0,
-    dragOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     FullPlayerQueueOverlay(
@@ -2274,13 +2293,14 @@ private fun FullPlayerQueueFormHost(
         isLyricsLoading = isLyricsLoading,
         fullLyrics = fullLyrics,
         isFullLyricsLoading = isFullLyricsLoading,
-        lyricsMode = isLyricsFullScreen && !hasLegacyLyricsOverlay,
+        lyricsMode = immersiveLyricsMode && !hasLegacyLyricsOverlay,
         onToggleLyricsMode = { targetLyrics ->
             if (hasLegacyLyricsOverlay) {
                 onUpdateQueuePage(false)
                 onSetLyricsFullScreen(targetLyrics)
             } else {
-                onSetLyricsFullScreen(targetLyrics)
+                // 只改沉浸页自己的形态，不写回普通播放页的歌词全屏标志
+                onImmersiveLyricsModeChange(targetLyrics)
                 onUpdateQueuePage(true)
             }
         },
@@ -2300,7 +2320,6 @@ private fun FullPlayerQueueFormHost(
         barVisible = queueControlsVisible,
         onBarVisibleChange = onQueueTopBarVisibleChange,
         visibilityResetKey = queueResetKey,
-        dragOffsetProvider = dragOffsetProvider
     )
     val closeQueueForm = {
         onExitImmersive()
@@ -2383,8 +2402,7 @@ private fun FullPlayerQueueOverlay(
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
-    visibilityResetKey: Int = 0,
-    dragOffsetProvider: () -> Float = { 0f }
+    visibilityResetKey: Int = 0
 ) {
     val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
     val lyricColors = rememberPluginLyricColors(coverColors)
@@ -2425,7 +2443,6 @@ private fun FullPlayerQueueOverlay(
         barVisible = barVisible,
         onBarVisibleChange = onBarVisibleChange,
         visibilityResetKey = visibilityResetKey,
-        dragOffsetProvider = dragOffsetProvider
     )
 }
 

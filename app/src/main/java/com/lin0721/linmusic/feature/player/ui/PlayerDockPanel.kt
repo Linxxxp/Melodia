@@ -52,6 +52,9 @@ fun PlayerDockPanel(
     // 侧边播放页当前是否停在唱片架页（由外部持久化记忆）
     queuePageOpen: Boolean = false,
     onQueuePageOpenChange: (Boolean) -> Unit = {},
+    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词），与普通播放页的歌词全屏标志互相独立
+    immersiveLyricsMode: Boolean? = null,
+    onImmersiveLyricsModeChange: ((Boolean) -> Unit)? = null,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     lyricsFullScreen: Boolean? = null,
     queueControlsVisible: Boolean = true,
@@ -113,6 +116,8 @@ fun PlayerDockPanel(
                 fullscreenContentWidth = fullscreenWidth,
                 queuePageOpen = queuePageOpen,
                 onQueuePageOpenChange = onQueuePageOpenChange,
+                immersiveLyricsMode = immersiveLyricsMode,
+                onImmersiveLyricsModeChange = onImmersiveLyricsModeChange,
                 onLyricsFullScreenChange = onLyricsFullScreenChange,
                 lyricsFullScreen = lyricsFullScreen,
                 queueControlsVisible = queueControlsVisible,
