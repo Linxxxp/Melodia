@@ -40,6 +40,7 @@ import com.lin0721.linmusic.core.ui.theme.LightStatusBarIconsWhile
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -86,6 +87,8 @@ import com.lin0721.linmusic.core.model.composePlaybackInfoLabel
 import com.lin0721.linmusic.core.model.playbackQualityLabel
 import com.lin0721.linmusic.core.model.playbackSourceLabel
 import com.lin0721.linmusic.core.player.NowPlaying
+import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.PlayerManager
 import com.lin0721.linmusic.core.player.normalizeFullPlayerCoverUrl
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
@@ -1770,31 +1773,24 @@ private fun FullPlayerScreenContent(
             modifier = Modifier.backDismissPreview(lyricsBackDismissState, TransformOrigin(0.5f, 1f))
         )
 
-        if (showShareCard) {
-            LyricShareSheet(
-                lyrics = songDetailState.lyrics,
-                currentIndex = currentLyricIndex,
-                title = title,
-                artist = artist,
-                coverUrl = coverUrl,
-                durationMs = duration,
-                songLink = songLink,
-                songId = shareSongId,
-                initialKind = ShareCardKind.SONG,
-                onDismiss = { showShareCard = false },
-                onNavigateToPrivateChat = onNavigateToPrivateChat
-            )
-        }
-
-        if (artistPickerEntries.isNotEmpty()) {
-            ArtistPickerSheet(
-                artists = artistPickerEntries,
-                onArtistClick = onArtistClick,
-                onDismiss = { artistPickerEntries = emptyList() },
-                onArtistEntityClick = onKugouArtistClick,
-                resolveAvatars = viewModel::resolveArtistAvatars
-            )
-        }
+        FullPlayerShareAndPickerOverlays(
+            showShareCard = showShareCard,
+            lyrics = songDetailState.lyrics,
+            currentLyricIndex = currentLyricIndex,
+            title = title,
+            artist = artist,
+            coverUrl = coverUrl,
+            duration = duration,
+            songLink = songLink,
+            shareSongId = shareSongId,
+            onDismissShareCard = { showShareCard = false },
+            onNavigateToPrivateChat = onNavigateToPrivateChat,
+            artistPickerEntries = artistPickerEntries,
+            onArtistClick = onArtistClick,
+            onDismissArtistPicker = { artistPickerEntries = emptyList() },
+            onKugouArtistClick = onKugouArtistClick,
+            viewModel = viewModel
+        )
 
         val queuePodcastProgress = if (showQueueSheet || showQueuePage) {
             viewModel.podcastProgress.collectAsStateWithLifecycle().value
@@ -1803,7 +1799,8 @@ private fun FullPlayerScreenContent(
         }
 
         // 全屏播放页的播放列表整页：3D cover flow，外观沿用全屏歌词页；停靠态与播放页以外的入口仍走下面的队列弹层
-        FullPlayerQueuePage(
+        FullPlayerQueueOverlay(
+            viewModel = viewModel,
             visible = showQueuePage,
             queue = queue,
             currentIndex = currentQueueIndex,
@@ -1813,18 +1810,14 @@ private fun FullPlayerScreenContent(
             currentLyricIndex = currentLyricIndex,
             isLyricsLoading = songDetailState.isMiniLyricLoading,
             colors = colors,
-            onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
-            onPlayPrevious = viewModel.playerManager::playPrevious,
             onTogglePlayPause = onTogglePlay,
-            onPlayNext = viewModel.playerManager::playNext,
-            onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
-            onDismiss = { updateQueuePage(false) },
             controlsOnRight = controlsOnRight,
             onControlsSideChange = { controlsOnRight = it },
             onToggleLyricsFullScreen = {
                 updateQueuePage(false)
                 isLyricsFullScreen = true
             },
+            onDismiss = { updateQueuePage(false) },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen
         )
@@ -2195,3 +2188,93 @@ fun rememberPlaybackInfoDisplay(
 @Composable
 fun rememberPlaybackQualityLabel(viewModel: PlayerViewModel, mediaId: String, isPodcast: Boolean): String? =
     rememberPlaybackQualityDisplay(viewModel, mediaId, isPodcast)?.label
+
+
+@Composable
+private fun FullPlayerShareAndPickerOverlays(
+    showShareCard: Boolean,
+    lyrics: List<LyricLine>,
+    currentLyricIndex: Int,
+    title: String,
+    artist: String,
+    coverUrl: String,
+    duration: Long,
+    songLink: String?,
+    shareSongId: Long?,
+    onDismissShareCard: () -> Unit,
+    onNavigateToPrivateChat: (Long) -> Unit,
+    artistPickerEntries: List<ArtistPickerEntry>,
+    onArtistClick: (Long) -> Unit,
+    onDismissArtistPicker: () -> Unit,
+    onKugouArtistClick: (String) -> Unit,
+    viewModel: PlayerViewModel
+) {
+    if (showShareCard) {
+        LyricShareSheet(
+            lyrics = lyrics,
+            currentIndex = currentLyricIndex,
+            title = title,
+            artist = artist,
+            coverUrl = coverUrl,
+            durationMs = duration,
+            songLink = songLink,
+            songId = shareSongId,
+            initialKind = ShareCardKind.SONG,
+            onDismiss = onDismissShareCard,
+            onNavigateToPrivateChat = onNavigateToPrivateChat
+        )
+    }
+    if (artistPickerEntries.isNotEmpty()) {
+        ArtistPickerSheet(
+            artists = artistPickerEntries,
+            onArtistClick = onArtistClick,
+            onDismiss = onDismissArtistPicker,
+            onArtistEntityClick = onKugouArtistClick,
+            resolveAvatars = viewModel::resolveArtistAvatars
+        )
+    }
+}
+
+@Composable
+private fun FullPlayerQueueOverlay(
+    viewModel: PlayerViewModel,
+    visible: Boolean,
+    queue: List<QueueItem>,
+    currentIndex: Int,
+    isPlaying: Boolean,
+    playMode: PlayMode,
+    lyrics: List<LyricLine>,
+    currentLyricIndex: Int,
+    isLyricsLoading: Boolean,
+    colors: PlayerBackdropPalette,
+    onTogglePlayPause: () -> Unit,
+    controlsOnRight: Boolean,
+    onControlsSideChange: (Boolean) -> Unit,
+    onToggleLyricsFullScreen: () -> Unit,
+    onDismiss: () -> Unit,
+    onToggleSidebarFullscreen: (() -> Unit)?,
+    isSidebarFullscreen: Boolean
+) {
+    FullPlayerQueuePage(
+        visible = visible,
+        queue = queue,
+        currentIndex = currentIndex,
+        isPlaying = isPlaying,
+        playMode = playMode,
+        lyrics = lyrics,
+        currentLyricIndex = currentLyricIndex,
+        isLyricsLoading = isLyricsLoading,
+        colors = colors,
+        onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
+        onPlayPrevious = viewModel.playerManager::playPrevious,
+        onTogglePlayPause = onTogglePlayPause,
+        onPlayNext = viewModel.playerManager::playNext,
+        onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
+        onDismiss = onDismiss,
+        controlsOnRight = controlsOnRight,
+        onControlsSideChange = onControlsSideChange,
+        onToggleLyricsFullScreen = onToggleLyricsFullScreen,
+        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        isSidebarFullscreen = isSidebarFullscreen
+    )
+}
