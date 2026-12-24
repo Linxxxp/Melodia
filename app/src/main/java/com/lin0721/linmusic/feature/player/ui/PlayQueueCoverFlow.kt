@@ -134,8 +134,8 @@ private const val COVER_FLOW_LABEL_MAX_DISTANCE = 2.4f
 private const val COVER_FLOW_ROTATION_POW = 0.55f
 private const val COVER_FLOW_HANDOFF_GAP_POW = 0.9f
 
-// 静置多久没有任何交互后，自动把正在播放的那张滑回居中
-private const val COVER_FLOW_IDLE_RECENTER_MS = 7000L
+// 静置多久没有任何交互后，自动把正在播放的那张滑回居中（与按钮组 5 秒淡出同一起点）
+private const val COVER_FLOW_IDLE_RECENTER_MS = 5000L
 
 // 播放/暂停时整排封面的轻微缩放
 private const val COVER_FLOW_PLAYING_SCALE = 1.02f

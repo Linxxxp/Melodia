@@ -99,6 +99,8 @@ private val QueueTopBarReserve = 52.dp
 private val QueueBottomBarReserve = 62.dp
 private val QueueLyricBlockCenter = 93.dp
 private val QueueCoverCorner = 14.dp
+// 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
+private const val QueuePageIdleHideMs = 5_000L
 
 @Composable
 internal fun FullPlayerQueuePage(
@@ -165,7 +167,7 @@ internal fun FullPlayerQueuePage(
         if (!visible) return@LaunchedEffect
         while (true) {
             floatingBarVisible = true
-            val touched = withTimeoutOrNull(FloatingBarIdleHideMs) { barInteractionChannel.receive() }
+            val touched = withTimeoutOrNull(QueuePageIdleHideMs) { barInteractionChannel.receive() }
             if (touched == null) {
                 floatingBarVisible = false
                 barInteractionChannel.receive()
