@@ -89,6 +89,7 @@ import com.lin0721.linmusic.core.model.playbackSourceLabel
 import com.lin0721.linmusic.core.player.NowPlaying
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlayerManager
 import com.lin0721.linmusic.core.player.normalizeFullPlayerCoverUrl
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
