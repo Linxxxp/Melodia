@@ -886,6 +886,18 @@ private fun FullPlayerScreenContent(
             showQueueSheet = true
         }
     }
+    // 普通播放页的小歌词点击：与唱片架/沉浸共用同一套形态切换状态，直接进入沉浸（纯歌词）
+    val openImmersiveLyrics: () -> Unit = {
+        onQueueControlsVisibleChange(true)
+        queueFormResetKey++
+        val legacy = pluginLyricsLayout != null && !pluginLyricsLayout.hostContent
+        if (legacy) {
+            updateQueuePage(false)
+        } else {
+            updateQueuePage(true)
+        }
+        setLyricsFullScreen(true)
+    }
     val showColumnLayout by remember(usePluginWideLayout) {
         derivedStateOf { !usePluginWideLayout || fullscreenProgress() < WideCrossfadeEnd }
     }
@@ -1061,7 +1073,7 @@ private fun FullPlayerScreenContent(
             onToggleSubscribe = viewModel::toggleSubscribe,
             onArtistClick = openSongArtist,
             onAlbumClick = openSongAlbum,
-            onMiniLyricClick = if (showInfoCards) scrollToLyricsCard else ({ setLyricsFullScreen(true) }),
+            onMiniLyricClick = openImmersiveLyrics,
             onSeek = viewModel::seekToTime,
             onTogglePlay = onTogglePlay,
             onPlayNext = viewModel.playerManager::playNext,
@@ -1108,7 +1120,14 @@ private fun FullPlayerScreenContent(
     val hasLegacyLyricsOverlay = pluginLyricsLayout != null && !pluginLyricsLayout.hostContent && pluginParts != null
     val pluginCustomFullForm = pluginFullLayout != null && !pluginFullLayout.hostContent && pluginParts != null
     val useSharedPlayerTopControls = !pluginCustomFullForm && pluginWideLayout == null && !hasLegacyLyricsOverlay
-    val queueFormVisible = showQueuePage || (isLyricsFullScreen && !hasLegacyLyricsOverlay)
+    // 沉浸容器是否显示只看沉浸页状态：形态（唱片架/沉浸歌词）另由 isLyricsFullScreen 记住，
+    // 回普通播放页时保留该形态，下次进入直接回到上次停留的那一态
+    val queueFormVisible = showQueuePage
+    // 回普通播放页：只收起沉浸容器，不重置记住的沉浸形态
+    val exitImmersive: () -> Unit = {
+        updateQueuePage(false)
+        if (hasLegacyLyricsOverlay) setLyricsFullScreen(false)
+    }
     val queueTopBarVisible = queueControlsVisible
     LaunchedEffect(queueFormVisible) {
         if (!queueFormVisible) onQueueControlsVisibleChange(true)
@@ -1451,7 +1470,7 @@ private fun FullPlayerScreenContent(
                         onArtistClick = openSongArtist,
                         onAlbumClick = openSongAlbum,
                         onPlaylistClick = openPlaylistSource,
-                        onMiniLyricClick = scrollToLyricsCard,
+                        onMiniLyricClick = openImmersiveLyrics,
                         onSeek = viewModel::seekToTime,
                         onTogglePlay = onTogglePlay,
                         onPlayNext = viewModel.playerManager::playNext,
@@ -1897,6 +1916,7 @@ private fun FullPlayerScreenContent(
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
             onClosePlayer = onClose,
+            onExitImmersive = exitImmersive,
             onSetLyricsFullScreen = { setLyricsFullScreen(it) },
             onUpdateQueuePage = updateQueuePage,
             onOpenQueuePage = openQueuePage,
@@ -2227,6 +2247,7 @@ private fun FullPlayerQueueFormHost(
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
     onClosePlayer: () -> Unit,
+    onExitImmersive: () -> Unit,
     onSetLyricsFullScreen: (Boolean) -> Unit,
     onUpdateQueuePage: (Boolean) -> Unit,
     onOpenQueuePage: () -> Unit,
@@ -2266,10 +2287,7 @@ private fun FullPlayerQueueFormHost(
         onTogglePlayPause = onTogglePlay,
         controlsOnRight = controlsOnRight,
         onControlsSideChange = onControlsSideChange,
-        onDismiss = {
-            onSetLyricsFullScreen(false)
-            onUpdateQueuePage(false)
-        },
+        onDismiss = onExitImmersive,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
@@ -2278,8 +2296,7 @@ private fun FullPlayerQueueFormHost(
         visibilityResetKey = queueResetKey
     )
     val closeQueueForm = {
-        onSetLyricsFullScreen(false)
-        onUpdateQueuePage(false)
+        onExitImmersive()
     }
     FullPlayerSharedTopBar(
         visible = if (queueFormVisible) {
@@ -2288,16 +2305,8 @@ private fun FullPlayerQueueFormHost(
             useSharedPlayerTopControls && !(hasLegacyLyricsOverlay && isLyricsFullScreen)
         },
         queueFormVisible = queueFormVisible,
-        isShelfMode = queueFormVisible && !isLyricsFullScreen,
-        isImmersiveMode = queueFormVisible && isLyricsFullScreen,
         onClosePlayer = onClosePlayer,
-        onDismissQueue = closeQueueForm,
-        onBackToPlayer = closeQueueForm,
-        onToggleShelf = {
-            onSetLyricsFullScreen(false)
-            onUpdateQueuePage(true)
-        },
-        onTogglePanel = onToggleSidebarFullscreen,
+        onExitImmersive = closeQueueForm,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
         onOpenQueuePage = onOpenQueuePage,
@@ -2310,13 +2319,8 @@ private fun FullPlayerQueueFormHost(
 private fun FullPlayerSharedTopBar(
     visible: Boolean,
     queueFormVisible: Boolean,
-    isShelfMode: Boolean,
-    isImmersiveMode: Boolean,
     onClosePlayer: () -> Unit,
-    onDismissQueue: () -> Unit,
-    onBackToPlayer: () -> Unit,
-    onToggleShelf: () -> Unit,
-    onTogglePanel: (() -> Unit)?,
+    onExitImmersive: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
     onOpenQueuePage: () -> Unit,
@@ -2332,15 +2336,12 @@ private fun FullPlayerSharedTopBar(
             .padding(start = FullPlayerTopBarHorizontalInset + PlayerColumnMetrics.ColumnOuterGutter)
     ) {
         FullPlayerCollapseButtons(
-            onClose = if (queueFormVisible) onDismissQueue else onClosePlayer,
+            onClose = onClosePlayer,
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
             onOpenQueue = if (queueFormVisible) null else onOpenQueuePage,
-            onBackToPlayer = if (queueFormVisible) onBackToPlayer else null,
-            onToggleShelf = if (isImmersiveMode) onToggleShelf else null,
-            onTogglePanel = if (isShelfMode) onTogglePanel else null,
-            isShelfMode = isShelfMode,
-            isImmersiveMode = isImmersiveMode
+            inImmersive = queueFormVisible,
+            onExitImmersive = onExitImmersive
         )
     }
 }

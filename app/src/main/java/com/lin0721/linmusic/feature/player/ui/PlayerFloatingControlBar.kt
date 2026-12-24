@@ -64,6 +64,10 @@ internal fun PlayerFloatingControlBar(
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
     visible: Boolean = true,
+    // 水平锚点：沉浸态左侧封面的水平中心（绝对坐标）；null 时退回容器居中
+    anchorCenterX: Dp? = null,
+    // 父容器已经让出的左右安全边距，用于把锚点换算到本组件的坐标并守住最小留白
+    horizontalInset: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -79,18 +83,33 @@ internal fun PlayerFloatingControlBar(
         // 窄面板/小屏按可用宽度收缩，保证整组横向排得下且不出安全边距
         val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(34.dp, 40.dp)
         val barWidth = buttonSize * 5 + spacing * 4
-        // 以页面几何中心（即封面中心）为基准居中：整组按钮左右两侧到屏幕的留白严格相等
-        Box(
-            modifier = Modifier.fillMaxWidth().height(buttonSize),
-            contentAlignment = Alignment.Center
-        ) {
+        val maxOffset = (maxWidth - barWidth).coerceAtLeast(0.dp)
+        // 水平基准换成沉浸态左侧封面的中心：左半屏触摸落到左侧，右半屏按同一边距镜像到右侧；
+        // 两端各自夹在 [0, maxOffset]，配合父容器的 40dp 安全边距永远不会被推出屏幕或贴边
+        val anchoredCenter = anchorCenterX?.let { it - horizontalInset } ?: (maxWidth / 2)
+        val leftOffset = (anchoredCenter - barWidth / 2).coerceIn(0.dp, maxOffset)
+        // 位置切换不用平移：旧的先淡出，切换到另一侧后再淡入，避免两套同时可见
+        var shownOnRight by remember { mutableStateOf(controlsOnRight) }
+        val barAlpha = remember { Animatable(1f) }
+        LaunchedEffect(controlsOnRight) {
+            if (controlsOnRight != shownOnRight) {
+                barAlpha.animateTo(0f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
+                shownOnRight = controlsOnRight
+                barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(buttonSize)) {
             AnimatedVisibility(
                 visible = visible,
                 enter = fadeIn(motion.tween(150)),
-                exit = fadeOut(motion.tween(180))
+                exit = fadeOut(motion.tween(180)),
+                modifier = Modifier.align(Alignment.CenterStart)
             ) {
                 Row(
-                    modifier = Modifier.width(barWidth),
+                    modifier = Modifier
+                        .offset(x = if (shownOnRight) maxOffset - leftOffset else leftOffset)
+                        .alpha(barAlpha.value)
+                        .width(barWidth),
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

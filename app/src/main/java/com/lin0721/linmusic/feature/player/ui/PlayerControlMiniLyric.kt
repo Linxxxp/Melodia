@@ -88,7 +88,6 @@ fun MiniLyricLine(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPadding)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(vertical = 6.dp),
         contentAlignment = when (textAlign) {
             LayoutAlign.CENTER -> Alignment.Center
@@ -103,7 +102,10 @@ fun MiniLyricLine(
                 (slideInVertically(tween(300)) { it } + fadeIn(tween(300))) togetherWith
                     (slideOutVertically(tween(300)) { -it } + fadeOut(tween(200)))
             },
-            modifier = Modifier.clipToBounds(),
+            // 命中范围只跟文字实际排版矩形走，两侧与上下留白不响应
+            modifier = Modifier
+                .clipToBounds()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
             label = "mini_lyric"
         ) { target ->
             val text = target.text

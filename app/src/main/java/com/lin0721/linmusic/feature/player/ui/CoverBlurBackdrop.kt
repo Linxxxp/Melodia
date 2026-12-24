@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.Base64
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,12 +14,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.LongState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -187,27 +196,40 @@ private fun scaledToEdge(bitmap: Bitmap, edge: Int): Bitmap {
 }
 
 // 唱片架/纯歌词页共用的低成本流光背景：
-// 封面只在变化时预渲染一次模糊位图（模糊半径约屏宽的 7%，不再每帧挂 RenderEffect），
-// 屏幕上叠两层不同缩放/转速的缓慢漂移，再盖约 18% 暗色 scrim；UiMotion 关闭时漂移停住只留静态背景。
-private const val FLOW_BACKDROP_EDGE = 160
-private const val FLOW_BACKDROP_BLUR_RADIUS_FRACTION = 0.07f
+// 封面只在变化时预渲染一次模糊位图（不再每帧挂 RenderEffect），绘制期按帧时钟推进的相位把同一张图
+// 以两层不同缩放/转速缓慢漂移，再叠约 18% 暗色 scrim；UiMotion 关闭时漂移停住只留静态背景。
+private const val FLOW_BACKDROP_EDGE = 192
+private const val FLOW_BACKDROP_BLUR_RADIUS_FRACTION = 0.055f
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.18f
+// 相位更新间隔：约 30fps 足够表现缓慢漂移，又比每帧刷新省一半重绘
+private const val FLOW_PHASE_TICK_MS = 33L
 
 private val flowBackdropCache = android.util.LruCache<String, Bitmap>(4)
 
 @Composable
 fun FlowCoverBackdrop(
     coverUrl: String,
+    baseColor: Color,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
     val context = LocalContext.current
     val motion = LocalUiMotion.current
-    // 背景漂移只跟随 UiMotion（不依赖播放状态）：唱片架与纯歌词共用同一实例，静止画面也能看到缓慢流动
-    val drift = motion.enabled
-    val phaseMs = rememberMeshPhaseMs(drift)
     val canonical = remember(coverUrl) { coverUrl.substringBefore("?param=") }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    // 相位由帧时钟逐帧累加：不依赖 Animatable / infiniteRepeatable，系统「移除动画」或动画时长缩放为 0
+    // 时仍会推进；只在 Canvas 绘制块里读取，只触发重绘、不触发重组
+    val phaseMs = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(motion.enabled) {
+        if (!motion.enabled) return@LaunchedEffect
+        var start = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (start == 0L) start = now
+            val elapsed = (now - start) / 1_000_000L
+            if (elapsed - phaseMs.longValue >= FLOW_PHASE_TICK_MS) phaseMs.longValue = elapsed
+        }
+    }
 
     LaunchedEffect(canonical) {
         if (canonical.isBlank()) {
@@ -223,57 +245,122 @@ fun FlowCoverBackdrop(
     }
 
     Box(modifier) {
-        val current = image
-        if (current != null) {
-            FlowBackdropLayer(current, phaseMs, drift, layerIndex = 0, modifier = Modifier.matchParentSize())
-            FlowBackdropLayer(current, phaseMs, drift, layerIndex = 1, modifier = Modifier.matchParentSize())
+        Canvas(Modifier.matchParentSize()) {
+            drawFlowBackdrop(image, baseColor, motion.enabled, phaseMs.longValue)
         }
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
         content()
     }
 }
 
-@Composable
-private fun FlowBackdropLayer(
-    image: ImageBitmap,
-    phaseMs: LongState,
-    drift: Boolean,
-    layerIndex: Int,
-    modifier: Modifier = Modifier
+// 两层模糊封面 + 两枚缓慢游走的柔光/暗影：即使模糊位图接近单色，流动也能被看出来
+private fun DrawScope.drawFlowBackdrop(
+    image: ImageBitmap?,
+    baseColor: Color,
+    animate: Boolean,
+    phaseMs: Long
 ) {
-    Image(
-        bitmap = image,
-        contentDescription = null,
-        contentScale = ContentScale.FillBounds,
-        filterQuality = FilterQuality.Medium,
-        modifier = modifier.graphicsLayer {
-            if (layerIndex == 0) {
-                // 底层：慢速小幅漂移，保证边界不露底
-                scaleX = 1.28f
-                scaleY = 1.28f
-                if (drift) {
-                    val phase = phaseMs.longValue
-                    rotationZ = meshPingPong(phase, 19000L, -3.0f, 3.0f)
-                    translationX = meshPingPong(phase, 14000L, -0.05f, 0.05f) * size.width
-                    translationY = meshPingPong(phase, 17000L, -0.04f, 0.04f) * size.height
-                }
-            } else {
-                // 上层：不同缩放与转速，反向游走，两层叠加形成可感知的流动
-                scaleX = 1.50f
-                scaleY = 1.50f
-                alpha = 0.62f
-                if (drift) {
-                    val phase = phaseMs.longValue + 4200L
-                    rotationZ = meshPingPong(phase, 23000L, 4.5f, -4.5f)
-                    translationX = meshPingPong(phase, 18000L, 0.075f, -0.075f) * size.width
-                    translationY = meshPingPong(phase, 21000L, 0.06f, -0.06f) * size.height
-                }
-            }
-        }
+    if (image != null) {
+        // 底层：自左下向右上游走，幅度小、转速慢，负责边界不露底
+        drawFlowImage(
+            image = image,
+            phaseMs = phaseMs,
+            animate = animate,
+            scale = 1.34f,
+            alpha = 1f,
+            rotationPeriodMs = 19_000L,
+            rotationFrom = -3.4f,
+            rotationTo = 3.4f,
+            translatePeriodX = 15_000L,
+            translatePeriodY = 18_000L,
+            translateFractionX = 0.07f,
+            translateFractionY = 0.055f
+        )
+        // 上层：不同缩放与转速、相位错开并反向游走，两层叠加后位移可感知
+        drawFlowImage(
+            image = image,
+            phaseMs = phaseMs + 5_300L,
+            animate = animate,
+            scale = 1.72f,
+            alpha = 0.62f,
+            rotationPeriodMs = 24_000L,
+            rotationFrom = 5.0f,
+            rotationTo = -5.0f,
+            translatePeriodX = 19_000L,
+            translatePeriodY = 23_000L,
+            translateFractionX = 0.10f,
+            translateFractionY = 0.08f
+        )
+    }
+    val longEdge = maxOf(size.width, size.height)
+    val lightCenter = Offset(
+        x = if (animate) meshPingPong(phaseMs, 26_000L, 0.08f, 0.92f) * size.width else size.width * 0.32f,
+        y = if (animate) meshPingPong(phaseMs + 6_000L, 31_000L, 0.10f, 0.90f) * size.height else size.height * 0.30f
+    )
+    val lightRadius = longEdge * 0.62f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(baseColor.lighten(0.24f).copy(alpha = 0.16f), Color.Transparent),
+            center = lightCenter,
+            radius = lightRadius
+        ),
+        radius = lightRadius,
+        center = lightCenter
+    )
+    val shadowCenter = Offset(
+        x = if (animate) meshPingPong(phaseMs + 9_000L, 29_000L, 0.90f, 0.10f) * size.width else size.width * 0.72f,
+        y = if (animate) meshPingPong(phaseMs + 2_000L, 34_000L, 0.88f, 0.12f) * size.height else size.height * 0.74f
+    )
+    val shadowRadius = longEdge * 0.55f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent),
+            center = shadowCenter,
+            radius = shadowRadius
+        ),
+        radius = shadowRadius,
+        center = shadowCenter
     )
 }
 
-// 低分辨率预模糊：先缩到 160 边长，再做 3 次盒式模糊近似高斯；半径按边长 7% 取，铺满屏即约屏宽的 7%
+// 把同一张模糊封面按各自缩放/旋转/平移画满整屏；dst 尺寸恒定，位移与旋转只在变换里体现
+private fun DrawScope.drawFlowImage(
+    image: ImageBitmap,
+    phaseMs: Long,
+    animate: Boolean,
+    scale: Float,
+    alpha: Float,
+    rotationPeriodMs: Long,
+    rotationFrom: Float,
+    rotationTo: Float,
+    translatePeriodX: Long,
+    translatePeriodY: Long,
+    translateFractionX: Float,
+    translateFractionY: Float
+) {
+    val rotation = if (animate) meshPingPong(phaseMs, rotationPeriodMs, rotationFrom, rotationTo) else 0f
+    val dx = if (animate) meshPingPong(phaseMs, translatePeriodX, -translateFractionX, translateFractionX) else 0f
+    val dy = if (animate) meshPingPong(phaseMs, translatePeriodY, -translateFractionY, translateFractionY) else 0f
+    val width = size.width.roundToInt().coerceAtLeast(1)
+    val height = size.height.roundToInt().coerceAtLeast(1)
+    withTransform({
+        translate(left = size.width / 2f + dx * size.width, top = size.height / 2f + dy * size.height)
+        rotate(degrees = rotation, pivot = Offset.Zero)
+        scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+    }) {
+        drawImage(
+            image = image,
+            dstOffset = IntOffset(-width / 2, -height / 2),
+            dstSize = IntSize(width, height),
+            alpha = alpha
+        )
+    }
+}
+
+private fun Color.lighten(amount: Float): Color = lerp(this, Color.White, amount)
+
+// 低分辨率预模糊：先缩到 192 边长，再做 2 次盒式模糊近似高斯；半径按边长 5.5% 取，铺满屏即约屏宽的 5.5%
+// 保留一点色彩起伏，纯色化后漂移会看不出来
 private fun preBlurFlowBitmap(source: Bitmap): Bitmap {
     val edge = FLOW_BACKDROP_EDGE
     val scaled = Bitmap.createScaledBitmap(source, edge, edge, true)
@@ -283,7 +370,7 @@ private fun preBlurFlowBitmap(source: Bitmap): Bitmap {
     scaled.getPixels(pixels, 0, width, 0, 0, width, height)
     val temp = IntArray(width * height)
     val radius = (edge * FLOW_BACKDROP_BLUR_RADIUS_FRACTION).roundToInt().coerceAtLeast(1)
-    repeat(3) {
+    repeat(2) {
         boxBlurHorizontal(pixels, temp, width, height, radius)
         boxBlurVertical(temp, pixels, width, height, radius)
     }
