@@ -332,7 +332,7 @@ fun FullScreenLyricsView(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val down = event.changes.firstOrNull { it.changedToDown() }
+                        val down = event.changes.firstOrNull { !it.previousPressed && it.pressed }
                         if (down != null) {
                             onControlsSideChange(down.position.x > size.width / 2f)
                         }

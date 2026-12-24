@@ -849,4 +849,3 @@ fun FullScreenControls(
         )
     }
 }
-}
