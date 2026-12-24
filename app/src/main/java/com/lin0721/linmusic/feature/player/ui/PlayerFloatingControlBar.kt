@@ -1,7 +1,7 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,9 +18,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,8 +45,8 @@ import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 
-// 唱片架 / 全屏歌词页底部的浮动控制条：五枚圆形半透明按钮横向排开，
-// 按最后一次触摸的横向位置靠左下或靠右下，切换位置时带短过渡动画
+// 唱片架 / 全屏歌词页底部的浮动控制条：五枚小巧的圆形半透明按钮横向排开，
+// 按最后一次触摸的横向位置靠左下或靠右下，切换位置时先淡出再在另一侧淡入
 @Composable
 internal fun PlayerFloatingControlBar(
     // 当前在唱片架页：三竖条按钮高亮；在全屏歌词页则为未选中态
@@ -57,27 +62,33 @@ internal fun PlayerFloatingControlBar(
     modifier: Modifier = Modifier
 ) {
     val iconColor = MelodiaColors.TextPrimary
-    val buttonFill = iconColor.copy(alpha = 0.14f)
-    val buttonBorder = iconColor.copy(alpha = 0.22f)
-    val playFill = iconColor.copy(alpha = 0.22f)
+    val buttonFill = iconColor.copy(alpha = 0.07f)
+    val buttonBorder = iconColor.copy(alpha = 0.13f)
+    val playFill = iconColor.copy(alpha = 0.12f)
     val activeFill = MelodiaColors.Accent
     val onActive = MelodiaColors.OnAccent
     val coreStrings = S.player.core
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val spacing = 10.dp
+        val spacing = 8.dp
         // 窄面板/小屏按可用宽度收缩，保证整组横向排得下且不出安全边距
-        val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(44.dp, 56.dp)
+        val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(34.dp, 40.dp)
         val barWidth = buttonSize * 5 + spacing * 4
         val maxOffset = (maxWidth - barWidth).coerceAtLeast(0.dp)
-        val animatedOffset by animateDpAsState(
-            targetValue = if (controlsOnRight) maxOffset else 0.dp,
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            label = "player_floating_controls_offset"
-        )
+        // 位置切换不用平移：旧的先淡出，切换到另一侧后再淡入，避免两套同时可见
+        var shownOnRight by remember { mutableStateOf(controlsOnRight) }
+        val barAlpha = remember { Animatable(1f) }
+        LaunchedEffect(controlsOnRight) {
+            if (controlsOnRight != shownOnRight) {
+                barAlpha.animateTo(0f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
+                shownOnRight = controlsOnRight
+                barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
+            }
+        }
         Row(
             modifier = Modifier
-                .offset(x = animatedOffset)
+                .offset(x = if (shownOnRight) maxOffset else 0.dp)
+                .alpha(barAlpha.value)
                 .width(barWidth),
             horizontalArrangement = Arrangement.spacedBy(spacing),
             verticalAlignment = Alignment.CenterVertically
@@ -95,7 +106,7 @@ internal fun PlayerFloatingControlBar(
             ) {
                 ThreeVerticalBars(
                     tint = if (isQueueActive) onActive else iconColor,
-                    barHeight = buttonSize * 0.34f
+                    barHeight = buttonSize * 0.32f
                 )
             }
             ControlCircle(
@@ -109,7 +120,7 @@ internal fun PlayerFloatingControlBar(
                     imageVector = MelodiaIcons.SkipPrevious,
                     contentDescription = null,
                     tint = iconColor,
-                    modifier = Modifier.size(buttonSize * 0.5f)
+                    modifier = Modifier.size(buttonSize * 0.48f)
                 )
             }
             ControlCircle(
@@ -122,7 +133,7 @@ internal fun PlayerFloatingControlBar(
                 PlayPauseIcon(
                     isPlaying = isPlaying,
                     tint = iconColor,
-                    size = buttonSize * 0.54f
+                    size = buttonSize * 0.5f
                 )
             }
             ControlCircle(
@@ -136,7 +147,7 @@ internal fun PlayerFloatingControlBar(
                     imageVector = MelodiaIcons.SkipNext,
                     contentDescription = null,
                     tint = iconColor,
-                    modifier = Modifier.size(buttonSize * 0.5f)
+                    modifier = Modifier.size(buttonSize * 0.48f)
                 )
             }
             ControlCircle(
@@ -154,7 +165,7 @@ internal fun PlayerFloatingControlBar(
                     },
                     contentDescription = null,
                     tint = iconColor,
-                    modifier = Modifier.size(buttonSize * 0.46f)
+                    modifier = Modifier.size(buttonSize * 0.44f)
                 )
             }
         }
@@ -174,7 +185,7 @@ private fun ControlCircle(
         modifier = Modifier
             .size(size)
             .background(fill, CircleShape)
-            .border(1.dp, border, CircleShape)
+            .border(0.5.dp, border, CircleShape)
             .pressable(MelodiaPress.Icon, shape = CircleShape, role = Role.Button) { onClick() }
             .then(
                 if (contentDescription != null) {
@@ -193,15 +204,15 @@ private fun ControlCircle(
 @Composable
 private fun ThreeVerticalBars(tint: Color, barHeight: Dp) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(3) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(2.5.dp)
                     .height(barHeight)
-                    .background(tint, RoundedCornerShape(2.dp))
+                    .background(tint, RoundedCornerShape(1.5.dp))
             )
         }
     }
