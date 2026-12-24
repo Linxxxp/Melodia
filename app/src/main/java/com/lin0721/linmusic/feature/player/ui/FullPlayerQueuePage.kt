@@ -10,7 +10,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +42,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +75,7 @@ import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import kotlinx.coroutines.channels.Channel
 
 // 播放页里的播放列表整页（唱片架）：沿用全屏歌词页那一套外观（同一 Immersive 背景、同一顶栏收起按钮与整页进出），
 // 顶栏下方是跟随播放进度的单行歌词，中间是 3D cover flow（居中那张自带歌名/歌手，浏览时每张都带），
@@ -100,7 +101,6 @@ internal fun FullPlayerQueuePage(
     onTogglePlayPause: () -> Unit,
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
-    onOpenLyrics: () -> Unit,
     onDismiss: () -> Unit,
     // 侧边停靠面板的「侧边 ↔ 全屏」切换；手机全屏页为 null
     onToggleSidebarFullscreen: (() -> Unit)? = null,
@@ -108,6 +108,8 @@ internal fun FullPlayerQueuePage(
 ) {
     // 空白处双击让正在播放的那张唱片回中：只递增计数，真正回中由唱片架自己落位
     var recenterRequest by remember { mutableIntStateOf(0) }
+    // 整页任意触摸（拖动、点击、控制条操作）都往这里投递一次，供唱片架静置计时重新起算
+    val interactionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
@@ -126,6 +128,15 @@ internal fun FullPlayerQueuePage(
                     // 子级手势在 Main 阶段先拿到事件，拖动翻页、点卡片、控制条点击都不受影响
                     .pointerInput(Unit) {
                         detectTapGestures(onDoubleTap = { recenterRequest++ })
+                    }
+                    // Initial 阶段只观察不消费：任何触摸都重置唱片架静置计时
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                interactionChannel.trySend(Unit)
+                            }
+                        }
                     }
                     // 仍然不透明（挡住下层播放页），但底色去一点饱和度、再压一层自上而下的暗渐变，
                     // 回到上一版那种柔和的取色底，而不是一块实色
@@ -158,8 +169,7 @@ internal fun FullPlayerQueuePage(
                         lyrics = lyrics,
                         currentLyricIndex = currentLyricIndex,
                         isPlaying = isPlaying,
-                        isLoading = isLyricsLoading,
-                        onOpenLyrics = onOpenLyrics
+                        isLoading = isLyricsLoading
                     )
                     PlayQueueCoverFlow(
                         queue = queue,
@@ -167,6 +177,7 @@ internal fun FullPlayerQueuePage(
                         isPlaying = isPlaying,
                         onPlayAtIndex = onPlayAtIndex,
                         recenterRequest = recenterRequest,
+                        interactionChannel = interactionChannel,
                         modifier = Modifier.weight(1f)
                     )
                     QueuePageControlStrip(
@@ -249,8 +260,7 @@ private fun QueuePageLyricBlock(
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isPlaying: Boolean,
-    isLoading: Boolean,
-    onOpenLyrics: () -> Unit
+    isLoading: Boolean
 ) {
     val currentLine = resolveMiniLyricContent(lyrics, currentLyricIndex, isLoading, S.player.lyrics)
     val nextText = if (!currentLine.dimmed && currentLine.text != null) {
@@ -262,7 +272,6 @@ private fun QueuePageLyricBlock(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenLyrics)
             .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm)
             .heightIn(min = 66.dp),
         contentAlignment = Alignment.Center

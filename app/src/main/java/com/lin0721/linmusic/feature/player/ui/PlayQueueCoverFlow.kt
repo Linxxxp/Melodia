@@ -5,18 +5,16 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +39,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,7 +69,10 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // 3D cover flow 的几何全部以封面边长为单位，取自参考仓库 vynody 的专辑 3D cover flow
 // （lib/pages/cover_flow/album_3d_cover_flow_view.dart）：
@@ -96,7 +98,9 @@ private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
 // 唱片架整体（封面 + 倒影 + 信息条）相对垂直中心再往下移一点
-private val CoverFlowVerticalShift = 6.dp
+private val CoverFlowVerticalShift = 11.dp
+// 信息条相对封面单独再往上收一点，与封面分开调
+private val CoverFlowLabelUpShift = 3.dp
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -112,6 +116,9 @@ private const val COVER_FLOW_LABEL_MAX_DISTANCE = 2.4f
 // 交接（转盘式旋入旋出）用到的曲线参数：旋转先转、位移先让、中点小幅收缩与淡出
 private const val COVER_FLOW_ROTATION_POW = 0.55f
 private const val COVER_FLOW_HANDOFF_GAP_POW = 0.9f
+
+// 静置多久没有任何交互后，自动把正在播放的那张滑回居中
+private const val COVER_FLOW_IDLE_RECENTER_MS = 7000L
 
 // 播放/暂停时整排封面的轻微缩放
 private const val COVER_FLOW_PLAYING_SCALE = 1.02f
@@ -143,6 +150,8 @@ internal fun PlayQueueCoverFlow(
     onPlayAtIndex: (Int) -> Unit,
     // 外部（唱片架页）空白处双击时递增，用于把正在播放的那张滑回居中
     recenterRequest: Int = 0,
+    // 整页任意触摸都会投递一次，用来重置静置计时
+    interactionChannel: ReceiveChannel<Unit>? = null,
     modifier: Modifier = Modifier
 ) {
     val size = queue.size
@@ -300,6 +309,24 @@ internal fun PlayQueueCoverFlow(
                 }
             }
 
+            // 静置 7 秒没有任何交互（拖动/点击/控制条操作都会重置），自动把当前播放项滑回居中；
+            // 切歌时也重新计时；已经居中则不做任何动画
+            LaunchedEffect(interactionChannel, currentIndex, size) {
+                if (currentIndex !in 0 until size) return@LaunchedEffect
+                while (true) {
+                    val interacted = withTimeoutOrNull(COVER_FLOW_IDLE_RECENTER_MS) {
+                        interactionChannel?.receive() ?: awaitCancellation()
+                    }
+                    if (interacted == null) {
+                        val target = currentSlot()
+                        if (abs(target - page) > 0.01f) {
+                            browsing = true
+                            settleTo(target, 0f)
+                        }
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -349,32 +376,41 @@ internal fun PlayQueueCoverFlow(
                                     hitSlot
                                 }
                             }
-                            detectTapGestures(
-                                onPress = { position ->
-                                    val hitSlot = hitSlotAt(position.x)
-                                    if (hitSlot != Int.MIN_VALUE) {
-                                        pressedSlot = hitSlot
-                                        tryAwaitRelease()
-                                        pressedSlot = null
-                                    }
-                                },
-                                onTap = { position ->
-                                    val hitSlot = hitSlotAt(position.x)
-                                    if (hitSlot == Int.MIN_VALUE) return@detectTapGestures
-                                    if (abs(hitSlot - page) < 0.5f) {
-                                        onPlayAtIndex(modulo(hitSlot, size))
-                                    } else {
-                                        browsing = true
-                                        settleTo(hitSlot.toFloat(), 0f)
-                                    }
-                                },
-                                onDoubleTap = {
+                            val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
+                            val touchSlop = viewConfiguration.touchSlop
+                            var lastTapTime = 0L
+                            var lastTapX = 0f
+                            // 抬手立即判定，不等双击超时，也不和拖动阈值抢：拖动一旦消费位移
+                            // waitForUpOrCancellation 会返回 null 并取消本次点击
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val hitSlot = hitSlotAt(down.position.x)
+                                if (hitSlot == Int.MIN_VALUE) return@awaitEachGesture
+                                pressedSlot = hitSlot
+                                // 吃掉按下事件，避免穿透到底层播放页
+                                down.consume()
+                                val up = waitForUpOrCancellation()
+                                pressedSlot = null
+                                if (up == null) return@awaitEachGesture
+                                up.consume()
+                                val now = up.uptimeMillis
+                                val isDoubleTap = now - lastTapTime <= doubleTapTimeout &&
+                                    abs(up.position.x - lastTapX) <= touchSlop * 2f
+                                lastTapTime = now
+                                lastTapX = up.position.x
+                                if (isDoubleTap) {
+                                    lastTapTime = 0L
                                     if (currentIndex in 0 until size) {
                                         browsing = true
                                         settleTo(currentSlot(), 0f)
                                     }
+                                } else if (abs(hitSlot - page) < 0.5f) {
+                                    onPlayAtIndex(modulo(hitSlot, size))
+                                } else {
+                                    browsing = true
+                                    settleTo(hitSlot.toFloat(), 0f)
                                 }
-                            )
+                            }
                         }
                 )
                 drawOrder.forEach { slot ->
@@ -498,7 +534,7 @@ private fun CoverFlowCard(
             alpha = { labelAlpha(distanceProvider()) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = coverSize * 1.2f)
+                .offset(y = coverSize * 1.2f - CoverFlowLabelUpShift)
                 .fillMaxWidth()
                 .graphicsLayer {
                     val delta = slot - pageProvider()
@@ -575,20 +611,13 @@ private fun CoverFlowCardLabel(
             .padding(top = 11.dp, start = 6.dp, end = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        // 歌名始终按卡片中线居中；当前曲目红点只是画在文本左侧的独立装饰，不参与宽度计算
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp),
+            contentAlignment = Alignment.Center
         ) {
-            if (isCurrent) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(CurrentTrackDot)
-                )
-                Spacer(modifier = Modifier.size(5.dp))
-            }
             Text(
                 text = item.title,
                 color = MelodiaColors.TextPrimary,
@@ -596,7 +625,16 @@ private fun CoverFlowCardLabel(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+                modifier = Modifier.drawBehind {
+                    if (isCurrent) {
+                        val radius = 3.dp.toPx()
+                        drawCircle(
+                            color = CurrentTrackDot,
+                            radius = radius,
+                            center = Offset(-(5.dp.toPx() + radius), size.height / 2f)
+                        )
+                    }
+                }
             )
         }
         Text(

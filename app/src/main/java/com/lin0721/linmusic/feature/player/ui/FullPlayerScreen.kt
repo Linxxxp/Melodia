@@ -1811,10 +1811,6 @@ private fun FullPlayerScreenContent(
             onTogglePlayPause = onTogglePlay,
             onPlayNext = viewModel.playerManager::playNext,
             onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
-            onOpenLyrics = {
-                updateQueuePage(false)
-                isLyricsFullScreen = true
-            },
             onDismiss = { updateQueuePage(false) },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen
