@@ -779,7 +779,7 @@ private const val LineInkExitMs = 450
 private const val LineWrapperMs = 400
 // 动态字号：长句按实际测量文本收缩到「可见宽度约 2/3」的目标行宽为上限；
 // 短句再用可见宽高共同约束上限，避免一两个字被过度放大；当前句/下一句比例固定
-private const val LyricFitLineWidthFraction = 0.66f
+private const val LyricFitLineWidthFraction = 0.78f
 private const val LyricShortLineMaxWidthFraction = 0.17f
 private const val LyricShortLineMaxHeightFraction = 0.105f
 private const val LyricMinFontSp = 12f

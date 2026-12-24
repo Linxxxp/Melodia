@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -197,13 +198,13 @@ private val flowBackdropCache = android.util.LruCache<String, Bitmap>(4)
 @Composable
 fun FlowCoverBackdrop(
     coverUrl: String,
-    animate: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
     val context = LocalContext.current
     val motion = LocalUiMotion.current
-    val drift = animate && motion.enabled
+    // 背景漂移只跟随 UiMotion（不依赖播放状态）：唱片架与纯歌词共用同一实例，静止画面也能看到缓慢流动
+    val drift = motion.enabled
     val phaseMs = rememberMeshPhaseMs(drift)
     val canonical = remember(coverUrl) { coverUrl.substringBefore("?param=") }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -224,8 +225,8 @@ fun FlowCoverBackdrop(
     Box(modifier) {
         val current = image
         if (current != null) {
-            FlowBackdropLayer(current, { phaseMs.longValue }, drift, layerIndex = 0, modifier = Modifier.matchParentSize())
-            FlowBackdropLayer(current, { phaseMs.longValue }, drift, layerIndex = 1, modifier = Modifier.matchParentSize())
+            FlowBackdropLayer(current, phaseMs, drift, layerIndex = 0, modifier = Modifier.matchParentSize())
+            FlowBackdropLayer(current, phaseMs, drift, layerIndex = 1, modifier = Modifier.matchParentSize())
         }
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
         content()
@@ -235,7 +236,7 @@ fun FlowCoverBackdrop(
 @Composable
 private fun FlowBackdropLayer(
     image: ImageBitmap,
-    phaseMs: () -> Long,
+    phaseMs: LongState,
     drift: Boolean,
     layerIndex: Int,
     modifier: Modifier = Modifier
@@ -247,23 +248,25 @@ private fun FlowBackdropLayer(
         filterQuality = FilterQuality.Medium,
         modifier = modifier.graphicsLayer {
             if (layerIndex == 0) {
-                scaleX = 1.22f
-                scaleY = 1.22f
+                // 底层：慢速小幅漂移，保证边界不露底
+                scaleX = 1.28f
+                scaleY = 1.28f
                 if (drift) {
-                    val phase = phaseMs()
-                    rotationZ = meshPingPong(phase, 30000L, -1.8f, 1.8f)
-                    translationX = meshPingPong(phase, 22000L, -0.032f, 0.032f) * size.width
-                    translationY = meshPingPong(phase, 26000L, -0.028f, 0.028f) * size.height
+                    val phase = phaseMs.longValue
+                    rotationZ = meshPingPong(phase, 19000L, -3.0f, 3.0f)
+                    translationX = meshPingPong(phase, 14000L, -0.05f, 0.05f) * size.width
+                    translationY = meshPingPong(phase, 17000L, -0.04f, 0.04f) * size.height
                 }
             } else {
-                scaleX = 1.40f
-                scaleY = 1.40f
-                alpha = 0.55f
+                // 上层：不同缩放与转速，反向游走，两层叠加形成可感知的流动
+                scaleX = 1.50f
+                scaleY = 1.50f
+                alpha = 0.62f
                 if (drift) {
-                    val phase = phaseMs()
-                    rotationZ = meshPingPong(phase, 37000L, 2.4f, -2.4f)
-                    translationX = meshPingPong(phase, 28000L, 0.045f, -0.045f) * size.width
-                    translationY = meshPingPong(phase, 34000L, 0.032f, -0.032f) * size.height
+                    val phase = phaseMs.longValue + 4200L
+                    rotationZ = meshPingPong(phase, 23000L, 4.5f, -4.5f)
+                    translationX = meshPingPong(phase, 18000L, 0.075f, -0.075f) * size.width
+                    translationY = meshPingPong(phase, 21000L, 0.06f, -0.06f) * size.height
                 }
             }
         }

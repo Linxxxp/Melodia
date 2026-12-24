@@ -39,6 +39,7 @@ interface PlayerCoreStrings {
     val fullscreenLyricsDesc: String
     val moreDesc: String
     val queueDesc: String
+    val backToPlayerDesc: String
     val shareDesc: String
     val commentsDesc: String
     val connectDeviceDesc: String

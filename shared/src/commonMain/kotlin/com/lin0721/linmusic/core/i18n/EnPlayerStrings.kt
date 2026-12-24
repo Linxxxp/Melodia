@@ -35,6 +35,7 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val fullscreenLyricsDesc = "Full-screen lyrics"
         override val moreDesc = "More"
         override val queueDesc = "Queue"
+        override val backToPlayerDesc = "Standard player"
         override val shareDesc = "Share"
         override val commentsDesc = "Comments"
         override val connectDeviceDesc = "Connect device"

@@ -35,6 +35,7 @@ internal val ZhCnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val fullscreenLyricsDesc = "全屏歌词"
         override val moreDesc = "更多"
         override val queueDesc = "播放队列"
+        override val backToPlayerDesc = "回普通播放页"
         override val shareDesc = "分享"
         override val commentsDesc = "评论"
         override val connectDeviceDesc = "连接设备"

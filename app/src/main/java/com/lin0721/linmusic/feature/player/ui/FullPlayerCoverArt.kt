@@ -49,6 +49,9 @@ import org.koin.androidx.compose.koinViewModel
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.Fullscreen
 import com.lin0721.linmusic.core.ui.icons.ChevronDown
+import com.lin0721.linmusic.core.ui.icons.ChevronLeft
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
+import com.lin0721.linmusic.core.ui.icons.MusicNote
 import com.lin0721.linmusic.core.ui.icons.MoreVert
 import com.lin0721.linmusic.core.ui.icons.Queue
 import com.lin0721.linmusic.core.ui.icons.Sidebar
@@ -323,65 +326,130 @@ fun FullPlayerSourceBar(
     }
 }
 
-// 侧栏 / 全屏切换与收起按钮；插件布局的 collapseButton 也用它
+// 顶栏左上角按钮组：普通播放页保持「侧边/全屏切换 + 打开唱片架/收起」；
+// 唱片架态：原侧边/全屏位置为「回普通播放页」，原收起位置为「侧边 ↔ 全屏」方向箭头；
+// 沉浸（纯歌词）态：原侧边/全屏位置为「回普通播放页」，原收起位置为「唱片架开关」。
 @Composable
 fun FullPlayerCollapseButtons(
     onClose: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
     modifier: Modifier = Modifier,
-    onOpenQueue: (() -> Unit)? = null
+    onOpenQueue: (() -> Unit)? = null,
+    // 唱片架/沉浸形态的语义入口；普通播放页保持原逻辑
+    onBackToPlayer: (() -> Unit)? = null,
+    onToggleShelf: (() -> Unit)? = null,
+    onTogglePanel: (() -> Unit)? = null,
+    isShelfMode: Boolean = false,
+    isImmersiveMode: Boolean = false
 ) {
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
     val coreStrings = S.player.core
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (onToggleSidebarFullscreen != null) {
-            MelodiaIconButton(
-                onClick = onToggleSidebarFullscreen,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
-            ) {
-                // 图标里的侧栏画在右侧，面板停靠左侧时水平翻转
-                Icon(
-                    if (isSidebarFullscreen) MelodiaIcons.Sidebar else MelodiaIcons.Sidebar,
-                    contentDescription = if (isSidebarFullscreen) coreStrings.collapseSidebarDesc else coreStrings.expandFullscreenDesc,
-                    tint = MelodiaColors.TextPrimary,
+        if (isShelfMode || isImmersiveMode) {
+            if (onBackToPlayer != null) {
+                MelodiaIconButton(
+                    onClick = onBackToPlayer,
                     modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer { scaleX = if (isPanelAtStart) -1f else 1f }
-                )
+                        .size(FullPlayerTopBarButtonSize)
+                        .offset(x = (-FullPlayerCollapseButtonOffset))
+                ) {
+                    Icon(
+                        MelodiaIcons.MusicNote,
+                        contentDescription = coreStrings.backToPlayerDesc,
+                        tint = MelodiaColors.TextPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(FullPlayerCollapseButtonGap))
             }
-            Spacer(modifier = Modifier.width(FullPlayerCollapseButtonGap))
-        }
-        if (onToggleSidebarFullscreen != null && onOpenQueue != null) {
-            // 侧边/全屏面板：原来的收起按钮改成打开唱片架（3D cover flow 队列页）的入口
-            MelodiaIconButton(
-                onClick = onOpenQueue,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
-            ) {
-                Icon(
-                    MelodiaIcons.Queue,
-                    contentDescription = coreStrings.queueDesc,
-                    tint = MelodiaColors.TextPrimary,
-                    modifier = Modifier.size(26.dp)
-                )
+            if (isImmersiveMode) {
+                if (onToggleShelf != null) {
+                    MelodiaIconButton(
+                        onClick = onToggleShelf,
+                        modifier = Modifier
+                            .size(FullPlayerTopBarButtonSize)
+                            .offset(x = (-FullPlayerCollapseButtonOffset))
+                    ) {
+                        Icon(
+                            MelodiaIcons.Queue,
+                            contentDescription = coreStrings.queueDesc,
+                            tint = MelodiaColors.TextPrimary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            } else if (onTogglePanel != null) {
+                val expanding = !isSidebarFullscreen
+                val arrow = when {
+                    expanding && isPanelAtStart -> MelodiaIcons.ChevronRight
+                    expanding && !isPanelAtStart -> MelodiaIcons.ChevronLeft
+                    !expanding && isPanelAtStart -> MelodiaIcons.ChevronLeft
+                    else -> MelodiaIcons.ChevronRight
+                }
+                MelodiaIconButton(
+                    onClick = onTogglePanel,
+                    modifier = Modifier
+                        .size(FullPlayerTopBarButtonSize)
+                        .offset(x = (-FullPlayerCollapseButtonOffset))
+                ) {
+                    Icon(
+                        arrow,
+                        contentDescription = if (expanding) coreStrings.expandFullscreenDesc else coreStrings.collapseSidebarDesc,
+                        tint = MelodiaColors.TextPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
         } else {
-            MelodiaIconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
-            ) {
-                Icon(
-                    MelodiaIcons.ChevronDown,
-                    contentDescription = null,
-                    tint = MelodiaColors.TextPrimary,
-                    modifier = Modifier.size(32.dp)
-                )
+            if (onToggleSidebarFullscreen != null) {
+                MelodiaIconButton(
+                    onClick = onToggleSidebarFullscreen,
+                    modifier = Modifier
+                        .size(FullPlayerTopBarButtonSize)
+                        .offset(x = (-FullPlayerCollapseButtonOffset))
+                ) {
+                    // 图标里的侧栏画在右侧，面板停靠左侧时水平翻转
+                    Icon(
+                        MelodiaIcons.Sidebar,
+                        contentDescription = if (isSidebarFullscreen) coreStrings.collapseSidebarDesc else coreStrings.expandFullscreenDesc,
+                        tint = MelodiaColors.TextPrimary,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer { scaleX = if (isPanelAtStart) -1f else 1f }
+                    )
+                }
+                Spacer(modifier = Modifier.width(FullPlayerCollapseButtonGap))
+            }
+            if (onToggleSidebarFullscreen != null && onOpenQueue != null) {
+                // 侧边/全屏面板：原来的收起按钮改成打开唱片架（3D cover flow 队列页）的入口
+                MelodiaIconButton(
+                    onClick = onOpenQueue,
+                    modifier = Modifier
+                        .size(FullPlayerTopBarButtonSize)
+                        .offset(x = (-FullPlayerCollapseButtonOffset))
+                ) {
+                    Icon(
+                        MelodiaIcons.Queue,
+                        contentDescription = coreStrings.queueDesc,
+                        tint = MelodiaColors.TextPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            } else {
+                MelodiaIconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(FullPlayerTopBarButtonSize)
+                        .offset(x = (-FullPlayerCollapseButtonOffset))
+                ) {
+                    Icon(
+                        MelodiaIcons.ChevronDown,
+                        contentDescription = null,
+                        tint = MelodiaColors.TextPrimary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
         }
     }

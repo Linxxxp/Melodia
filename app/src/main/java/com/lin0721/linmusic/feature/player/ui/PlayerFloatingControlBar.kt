@@ -79,109 +79,97 @@ internal fun PlayerFloatingControlBar(
         // 窄面板/小屏按可用宽度收缩，保证整组横向排得下且不出安全边距
         val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(34.dp, 40.dp)
         val barWidth = buttonSize * 5 + spacing * 4
-        val maxOffset = (maxWidth - barWidth).coerceAtLeast(0.dp)
-        // 位置切换不用平移：旧的先淡出，切换到另一侧后再淡入，避免两套同时可见
-        var shownOnRight by remember { mutableStateOf(controlsOnRight) }
-        val barAlpha = remember { Animatable(1f) }
-        LaunchedEffect(controlsOnRight) {
-            if (controlsOnRight != shownOnRight) {
-                barAlpha.animateTo(0f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
-                shownOnRight = controlsOnRight
-                barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
-            }
-        }
-        // 常驻占位高度，按钮组淡出时不影响上方内容的位置
-        Box(modifier = Modifier.fillMaxWidth().height(buttonSize)) {
+        // 以页面几何中心（即封面中心）为基准居中：整组按钮左右两侧到屏幕的留白严格相等
+        Box(
+            modifier = Modifier.fillMaxWidth().height(buttonSize),
+            contentAlignment = Alignment.Center
+        ) {
             AnimatedVisibility(
                 visible = visible,
                 enter = fadeIn(motion.tween(150)),
-                exit = fadeOut(motion.tween(180)),
-                modifier = Modifier.align(Alignment.CenterStart)
+                exit = fadeOut(motion.tween(180))
             ) {
-        Row(
-            modifier = Modifier
-                .offset(x = if (shownOnRight) maxOffset else 0.dp)
-                .alpha(barAlpha.value)
-                .width(barWidth),
-            horizontalArrangement = Arrangement.spacedBy(spacing),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ControlCircle(
-                size = buttonSize,
-                fill = buttonFill,
-                border = buttonBorder,
-                contentDescription = if (isQueueActive) {
-                    coreStrings.fullscreenLyricsDesc
-                } else {
-                    coreStrings.queueDesc
-                },
-                onClick = onToggleView
-            ) {
-                ThreeVerticalBars(
-                    tint = if (isQueueActive) iconColor else inactiveIcon,
-                    barHeight = buttonSize * 0.32f
-                )
-            }
-            ControlCircle(
-                size = buttonSize,
-                fill = buttonFill,
-                border = buttonBorder,
-                contentDescription = coreStrings.previousDesc,
-                onClick = onPlayPrevious
-            ) {
-                Icon(
-                    imageVector = MelodiaIcons.SkipPrevious,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(buttonSize * 0.48f)
-                )
-            }
-            ControlCircle(
-                size = buttonSize,
-                fill = playFill,
-                border = buttonBorder,
-                contentDescription = null,
-                onClick = onTogglePlayPause
-            ) {
-                PlayPauseIcon(
-                    isPlaying = isPlaying,
-                    tint = iconColor,
-                    size = buttonSize * 0.5f
-                )
-            }
-            ControlCircle(
-                size = buttonSize,
-                fill = buttonFill,
-                border = buttonBorder,
-                contentDescription = coreStrings.nextDesc,
-                onClick = onPlayNext
-            ) {
-                Icon(
-                    imageVector = MelodiaIcons.SkipNext,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(buttonSize * 0.48f)
-                )
-            }
-            ControlCircle(
-                size = buttonSize,
-                fill = buttonFill,
-                border = buttonBorder,
-                contentDescription = coreStrings.playModeLabel(playMode),
-                onClick = onCyclePlayMode
-            ) {
-                Icon(
-                    imageVector = when (playMode) {
-                        PlayMode.LIST_LOOP -> MelodiaIcons.Repeat
-                        PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne
-                        PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
-                    },
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(buttonSize * 0.44f)
-                )
-            }
-        }
+                Row(
+                    modifier = Modifier.width(barWidth),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ControlCircle(
+                        size = buttonSize,
+                        fill = buttonFill,
+                        border = buttonBorder,
+                        contentDescription = if (isQueueActive) {
+                            coreStrings.fullscreenLyricsDesc
+                        } else {
+                            coreStrings.queueDesc
+                        },
+                        onClick = onToggleView
+                    ) {
+                        ThreeVerticalBars(
+                            tint = if (isQueueActive) iconColor else inactiveIcon,
+                            barHeight = buttonSize * 0.32f
+                        )
+                    }
+                    ControlCircle(
+                        size = buttonSize,
+                        fill = buttonFill,
+                        border = buttonBorder,
+                        contentDescription = coreStrings.previousDesc,
+                        onClick = onPlayPrevious
+                    ) {
+                        Icon(
+                            imageVector = MelodiaIcons.SkipPrevious,
+                            contentDescription = null,
+                            tint = iconColor,
+                            modifier = Modifier.size(buttonSize * 0.48f)
+                        )
+                    }
+                    ControlCircle(
+                        size = buttonSize,
+                        fill = playFill,
+                        border = buttonBorder,
+                        contentDescription = null,
+                        onClick = onTogglePlayPause
+                    ) {
+                        PlayPauseIcon(
+                            isPlaying = isPlaying,
+                            tint = iconColor,
+                            size = buttonSize * 0.5f
+                        )
+                    }
+                    ControlCircle(
+                        size = buttonSize,
+                        fill = buttonFill,
+                        border = buttonBorder,
+                        contentDescription = coreStrings.nextDesc,
+                        onClick = onPlayNext
+                    ) {
+                        Icon(
+                            imageVector = MelodiaIcons.SkipNext,
+                            contentDescription = null,
+                            tint = iconColor,
+                            modifier = Modifier.size(buttonSize * 0.48f)
+                        )
+                    }
+                    ControlCircle(
+                        size = buttonSize,
+                        fill = buttonFill,
+                        border = buttonBorder,
+                        contentDescription = coreStrings.playModeLabel(playMode),
+                        onClick = onCyclePlayMode
+                    ) {
+                        Icon(
+                            imageVector = when (playMode) {
+                                PlayMode.LIST_LOOP -> MelodiaIcons.Repeat
+                                PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne
+                                PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
+                            },
+                            contentDescription = null,
+                            tint = iconColor,
+                            modifier = Modifier.size(buttonSize * 0.44f)
+                        )
+                    }
+                }
             }
         }
     }

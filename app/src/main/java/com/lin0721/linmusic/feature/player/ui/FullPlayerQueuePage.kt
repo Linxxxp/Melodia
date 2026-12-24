@@ -151,7 +151,9 @@ internal fun FullPlayerQueuePage(
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     // 顶栏/底栏显隐由宿主持有，跨断点迁移承载树时沿用
     barVisible: Boolean? = null,
-    onBarVisibleChange: (Boolean) -> Unit = {}
+    onBarVisibleChange: (Boolean) -> Unit = {},
+    // 从普通播放页切进唱片架/沉浸时递增，强制显示按钮并重置 5 秒静置计时
+    visibilityResetKey: Int = 0
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
@@ -181,12 +183,17 @@ internal fun FullPlayerQueuePage(
     val setFloatingBarVisible: (Boolean) -> Unit = { show ->
         if (barVisible != null) onBarVisibleChange(show) else localFloatingBarVisible = show
     }
+    var lastResetKey by remember { mutableIntStateOf(visibilityResetKey) }
     // 暂停时左上角按钮组与底栏控制组保持可见，不参与自动隐藏计时；恢复播放后重新开始计时
-    LaunchedEffect(visible, isPlaying) {
+    LaunchedEffect(visible, isPlaying, visibilityResetKey) {
         if (!visible) return@LaunchedEffect
         if (!isPlaying) {
             setFloatingBarVisible(true)
             return@LaunchedEffect
+        }
+        if (visibilityResetKey != lastResetKey) {
+            lastResetKey = visibilityResetKey
+            setFloatingBarVisible(true)
         }
         while (true) {
             val touched = withTimeoutOrNull(QueuePageIdleHideMs) { barInteractionChannel.receive() }
@@ -269,7 +276,6 @@ internal fun FullPlayerQueuePage(
             // 只靠它挡不住下面那张播放页，会透出封面和控件）
             FlowCoverBackdrop(
                 coverUrl = coverUrl,
-                animate = isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
                     // 除封面本体与各个按钮外的所有位置（含倒影/信息条/背景）双击都回到当前播放唱片居中；
@@ -316,7 +322,7 @@ internal fun FullPlayerQueuePage(
                         val maxW = maxWidth
                         val maxH = maxHeight
                         val wide = maxW >= 600.dp
-                        val sidePadding = if (wide) MelodiaSpacing.xl else 16.dp
+                        val sidePadding = if (wide) 16.dp else 10.dp
                         // 纯歌词态封面离屏幕左边缘更远、尺寸更大，与右侧歌词栏间距相应微调
                         val coverLeftInset = if (wide) 68.dp else 52.dp
                         val coverGap = if (wide) 28.dp else 18.dp
@@ -330,7 +336,7 @@ internal fun FullPlayerQueuePage(
                         val coverShape = RoundedCornerShape(QueueCoverCorner)
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         // 封面占位与字号来自同一组可用宽度：歌词栏 = 面板宽 - 封面占位 - 侧留白
-                        val horizontalPadding = if (wide) 24.dp else 12.dp
+                        val horizontalPadding = if (wide) 12.dp else 6.dp
                         val lyricsColumnWidth = (maxW - coverLeftInset - coverSize - coverGap - sidePadding)
                             .coerceAtLeast(1.dp)
                         val currentFullText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: ""
@@ -471,6 +477,13 @@ internal fun FullPlayerQueuePage(
                                     color = MelodiaColors.Outline.copy(alpha = 0.35f),
                                     shape = coverShape
                                 )
+                                .then(
+                                    if (lyricsMode) {
+                                        Modifier.pressable(MelodiaPress.None) { onToggleLyricsMode(false) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
                             AntiFlickerCoverImage(
                                 url = coverUrl,
@@ -516,7 +529,7 @@ internal fun FullPlayerQueuePage(
                         lyricsMode = lyricsMode,
                         title = title,
                         artist = artist,
-                        hasSidebarToggle = onToggleSidebarFullscreen != null
+                        hasSidebarToggle = lyricsMode || onToggleSidebarFullscreen != null
                     )
                 }
             }

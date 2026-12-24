@@ -872,10 +872,16 @@ private fun FullPlayerScreenContent(
     val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
     // 左上角按钮始终打开唱片架整页；底部列表按钮保持旧行为：停靠态走队列弹窗，全屏态走唱片架整页
     val isFullscreenPlayerPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
-    val openQueuePage: () -> Unit = { updateQueuePage(true) }
+    // 从普通播放页打开唱片架时递增：新页面首帧即显示顶栏/底栏并重置 5 秒静置计时
+    var queueFormResetKey by remember { mutableIntStateOf(0) }
+    val openQueuePage: () -> Unit = {
+        onQueueControlsVisibleChange(true)
+        queueFormResetKey++
+        updateQueuePage(true)
+    }
     val openQueue: () -> Unit = {
         if (isFullscreenPlayerPage) {
-            updateQueuePage(true)
+            openQueuePage()
         } else {
             showQueueSheet = true
         }
@@ -1896,6 +1902,7 @@ private fun FullPlayerScreenContent(
             onOpenQueuePage = openQueuePage,
             onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
             queueControlsVisible = queueTopBarVisible,
+            queueResetKey = queueFormResetKey,
             modifier = Modifier.align(Alignment.TopStart)
         )
 
@@ -2225,6 +2232,7 @@ private fun FullPlayerQueueFormHost(
     onOpenQueuePage: () -> Unit,
     onQueueTopBarVisibleChange: (Boolean) -> Unit,
     queueControlsVisible: Boolean = true,
+    queueResetKey: Int = 0,
     modifier: Modifier = Modifier
 ) {
     FullPlayerQueueOverlay(
@@ -2266,8 +2274,13 @@ private fun FullPlayerQueueFormHost(
         isSidebarFullscreen = isSidebarFullscreen,
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
         barVisible = queueControlsVisible,
-        onBarVisibleChange = onQueueTopBarVisibleChange
+        onBarVisibleChange = onQueueTopBarVisibleChange,
+        visibilityResetKey = queueResetKey
     )
+    val closeQueueForm = {
+        onSetLyricsFullScreen(false)
+        onUpdateQueuePage(false)
+    }
     FullPlayerSharedTopBar(
         visible = if (queueFormVisible) {
             queueTopBarVisible
@@ -2275,11 +2288,16 @@ private fun FullPlayerQueueFormHost(
             useSharedPlayerTopControls && !(hasLegacyLyricsOverlay && isLyricsFullScreen)
         },
         queueFormVisible = queueFormVisible,
+        isShelfMode = queueFormVisible && !isLyricsFullScreen,
+        isImmersiveMode = queueFormVisible && isLyricsFullScreen,
         onClosePlayer = onClosePlayer,
-        onDismissQueue = {
+        onDismissQueue = closeQueueForm,
+        onBackToPlayer = closeQueueForm,
+        onToggleShelf = {
             onSetLyricsFullScreen(false)
-            onUpdateQueuePage(false)
+            onUpdateQueuePage(true)
         },
+        onTogglePanel = onToggleSidebarFullscreen,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
         onOpenQueuePage = onOpenQueuePage,
@@ -2292,8 +2310,13 @@ private fun FullPlayerQueueFormHost(
 private fun FullPlayerSharedTopBar(
     visible: Boolean,
     queueFormVisible: Boolean,
+    isShelfMode: Boolean,
+    isImmersiveMode: Boolean,
     onClosePlayer: () -> Unit,
     onDismissQueue: () -> Unit,
+    onBackToPlayer: () -> Unit,
+    onToggleShelf: () -> Unit,
+    onTogglePanel: (() -> Unit)?,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
     onOpenQueuePage: () -> Unit,
@@ -2312,7 +2335,12 @@ private fun FullPlayerSharedTopBar(
             onClose = if (queueFormVisible) onDismissQueue else onClosePlayer,
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
-            onOpenQueue = if (queueFormVisible) null else onOpenQueuePage
+            onOpenQueue = if (queueFormVisible) null else onOpenQueuePage,
+            onBackToPlayer = if (queueFormVisible) onBackToPlayer else null,
+            onToggleShelf = if (isImmersiveMode) onToggleShelf else null,
+            onTogglePanel = if (isShelfMode) onTogglePanel else null,
+            isShelfMode = isShelfMode,
+            isImmersiveMode = isImmersiveMode
         )
     }
 }
@@ -2346,7 +2374,8 @@ private fun FullPlayerQueueOverlay(
     isSidebarFullscreen: Boolean,
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
-    onBarVisibleChange: (Boolean) -> Unit = {}
+    onBarVisibleChange: (Boolean) -> Unit = {},
+    visibilityResetKey: Int = 0
 ) {
     val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
     val lyricColors = rememberPluginLyricColors(coverColors)
@@ -2385,7 +2414,8 @@ private fun FullPlayerQueueOverlay(
         isSidebarFullscreen = isSidebarFullscreen,
         onTopBarVisibleChange = onTopBarVisibleChange,
         barVisible = barVisible,
-        onBarVisibleChange = onBarVisibleChange
+        onBarVisibleChange = onBarVisibleChange,
+        visibilityResetKey = visibilityResetKey
     )
 }
 

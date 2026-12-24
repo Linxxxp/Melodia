@@ -94,10 +94,10 @@ private const val COVER_FLOW_FIRST_GAP_RATIO = 0.52f
 private const val COVER_FLOW_STEP_GAP_RATIO = 0.28f
 private const val COVER_FLOW_RANGE_RATIO = 0.44f
 private const val COVER_FLOW_MAX_ROTATION_DEG = 62f
-private const val COVER_FLOW_CENTER_SCALE = 1.08f
-private const val COVER_FLOW_NEIGHBOR_SCALE = 0.86f
-private const val COVER_FLOW_SCALE_DECAY = 0.09f
-private const val COVER_FLOW_MIN_SCALE = 0.54f
+private const val COVER_FLOW_CENTER_SCALE = 1.10f
+private const val COVER_FLOW_NEIGHBOR_SCALE = 0.82f
+private const val COVER_FLOW_SCALE_DECAY = 0.10f
+private const val COVER_FLOW_MIN_SCALE = 0.50f
 private const val COVER_FLOW_CAMERA_RATIO = 3.0f
 private const val COVER_FLOW_CAMERA_UNIT = 72f
 
@@ -347,8 +347,9 @@ internal fun PlayQueueCoverFlow(
             // 拖动/落位过程中 page 每帧都在变，所以整条链路上不在（组合期）读它：
             // 只有「整页跨到下一格」「越过半格」时用 derivedStateOf 触发一次重组，逐卡的几何全部放到绘制期算
             val baseSlot by remember { derivedStateOf { floor(page).toInt() } }
-            // 离中心最近槽位：用来决定叠放顺序，拖动过半时新卡及时压到上层、接管中心
-            val focusSlot by remember { derivedStateOf { page.roundToInt() } }
+            // 叠放层级按与连续中心位置的距离决定：越近越后画（在上）；排序只在跨过半格时变化，
+            // 用半格刻度做 derivedStateOf，拖动过程中不会逐帧重组
+            val orderTick by remember { derivedStateOf { floor(page * 2f).toInt() } }
             // 视口外的不组合：按中心距推算可见范围
             val visibleRange = ceil((maxWidth.value / 2f) / (coverSize.value * COVER_FLOW_RANGE_RATIO))
                 .toInt()
@@ -359,9 +360,10 @@ internal fun PlayQueueCoverFlow(
                     .sortedBy { abs(it - baseSlot) }
                     .distinctBy { modulo(it, size) }
             }
-            // 自远向近绘制，离中心最近的项最后画、自然压住两侧
-            val drawOrder = remember(visibleSlots, focusSlot) {
-                visibleSlots.sortedByDescending { abs(it - focusSlot) }
+            // 自远向近绘制，离连续中心最近的项最后画、压住后方卡片；半格区间内距离次序恒定
+            val drawOrder = remember(visibleSlots, orderTick) {
+                val centerRef = (orderTick + 0.5f) / 2f
+                visibleSlots.sortedByDescending { abs(it - centerRef) }
             }
             // 队列里同一首歌可能出现多次：按「songId + 第几次出现」给卡片做稳定 key，重排时复用而不是重建
             val songOccurrences = remember(queue) {
@@ -481,19 +483,34 @@ internal fun PlayQueueCoverFlow(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(size, currentIndex, coverPx, visibleRange, cardTopPx, labelReservePx) {
-                            // 用按下瞬间的几何快照（传入当时的 page，而不是滑动中的实时 page）判断点了哪张卡
+                            // 用按下瞬间的几何快照（传入当时的 page，而不是滑动中的实时 page）判断点了哪张卡；
+                            // 重叠区域只命中该点最上层（离中心最近）的卡，后方卡片不抢点击
                             fun hitSlotAt(x: Float, y: Float, pageSnapshot: Float): Int {
-                                if (y < cardTopPx || y > cardTopPx + coverPx) return Int.MIN_VALUE
                                 val centerX = this.size.width / 2f
                                 val baseSlot = floor(pageSnapshot).toInt()
                                 var hitSlot = Int.MIN_VALUE
-                                var hitDistance = Float.MAX_VALUE
+                                var hitCenterDistance = Float.MAX_VALUE
+                                var hitDx = Float.MAX_VALUE
                                 for (slot in baseSlot - visibleRange..baseSlot + visibleRange) {
+                                    val delta = slot - pageSnapshot
+                                    val distance = abs(delta)
+                                    val scale = coverFlowScale(distance)
                                     val cardCenterX = centerX +
-                                        coverFlowOffsetDp(slot - pageSnapshot, coverSize.value) * density.density
-                                    val d = abs(x - cardCenterX)
-                                    if (d <= coverPx / 2f && d < hitDistance) {
-                                        hitDistance = d
+                                        coverFlowOffsetDp(delta, coverSize.value) * density.density
+                                    val rotation = abs(coverFlowRotationDeg(delta))
+                                    val halfWidth = coverPx * scale *
+                                        cos(Math.toRadians(rotation.toDouble())).toFloat() / 2f
+                                    val scaledTop = cardTopPx + coverPx * 0.7f * (1f - scale)
+                                    val scaledBottom = cardTopPx + coverPx * (0.7f + 0.3f * scale)
+                                    if (y < scaledTop || y > scaledBottom) continue
+                                    val dx = abs(x - cardCenterX)
+                                    if (dx > halfWidth) continue
+                                    // 层级由与中心距离决定：越近越在上；同距时取落点更靠近卡中心的
+                                    if (distance < hitCenterDistance - 1e-4f ||
+                                        (abs(distance - hitCenterDistance) <= 1e-4f && dx < hitDx)
+                                    ) {
+                                        hitCenterDistance = distance
+                                        hitDx = dx
                                         hitSlot = slot
                                     }
                                 }
@@ -771,7 +788,7 @@ private fun coverFlowScale(distance: Float): Float =
 
 // 越远越淡；再按卡片中心到视口边缘的距离做一次二次淡出，避免卡片在屏幕边被硬切
 private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Float, edgeFadeEnd: Float): Float {
-    var alpha = (1f - (distance - 1f) * 0.07f).coerceIn(0.48f, 1f)
+    var alpha = (1f - (distance - 1f) * 0.10f).coerceIn(0.42f, 1f)
     val distanceToCenter = abs(offsetDp)
     if (distanceToCenter > edgeFadeEnd) return 0f
     if (distanceToCenter > edgeFadeStart) {
