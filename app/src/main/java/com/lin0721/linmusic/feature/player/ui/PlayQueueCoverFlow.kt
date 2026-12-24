@@ -114,10 +114,10 @@ private const val COVER_FLOW_FLING_THRESHOLD_DP = 70f
 // 甩动速度每超过阈值这么多倍，额外多滑一张（封顶多滑 2 张，即最多 3 张）
 private const val COVER_FLOW_FLING_EXTRA_STEP_FACTOR = 2.0f
 private const val COVER_FLOW_FLING_MAX_EXTRA_STEPS = 2
-// 落位/回中统一用的临界阻尼弹簧：初速大时先快后慢收敛，不回弹；
-// 峰值速度用上限压回接近旧版 350ms 缓出的水平，避免甩动时一上来窜太快
+// 落位/回中统一用的临界阻尼弹簧：先快后慢收敛、不回弹；
+// 峰值速度上限保持不变，只把刚度略降一点拉长落位时间轴，让减速段更从容、更接近线性
 private const val COVER_FLOW_SETTLE_DAMPING = 1.0f
-private const val COVER_FLOW_SETTLE_STIFFNESS = 200f
+private const val COVER_FLOW_SETTLE_STIFFNESS = 170f
 private const val COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS = 8.0f
 // 拖动跟手轻快，越过半个卡位后阻力逐渐增大到最低灵敏度
 private const val COVER_FLOW_DRAG_RESIST_START = 0.55f
@@ -229,6 +229,7 @@ internal fun PlayQueueCoverFlow(
             val centeredLeft = (maxWidth - coverSize) / 2
             val cardTopPx = with(density) { cardTop.toPx() }
             val centeredLeftPx = with(density) { centeredLeft.toPx() }
+            val labelReservePx = with(density) { CoverFlowLabelReserve.toPx() }
 
             // 居中且静止时把封面本体矩形报给上层（含中心卡 1.08 缩放与播放态微缩放），
             // 切到歌词页时作为平移动画起点，衔接不跳尺寸
@@ -425,11 +426,13 @@ internal fun PlayQueueCoverFlow(
             ) {
                 // 卡片背后的整页手势层：单击按落点找最近卡片，但命中范围严格限定在封面本体矩形内
                 // （不含倒影、不含信息条），后方/被压住的卡片也能点中；非居中项一次滑到居中、
-                // 居中项开始播放；双击把正在播放的那张滑回居中。命中统一按屏幕坐标算，不依赖 3D 变换
+                // 居中项开始播放。双击非居中封面滑到居中并直接播放；双击居中封面沿用单击居中的
+                // 播放/暂停逻辑；双击空白处由页面层把正在播放的那张滑回居中。
+                // 倒影/信息条不触发任何行为，但要吃掉点击避免冒泡去触发空白双击回中
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(size, currentIndex, coverPx, visibleRange, cardTopPx) {
+                        .pointerInput(size, currentIndex, coverPx, visibleRange, cardTopPx, labelReservePx) {
                             fun hitSlotAt(x: Float, y: Float): Int {
                                 if (y < cardTopPx || y > cardTopPx + coverPx) return Int.MIN_VALUE
                                 val centerX = this.size.width / 2f
@@ -447,6 +450,19 @@ internal fun PlayQueueCoverFlow(
                                 }
                                 return hitSlot
                             }
+                            // 封面 + 倒影 + 信息条整列都算卡片区域：落在其中不当作空白
+                            fun isOnCardVisual(x: Float, y: Float): Boolean {
+                                val cardBottom = cardTopPx + coverPx * COVER_FLOW_CARD_HEIGHT_RATIO + labelReservePx
+                                if (y < cardTopPx || y > cardBottom) return false
+                                val centerX = this.size.width / 2f
+                                val baseSlot = floor(page).toInt()
+                                for (slot in baseSlot - visibleRange..baseSlot + visibleRange) {
+                                    val cardCenterX = centerX +
+                                        coverFlowOffsetDp(slot - page, coverSize.value) * density.density
+                                    if (abs(x - cardCenterX) <= coverPx / 2f) return true
+                                }
+                                return false
+                            }
                             val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
                             val touchSlop = viewConfiguration.touchSlop
                             var lastTapTime = 0L
@@ -456,7 +472,14 @@ internal fun PlayQueueCoverFlow(
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val hitSlot = hitSlotAt(down.position.x, down.position.y)
-                                if (hitSlot == Int.MIN_VALUE) return@awaitEachGesture
+                                if (hitSlot == Int.MIN_VALUE) {
+                                    // 倒影/信息条：吃掉触摸但什么都不做，避免触发空白双击回中
+                                    if (isOnCardVisual(down.position.x, down.position.y)) {
+                                        down.consume()
+                                        waitForUpOrCancellation()?.consume()
+                                    }
+                                    return@awaitEachGesture
+                                }
                                 pressedSlot = hitSlot
                                 // 吃掉按下事件，避免穿透到底层播放页
                                 down.consume()
@@ -471,9 +494,14 @@ internal fun PlayQueueCoverFlow(
                                 lastTapX = up.position.x
                                 if (isDoubleTap) {
                                     lastTapTime = 0L
-                                    if (currentIndex in 0 until size) {
+                                    if (abs(hitSlot - page) >= 0.5f) {
+                                        // 双击非居中封面：滑到居中并直接播放那一首
                                         browsing = true
-                                        settleTo(currentSlot(), 0f)
+                                        settleTo(hitSlot.toFloat(), 0f)
+                                        onPlayAtIndex(modulo(hitSlot, size))
+                                    } else {
+                                        // 双击居中封面：保持单击居中的播放/暂停原逻辑
+                                        onPlayAtIndex(modulo(hitSlot, size))
                                     }
                                 } else if (abs(hitSlot - page) < 0.5f) {
                                     onPlayAtIndex(modulo(hitSlot, size))

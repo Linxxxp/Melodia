@@ -384,9 +384,6 @@ private fun FullPlayerScreenContent(
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     var isLyricsFullScreen by remember { mutableStateOf(false) }
-    // 唱片架居中封面的屏幕矩形与切到歌词页时的过渡起点（仅从唱片架进入时非空）
-    var queueCoverBounds by remember { mutableStateOf<Rect?>(null) }
-    var lyricsCoverStartBounds by remember { mutableStateOf<Rect?>(null) }
     // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
     var controlsOnRight by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
@@ -399,7 +396,6 @@ private fun FullPlayerScreenContent(
         onLyricsFullScreenChange(isLyricsFullScreen)
         if (!isLyricsFullScreen) {
             onLyricsControlsVisibilityChange(true)
-            lyricsCoverStartBounds = null
         }
     }
     DisposableEffect(Unit) {
@@ -565,7 +561,7 @@ private fun FullPlayerScreenContent(
         showQueueSheet = false
     }
 
-    BackHandler(enabled = showQueuePage) {
+    BackHandler(enabled = showQueuePage && !isLyricsFullScreen) {
         updateQueuePage(false)
     }
 
@@ -574,6 +570,7 @@ private fun FullPlayerScreenContent(
         state = lyricsBackDismissState
     ) {
         isLyricsFullScreen = false
+        updateQueuePage(false)
     }
 
     BackHandler(enabled = showMoreOptionsSheet) {
@@ -1728,6 +1725,17 @@ private fun FullPlayerScreenContent(
         val shareSongId = currentTrack.mediaId.toLongOrNull()
             ?.takeIf { it > 0 && !songDetailState.isLocalOnly && !podcast.isPodcast }
 
+        val pluginLyricsContent: (@Composable (LyricsPageSlots) -> Unit)? = if (
+            pluginLyricsLayout != null && !pluginLyricsLayout.hostContent && pluginParts != null
+        ) {
+            { slots -> LyricsPagePluginContent(pluginLyricsLayout, pluginParts, isLandscape, slots) }
+        } else {
+            null
+        }
+        // 标准布局：唱片架与纯歌词是同一页里的两种形态；只有插件自定义歌词页才沿用旧覆盖层
+        val useLegacyLyricsOverlay = pluginLyricsContent != null
+
+        if (useLegacyLyricsOverlay) {
         FullPlayerLyricsOverlay(
             visible = isLyricsFullScreen,
             coverage = lyricsCoverage,
@@ -1770,15 +1778,11 @@ private fun FullPlayerScreenContent(
                 isLyricsFullScreen = false
                 onNavigateToPrivateChat(uid)
             },
-            pluginContent = if (pluginLyricsLayout != null && !pluginLyricsLayout.hostContent && pluginParts != null) {
-                { slots -> LyricsPagePluginContent(pluginLyricsLayout, pluginParts, isLandscape, slots) }
-            } else {
-                null
-            },
+            pluginContent = pluginLyricsContent,
             trackId = currentTrack.mediaId,
-            coverStartBounds = lyricsCoverStartBounds,
             modifier = Modifier.backDismissPreview(lyricsBackDismissState, TransformOrigin(0.5f, 1f))
         )
+        }
 
         FullPlayerShareAndPickerOverlays(
             showShareCard = showShareCard,
@@ -1805,10 +1809,10 @@ private fun FullPlayerScreenContent(
             emptyMap()
         }
 
-        // 全屏播放页的播放列表整页：3D cover flow，外观沿用全屏歌词页；停靠态与播放页以外的入口仍走下面的队列弹层
+        // 全屏播放页的播放列表整页：唱片架 ↔ 纯歌词在同一页内做形态切换，共用背景、顶栏、底栏与手势层
         FullPlayerQueueOverlay(
             viewModel = viewModel,
-            visible = showQueuePage,
+            visible = showQueuePage || (isLyricsFullScreen && !useLegacyLyricsOverlay),
             queue = queue,
             currentIndex = currentQueueIndex,
             isPlaying = isPlaying,
@@ -1816,19 +1820,33 @@ private fun FullPlayerScreenContent(
             lyrics = songDetailState.miniLyricLines,
             currentLyricIndex = currentLyricIndex,
             isLyricsLoading = songDetailState.isMiniLyricLoading,
+            fullLyrics = songDetailState.lyrics,
+            isFullLyricsLoading = songDetailState.isLyricsLoading,
+            lyricsMode = isLyricsFullScreen && !useLegacyLyricsOverlay,
+            onToggleLyricsMode = { targetLyrics ->
+                if (useLegacyLyricsOverlay) {
+                    updateQueuePage(false)
+                    isLyricsFullScreen = targetLyrics
+                } else {
+                    isLyricsFullScreen = targetLyrics
+                    updateQueuePage(true)
+                }
+            },
+            title = title,
+            artist = artist,
+            coverUrl = coverUrl,
+            currentPositionProvider = currentPositionProvider,
+            lyricPositionProvider = lyricPositionProvider,
             colors = colors,
             onTogglePlayPause = onTogglePlay,
             controlsOnRight = controlsOnRight,
             onControlsSideChange = { controlsOnRight = it },
-            onToggleLyricsFullScreen = {
-                lyricsCoverStartBounds = queueCoverBounds
+            onDismiss = {
+                isLyricsFullScreen = false
                 updateQueuePage(false)
-                isLyricsFullScreen = true
             },
-            onDismiss = { updateQueuePage(false) },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-            isSidebarFullscreen = isSidebarFullscreen,
-            onCenteredCoverBoundsChange = { queueCoverBounds = it }
+            isSidebarFullscreen = isSidebarFullscreen
         )
 
         FullPlayerSheets(
@@ -2255,16 +2273,25 @@ private fun FullPlayerQueueOverlay(
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isLyricsLoading: Boolean,
+    fullLyrics: List<LyricLine>,
+    isFullLyricsLoading: Boolean,
+    lyricsMode: Boolean,
+    onToggleLyricsMode: (Boolean) -> Unit,
+    title: String,
+    artist: String,
+    coverUrl: String,
+    currentPositionProvider: () -> Long,
+    lyricPositionProvider: () -> Long,
     colors: PlayerBackdropPalette,
     onTogglePlayPause: () -> Unit,
     controlsOnRight: Boolean,
     onControlsSideChange: (Boolean) -> Unit,
-    onToggleLyricsFullScreen: () -> Unit,
     onDismiss: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
-    isSidebarFullscreen: Boolean,
-    onCenteredCoverBoundsChange: ((Rect) -> Unit)? = null
+    isSidebarFullscreen: Boolean
 ) {
+    val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
+    val lyricColors = rememberPluginLyricColors(coverColors)
     FullPlayerQueuePage(
         visible = visible,
         queue = queue,
@@ -2274,6 +2301,19 @@ private fun FullPlayerQueueOverlay(
         lyrics = lyrics,
         currentLyricIndex = currentLyricIndex,
         isLyricsLoading = isLyricsLoading,
+        fullLyrics = fullLyrics,
+        isFullLyricsLoading = isFullLyricsLoading,
+        lyricsMode = lyricsMode,
+        onToggleLyricsMode = onToggleLyricsMode,
+        title = title,
+        artist = artist,
+        coverUrl = coverUrl,
+        highlightColor = lyricColors.unsung ?: colors.textHighlight,
+        sungColor = lyricColors.sung,
+        translationColor = lyricColors.translation,
+        romanizationColor = lyricColors.romanization,
+        currentPositionProvider = currentPositionProvider,
+        lyricPositionProvider = lyricPositionProvider,
         colors = colors,
         onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
         onPlayPrevious = viewModel.playerManager::playPrevious,
@@ -2283,9 +2323,7 @@ private fun FullPlayerQueueOverlay(
         onDismiss = onDismiss,
         controlsOnRight = controlsOnRight,
         onControlsSideChange = onControlsSideChange,
-        onToggleLyricsFullScreen = onToggleLyricsFullScreen,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-        isSidebarFullscreen = isSidebarFullscreen,
-        onCenteredCoverBoundsChange = onCenteredCoverBoundsChange
+        isSidebarFullscreen = isSidebarFullscreen
     )
 }
