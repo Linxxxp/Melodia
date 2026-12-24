@@ -15,7 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,9 +51,13 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val TAG = "CoverBlurBackdrop"
 
@@ -200,108 +204,216 @@ private fun scaledToEdge(bitmap: Bitmap, edge: Int): Bitmap {
 // 以两层不同缩放/转速缓慢漂移，再叠约 18% 暗色 scrim；UiMotion 关闭时漂移停住只留静态背景。
 private const val FLOW_BACKDROP_EDGE = 192
 private const val FLOW_BACKDROP_BLUR_RADIUS_FRACTION = 0.055f
-private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.18f
 // 相位更新间隔：约 30fps 足够表现缓慢漂移，又比每帧刷新省一半重绘
 private const val FLOW_PHASE_TICK_MS = 33L
+// 单帧最多推进这么多毫秒：卡顿/切后台回来时不会一下跳一大段相位
+private const val FLOW_PHASE_MAX_STEP_MS = 96L
 
-private val flowBackdropCache = android.util.LruCache<String, Bitmap>(4)
+// 漂移幅度设计值（两层共用一套区间，靠相位错开而不是靠不同幅度）
+// 位移约屏宽 15–18%、旋转 ±6.5–7.5°、缩放 1.10–1.38、周期 9–12s
+internal const val FLOW_DRIFT_MIN_ROTATION_DEG = 6.5f
+internal const val FLOW_DRIFT_MAX_ROTATION_DEG = 7.5f
+internal const val FLOW_DRIFT_MIN_SCALE = 1.10f
+internal const val FLOW_DRIFT_MAX_SCALE = 1.38f
+internal const val FLOW_DRIFT_MIN_TRANSLATE = 0.15f
+internal const val FLOW_DRIFT_MAX_TRANSLATE = 0.18f
+internal const val FLOW_DRIFT_MIN_PERIOD_MS = 9_000L
+internal const val FLOW_DRIFT_MAX_PERIOD_MS = 12_000L
 
+// 相位累加器：只在播放时由帧时钟推进，暂停原地冻结、恢复从当前相位续跑。
+// 抽成纯逻辑（不依赖 Compose/设备）便于单测断言推进有界、暂停冻结与恢复连续。
+internal class FlowDriftPhase {
+    var phaseMs: Long = 0L
+        private set
+
+    // 返回推进后的相位；deltaMs <= 0 或非播放态调用方不推进，等价于冻结
+    fun advance(deltaMs: Long): Long {
+        if (deltaMs <= 0L) return phaseMs
+        phaseMs += deltaMs.coerceAtMost(FLOW_PHASE_MAX_STEP_MS)
+        return phaseMs
+    }
+}
+
+// 单层在某一相位下的绘制参数（纯函数，绘制期与单测共用同一套幅度约束）
+internal data class FlowDriftFrame(
+    val rotationDeg: Float,
+    val scale: Float,
+    val translationX: Float,
+    val translationY: Float
+)
+
+// 周期与幅度都夹在设计区间内；两层用不同的周期做「错相」，反向层用镜像幅度
+internal fun flowDriftFrame(
+    phaseMs: Long,
+    maxRotationDeg: Float,
+    scaleFrom: Float,
+    scaleTo: Float,
+    translateX: Float,
+    translateY: Float,
+    rotationPeriodMs: Long,
+    scalePeriodMs: Long,
+    translatePeriodX: Long,
+    translatePeriodY: Long
+): FlowDriftFrame {
+    val rotationLimit = maxRotationDeg.coerceIn(FLOW_DRIFT_MIN_ROTATION_DEG, FLOW_DRIFT_MAX_ROTATION_DEG)
+    val scaleLo = scaleFrom.coerceIn(FLOW_DRIFT_MIN_SCALE, FLOW_DRIFT_MAX_SCALE)
+    val scaleHi = scaleTo.coerceIn(scaleLo, FLOW_DRIFT_MAX_SCALE)
+    val tx = translateX.coerceIn(FLOW_DRIFT_MIN_TRANSLATE, FLOW_DRIFT_MAX_TRANSLATE)
+    val ty = translateY.coerceIn(FLOW_DRIFT_MIN_TRANSLATE, FLOW_DRIFT_MAX_TRANSLATE)
+    fun period(value: Long): Long = value.coerceIn(FLOW_DRIFT_MIN_PERIOD_MS, FLOW_DRIFT_MAX_PERIOD_MS)
+    return FlowDriftFrame(
+        rotationDeg = meshPingPong(phaseMs, period(rotationPeriodMs), -rotationLimit, rotationLimit),
+        scale = meshPingPong(phaseMs, period(scalePeriodMs), scaleLo, scaleHi),
+        translationX = meshPingPong(phaseMs, period(translatePeriodX), -tx, tx),
+        translationY = meshPingPong(
+            phaseMs + period(translatePeriodY) / 3L,
+            period(translatePeriodY),
+            -ty,
+            ty
+        )
+    )
+}
+
+// 低频推进间隔：约 15fps，足够表现「缓慢流光」，又比满帧刷新省四分之三重绘
+private const val FLOW_PHASE_STEP_MS = 66L
+// 切歌：封面主色板交叉淡入（约 900ms），过渡期间保持同一推进频率、不加模糊层
+private const val FLOW_PALETTE_CROSSFADE_MS = 900
+// 静态渐变底向外多铺一点：位移时四周不露底色，位移只改 translation 复用同一层缓存
+private const val FLOW_BASE_OVERSCAN = 1.42f
+
+// 轻量流光背景：一层静态渐变底（离屏缓存层，位移只改 translation）+ 两枚径向光斑。
+// 不用每帧 RenderEffect 高斯模糊、不用 AGSL、不做低分辨率离屏节点再全屏放大合成；
+// 相位在「播放中且页面可见」时以约 15fps 推进，暂停/收起/不可见立即停下。
 @Composable
 fun FlowCoverBackdrop(
     coverUrl: String,
     baseColor: Color,
     modifier: Modifier = Modifier,
+    // 封面主色板（占比从高到低）；切歌时与原色板交叉淡入，不闪黑不跳色
+    palette: List<Color> = emptyList(),
+    // 只有「播放中且页面可见」才推进
+    playing: Boolean = true,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
-    val context = LocalContext.current
     val motion = LocalUiMotion.current
-    val canonical = remember(coverUrl) { coverUrl.substringBefore("?param=") }
-    var image by remember { mutableStateOf<ImageBitmap?>(null) }
-    // 相位由帧时钟逐帧累加：不依赖 Animatable / infiniteRepeatable，系统「移除动画」或动画时长缩放为 0
-    // 时仍会推进；只在 Canvas 绘制块里读取，只触发重绘、不触发重组
+    val animate = playing && motion.enabled
+
+    val targetColors = remember(baseColor, palette) { flowBackdropPalette(baseColor, palette) }
+    var currentColors by remember { mutableStateOf(targetColors) }
+    var previousColors by remember { mutableStateOf<List<Color>?>(null) }
+    val crossfade = remember { Animatable(1f) }
+    LaunchedEffect(targetColors) {
+        if (targetColors == currentColors) return@LaunchedEffect
+        previousColors = currentColors
+        currentColors = targetColors
+        crossfade.snapTo(0f)
+        crossfade.animateTo(1f, motion.tween(FLOW_PALETTE_CROSSFADE_MS))
+        previousColors = null
+    }
+
+    // 相位：低频累加，只在图层/绘制块里读取，不触发重组
     val phaseMs = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(motion.enabled) {
-        if (!motion.enabled) return@LaunchedEffect
-        var start = 0L
+    val phase = remember { FlowDriftPhase() }
+    LaunchedEffect(animate) {
+        if (!animate) return@LaunchedEffect
+        var lastMillis = 0L
         while (true) {
-            val now = withFrameNanos { it }
-            if (start == 0L) start = now
-            val elapsed = (now - start) / 1_000_000L
-            if (elapsed - phaseMs.longValue >= FLOW_PHASE_TICK_MS) phaseMs.longValue = elapsed
+            delay(FLOW_PHASE_STEP_MS)
+            val now = withFrameMillis { it }
+            if (lastMillis != 0L) phase.advance(now - lastMillis)
+            lastMillis = now
+            phaseMs.longValue = phase.phaseMs
         }
     }
 
-    LaunchedEffect(canonical) {
-        if (canonical.isBlank()) {
-            image = null
-            return@LaunchedEffect
+    val driftFrame: () -> FlowDriftFrame = remember(animate) {
+        {
+            flowDriftFrame(
+                phaseMs = if (animate) phaseMs.longValue else 0L,
+                maxRotationDeg = FLOW_DRIFT_MIN_ROTATION_DEG,
+                scaleFrom = FLOW_DRIFT_MIN_SCALE,
+                scaleTo = 1.16f,
+                translateX = FLOW_DRIFT_MIN_TRANSLATE,
+                translateY = 0.15f,
+                rotationPeriodMs = 11_000L,
+                scalePeriodMs = 10_000L,
+                translatePeriodX = 9_500L,
+                translatePeriodY = 12_000L
+            )
         }
-        val blurred = withContext(Dispatchers.Default) {
-            flowBackdropCache.get(canonical)?.let { return@withContext it }
-            val source = loadCoverBitmap(context, canonical, 256) ?: return@withContext null
-            preBlurFlowBitmap(source).also { flowBackdropCache.put(canonical, it) }
-        }
-        image = blurred?.asImageBitmap()
     }
 
     Box(modifier) {
-        Canvas(Modifier.matchParentSize()) {
-            drawFlowBackdrop(image, baseColor, motion.enabled, phaseMs.longValue)
+        // 当前渐变色板：静态层，位移只在图层里改 translation，不重新绘制
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    scaleX = FLOW_BASE_OVERSCAN
+                    scaleY = FLOW_BASE_OVERSCAN
+                    val f = driftFrame()
+                    translationX = f.translationX * size.width
+                    translationY = f.translationY * size.height
+                }
+                .background(flowBackdropBrush(currentColors))
+        )
+        previousColors?.let { prev ->
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = FLOW_BASE_OVERSCAN
+                        scaleY = FLOW_BASE_OVERSCAN
+                        alpha = 1f - crossfade.value
+                        val f = driftFrame()
+                        translationX = f.translationX * size.width
+                        translationY = f.translationY * size.height
+                    }
+                    .background(flowBackdropBrush(prev))
+            )
         }
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
+        Canvas(Modifier.matchParentSize()) {
+            drawFlowGlow(baseColor, animate, phaseMs.longValue)
+        }
         content()
     }
 }
 
-// 两层模糊封面 + 两枚缓慢游走的柔光/暗影：即使模糊位图接近单色，流动也能被看出来
-private fun DrawScope.drawFlowBackdrop(
-    image: ImageBitmap?,
-    baseColor: Color,
-    animate: Boolean,
-    phaseMs: Long
-) {
-    if (image != null) {
-        // 底层：自左下向右上游走，幅度小、转速慢，负责边界不露底
-        drawFlowImage(
-            image = image,
-            phaseMs = phaseMs,
-            animate = animate,
-            scale = 1.34f,
-            alpha = 1f,
-            rotationPeriodMs = 19_000L,
-            rotationFrom = -3.4f,
-            rotationTo = 3.4f,
-            translatePeriodX = 15_000L,
-            translatePeriodY = 18_000L,
-            translateFractionX = 0.07f,
-            translateFractionY = 0.055f
+// 主色板：取封面占比最高的两三个主色，缺失时退回底色，保证任何封面都有可用渐变色
+internal fun flowBackdropPalette(base: Color, palette: List<Color>): List<Color> {
+    val picks = palette.filter { it.alpha > 0f }.take(3)
+    return when {
+        picks.size >= 2 -> picks
+        picks.size == 1 -> listOf(picks[0], base)
+        else -> listOf(base)
+    }
+}
+
+private fun flowBackdropBrush(colors: List<Color>): Brush =
+    if (colors.size == 1) {
+        Brush.linearGradient(
+            listOf(colors[0].copy(alpha = 0.72f), colors[0].copy(alpha = 0.40f))
         )
-        // 上层：不同缩放与转速、相位错开并反向游走，两层叠加后位移可感知
-        drawFlowImage(
-            image = image,
-            phaseMs = phaseMs + 5_300L,
-            animate = animate,
-            scale = 1.72f,
-            alpha = 0.62f,
-            rotationPeriodMs = 24_000L,
-            rotationFrom = 5.0f,
-            rotationTo = -5.0f,
-            translatePeriodX = 19_000L,
-            translatePeriodY = 23_000L,
-            translateFractionX = 0.10f,
-            translateFractionY = 0.08f
+    } else {
+        // 主色之间保留足够的明暗/色相差：渐变本身要能看出流动，而不是糊成一块单色
+        Brush.linearGradient(
+            colors.mapIndexed { index, color ->
+                color.copy(alpha = if (index % 2 == 0) 0.66f else 0.44f)
+            }
         )
     }
+
+// 两枚缓慢游走的径向光斑：每帧只画这两个圆，不碰整屏像素
+private fun DrawScope.drawFlowGlow(baseColor: Color, animate: Boolean, phaseMs: Long) {
     val longEdge = maxOf(size.width, size.height)
-    // 三枚缓慢游走的柔光/暗影：即使模糊位图接近单色，这一层也保证唱片架与沉浸都能看到流动
     val lightCenter = Offset(
-        x = if (animate) meshPingPong(phaseMs, 17_000L, 0.02f, 0.98f) * size.width else size.width * 0.30f,
-        y = if (animate) meshPingPong(phaseMs + 6_000L, 21_000L, 0.05f, 0.95f) * size.height else size.height * 0.28f
+        x = if (animate) meshPingPong(phaseMs, 11_000L, 0.08f, 0.92f) * size.width else size.width * 0.30f,
+        y = if (animate) meshPingPong(phaseMs + 4_500L, 12_000L, 0.06f, 0.94f) * size.height else size.height * 0.28f
     )
-    val lightRadius = longEdge * 0.70f
+    val lightRadius = longEdge * 0.62f
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(baseColor.lighten(0.30f).copy(alpha = 0.22f), Color.Transparent),
+            colors = listOf(baseColor.lighten(0.34f).copy(alpha = 0.26f), Color.Transparent),
             center = lightCenter,
             radius = lightRadius
         ),
@@ -309,149 +421,25 @@ private fun DrawScope.drawFlowBackdrop(
         center = lightCenter
     )
     val shadowCenter = Offset(
-        x = if (animate) meshPingPong(phaseMs + 9_000L, 19_000L, 0.96f, 0.04f) * size.width else size.width * 0.74f,
-        y = if (animate) meshPingPong(phaseMs + 2_000L, 24_000L, 0.94f, 0.06f) * size.height else size.height * 0.76f
+        x = if (animate) meshPingPong(phaseMs + 7_000L, 9_500L, 0.94f, 0.06f) * size.width else size.width * 0.74f,
+        y = if (animate) meshPingPong(phaseMs + 2_000L, 12_000L, 0.92f, 0.08f) * size.height else size.height * 0.76f
     )
-    val shadowRadius = longEdge * 0.62f
+    val shadowRadius = longEdge * 0.56f
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(Color.Black.copy(alpha = 0.24f), Color.Transparent),
+            colors = listOf(Color.Black.copy(alpha = 0.20f), Color.Transparent),
             center = shadowCenter,
             radius = shadowRadius
         ),
         radius = shadowRadius,
         center = shadowCenter
     )
-    // 中间色第三枚：与另两枚反向游走，避免观感上像单点手电在动
-    val midCenter = Offset(
-        x = if (animate) meshPingPong(phaseMs + 4_000L, 23_000L, 0.10f, 0.90f) * size.width else size.width * 0.5f,
-        y = if (animate) meshPingPong(phaseMs + 11_000L, 16_000L, 0.85f, 0.15f) * size.height else size.height * 0.55f
-    )
-    val midRadius = longEdge * 0.48f
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(baseColor.copy(alpha = 0.20f), Color.Transparent),
-            center = midCenter,
-            radius = midRadius
-        ),
-        radius = midRadius,
-        center = midCenter
-    )
-}
-
-// 把同一张模糊封面按各自缩放/旋转/平移画满整屏；dst 尺寸恒定，位移与旋转只在变换里体现
-private fun DrawScope.drawFlowImage(
-    image: ImageBitmap,
-    phaseMs: Long,
-    animate: Boolean,
-    scale: Float,
-    alpha: Float,
-    rotationPeriodMs: Long,
-    rotationFrom: Float,
-    rotationTo: Float,
-    translatePeriodX: Long,
-    translatePeriodY: Long,
-    translateFractionX: Float,
-    translateFractionY: Float
-) {
-    val rotation = if (animate) meshPingPong(phaseMs, rotationPeriodMs, rotationFrom, rotationTo) else 0f
-    val dx = if (animate) meshPingPong(phaseMs, translatePeriodX, -translateFractionX, translateFractionX) else 0f
-    val dy = if (animate) meshPingPong(phaseMs, translatePeriodY, -translateFractionY, translateFractionY) else 0f
-    val width = size.width.roundToInt().coerceAtLeast(1)
-    val height = size.height.roundToInt().coerceAtLeast(1)
-    withTransform({
-        translate(left = size.width / 2f + dx * size.width, top = size.height / 2f + dy * size.height)
-        rotate(degrees = rotation, pivot = Offset.Zero)
-        scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
-    }) {
-        drawImage(
-            image = image,
-            dstOffset = IntOffset(-width / 2, -height / 2),
-            dstSize = IntSize(width, height),
-            alpha = alpha
-        )
-    }
 }
 
 private fun Color.lighten(amount: Float): Color = lerp(this, Color.White, amount)
 
 // 低分辨率预模糊：先缩到 192 边长，再做 2 次盒式模糊近似高斯；半径按边长 5.5% 取，铺满屏即约屏宽的 5.5%
 // 保留一点色彩起伏，纯色化后漂移会看不出来
-private fun preBlurFlowBitmap(source: Bitmap): Bitmap {
-    val edge = FLOW_BACKDROP_EDGE
-    val scaled = Bitmap.createScaledBitmap(source, edge, edge, true)
-    val width = scaled.width
-    val height = scaled.height
-    val pixels = IntArray(width * height)
-    scaled.getPixels(pixels, 0, width, 0, 0, width, height)
-    val temp = IntArray(width * height)
-    val radius = (edge * FLOW_BACKDROP_BLUR_RADIUS_FRACTION).roundToInt().coerceAtLeast(1)
-    repeat(2) {
-        boxBlurHorizontal(pixels, temp, width, height, radius)
-        boxBlurVertical(temp, pixels, width, height, radius)
-    }
-    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-}
-
-private fun boxBlurHorizontal(src: IntArray, dst: IntArray, width: Int, height: Int, radius: Int) {
-    val div = radius * 2 + 1
-    for (y in 0 until height) {
-        val row = y * width
-        var sumA = 0
-        var sumR = 0
-        var sumG = 0
-        var sumB = 0
-        for (i in -radius..radius) {
-            val c = src[row + i.coerceIn(0, width - 1)]
-            sumA += c ushr 24 and 0xFF
-            sumR += c ushr 16 and 0xFF
-            sumG += c ushr 8 and 0xFF
-            sumB += c and 0xFF
-        }
-        for (x in 0 until width) {
-            dst[row + x] = ((sumA / div) shl 24) or
-                ((sumR / div) shl 16) or
-                ((sumG / div) shl 8) or
-                (sumB / div)
-            val outColor = src[row + (x - radius).coerceIn(0, width - 1)]
-            val inColor = src[row + (x + radius + 1).coerceIn(0, width - 1)]
-            sumA += (inColor ushr 24 and 0xFF) - (outColor ushr 24 and 0xFF)
-            sumR += (inColor ushr 16 and 0xFF) - (outColor ushr 16 and 0xFF)
-            sumG += (inColor ushr 8 and 0xFF) - (outColor ushr 8 and 0xFF)
-            sumB += (inColor and 0xFF) - (outColor and 0xFF)
-        }
-    }
-}
-
-private fun boxBlurVertical(src: IntArray, dst: IntArray, width: Int, height: Int, radius: Int) {
-    val div = radius * 2 + 1
-    for (x in 0 until width) {
-        var sumA = 0
-        var sumR = 0
-        var sumG = 0
-        var sumB = 0
-        for (i in -radius..radius) {
-            val c = src[i.coerceIn(0, height - 1) * width + x]
-            sumA += c ushr 24 and 0xFF
-            sumR += c ushr 16 and 0xFF
-            sumG += c ushr 8 and 0xFF
-            sumB += c and 0xFF
-        }
-        for (y in 0 until height) {
-            dst[y * width + x] = ((sumA / div) shl 24) or
-                ((sumR / div) shl 16) or
-                ((sumG / div) shl 8) or
-                (sumB / div)
-            val outColor = src[(y - radius).coerceIn(0, height - 1) * width + x]
-            val inColor = src[(y + radius + 1).coerceIn(0, height - 1) * width + x]
-            sumA += (inColor ushr 24 and 0xFF) - (outColor ushr 24 and 0xFF)
-            sumR += (inColor ushr 16 and 0xFF) - (outColor ushr 16 and 0xFF)
-            sumG += (inColor ushr 8 and 0xFF) - (outColor ushr 8 and 0xFF)
-            sumB += (inColor and 0xFF) - (outColor and 0xFF)
-        }
-    }
-}
-
 // 画布 state.cover：长边 128px 的 JPEG data URI
 class CanvasCoverImage(val src: String, val width: Int, val height: Int)
 

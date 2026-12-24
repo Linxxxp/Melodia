@@ -382,7 +382,9 @@ internal fun PlayQueueCoverFlow(
             val pageProvider = { page }
             val labelAlphaProvider: (Float) -> Float = { distance ->
                 val centered = if (distance < 0.5f) 1f else 0f
-                val browsingAlpha = labelAlpha.value *
+                // 相邻卡的歌名会在重叠区压到中心卡下面：按重叠程度淡出，中心卡信息始终最清晰
+                val overlapFade = ((distance - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                val browsingAlpha = labelAlpha.value * overlapFade *
                     (COVER_FLOW_LABEL_MAX_DISTANCE - distance).coerceIn(0f, 1f)
                 maxOf(centered, browsingAlpha)
             }

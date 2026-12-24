@@ -8,8 +8,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -19,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -356,6 +360,7 @@ fun FullPlayerSourceBar(
 // 按钮 1 = 普通 ⇄ 沉浸态：普通页进入沉浸（回到上次停留的形态），唱片架/沉浸歌词里回普通播放页；
 //          没有沉浸入口的承载（手机全屏歌词页等）保持原来的向下收起。
 // 按钮 2 = 展开 / 收起：侧边 ↔ 全屏方向切换，箭头随停靠/全屏与面板实际停靠侧变化。
+// circular = true 时（唱片架/沉浸）每个按钮加半透明圆形底，普通播放页保持原样式不加底。
 @Composable
 fun FullPlayerCollapseButtons(
     onClose: () -> Unit,
@@ -365,17 +370,23 @@ fun FullPlayerCollapseButtons(
     onOpenQueue: (() -> Unit)? = null,
     // 当前处于沉浸态（唱片架或沉浸歌词）
     inImmersive: Boolean = false,
-    onExitImmersive: (() -> Unit)? = null
+    onExitImmersive: (() -> Unit)? = null,
+    circular: Boolean = false
 ) {
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
     val coreStrings = S.player.core
+    // 颜色在组合期取一次：MelodiaColors 的取色是 @Composable getter，不能进非组合 lambda
+    val iconTint = MelodiaColors.TextPrimary
+    // 圆形底交给 MelodiaIconButton 自己画（它固定 40dp 且内容居中），调用点只保留视觉偏移
+    val circleFill = if (circular) iconTint.copy(alpha = 0.08f) else Color.Transparent
+    val buttonModifier = Modifier
+        .offset(x = (-FullPlayerCollapseButtonOffset))
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (inImmersive) {
             MelodiaIconButton(
                 onClick = onExitImmersive ?: onClose,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill
             ) {
                 Icon(
                     MelodiaIcons.MusicNote,
@@ -387,9 +398,8 @@ fun FullPlayerCollapseButtons(
         } else if (onOpenQueue != null) {
             MelodiaIconButton(
                 onClick = onOpenQueue,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill
             ) {
                 Icon(
                     MelodiaIcons.Queue,
@@ -401,9 +411,8 @@ fun FullPlayerCollapseButtons(
         } else {
             MelodiaIconButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill
             ) {
                 Icon(
                     MelodiaIcons.ChevronDown,
@@ -424,9 +433,8 @@ fun FullPlayerCollapseButtons(
             }
             MelodiaIconButton(
                 onClick = onToggleSidebarFullscreen,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill
             ) {
                 Icon(
                     arrow,

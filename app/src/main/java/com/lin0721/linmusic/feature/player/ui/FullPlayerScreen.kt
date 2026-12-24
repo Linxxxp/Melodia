@@ -387,6 +387,8 @@ private fun FullPlayerScreenContent(
     // 播放列表整页（3D cover flow 唱片架）：手机全屏用内部状态；
     // 侧边停靠面板由外部传入持久化状态，保证从迷你条重新拉起时恢复上次停留的模式
     var localShowQueuePage by remember { mutableStateOf(false) }
+    // 沉浸态自己的侧边/全屏状态：与普通播放页的面板全屏标志分开，互不影响
+    var immersiveFullscreen by remember { mutableStateOf(false) }
     val controlledQueuePage = queuePageOpen
     val showQueuePage = controlledQueuePage ?: localShowQueuePage
     val updateQueuePage: (Boolean) -> Unit = { open ->
@@ -874,8 +876,7 @@ private fun FullPlayerScreenContent(
     // 宿主横屏：左列（停靠竖排那一套）常驻，右侧歌词栏宽度随面板铺开增长，停靠态为 0。
     // 侧栏 ↔ 全屏因此只剩一个宽度动画，没有两套左列并存的过渡帧
     val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
-    // 左上角按钮始终打开唱片架整页；底部列表按钮保持旧行为：停靠态走队列弹窗，全屏态走唱片架整页
-    val isFullscreenPlayerPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
+    // 左上角按钮始终打开唱片架整页；底部队列按钮保持旧行为：直接弹原来的队列弹窗，不切唱片架整页
     // 从普通播放页打开唱片架时递增：新页面首帧即显示顶栏/底栏并重置 5 秒静置计时
     var queueFormResetKey by remember { mutableIntStateOf(0) }
     val openQueuePage: () -> Unit = {
@@ -883,13 +884,7 @@ private fun FullPlayerScreenContent(
         queueFormResetKey++
         updateQueuePage(true)
     }
-    val openQueue: () -> Unit = {
-        if (isFullscreenPlayerPage) {
-            openQueuePage()
-        } else {
-            showQueueSheet = true
-        }
-    }
+    val openQueue: () -> Unit = { showQueueSheet = true }
     // 普通播放页的小歌词点击：与唱片架/沉浸共用同一套形态切换状态，直接进入沉浸（纯歌词）
     val openImmersiveLyrics: () -> Unit = {
         onQueueControlsVisibleChange(true)
@@ -1656,7 +1651,7 @@ private fun FullPlayerScreenContent(
                         previousKey = previousQueueItem?.songId?.toString(),
                         nextKey = nextQueueItem?.songId?.toString(),
                         contentScale = ContentScale.Crop,
-                        shape = RoundedCornerShape(RadiusCompact),
+                        shape = RoundedCornerShape(CoverFlowCorner),
                         elevation = PlayerColumnMetrics.CoverElevation,
                         contentPadding = coverPadding,
                         modifier = coverModifier,
@@ -1919,6 +1914,8 @@ private fun FullPlayerScreenContent(
             onControlsSideChange = { controlsOnRight = it },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
+            isImmersiveFullscreen = immersiveFullscreen,
+            onToggleImmersiveFullscreen = { immersiveFullscreen = !immersiveFullscreen },
             onClosePlayer = onClose,
             onExitImmersive = exitImmersive,
             onSetLyricsFullScreen = { setLyricsFullScreen(it) },
@@ -1927,7 +1924,6 @@ private fun FullPlayerScreenContent(
             onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
             queueControlsVisible = queueTopBarVisible,
             queueResetKey = queueFormResetKey,
-            dragOffsetProvider = { offsetY },
             modifier = Modifier.align(Alignment.TopStart)
         )
 
@@ -2251,6 +2247,8 @@ private fun FullPlayerQueueFormHost(
     onControlsSideChange: (Boolean) -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
+    isImmersiveFullscreen: Boolean,
+    onToggleImmersiveFullscreen: () -> Unit,
     onClosePlayer: () -> Unit,
     onExitImmersive: () -> Unit,
     onSetLyricsFullScreen: (Boolean) -> Unit,
@@ -2259,7 +2257,6 @@ private fun FullPlayerQueueFormHost(
     onQueueTopBarVisibleChange: (Boolean) -> Unit,
     queueControlsVisible: Boolean = true,
     queueResetKey: Int = 0,
-    dragOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     FullPlayerQueueOverlay(
@@ -2296,11 +2293,11 @@ private fun FullPlayerQueueFormHost(
         onDismiss = onExitImmersive,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
+        isImmersiveFullscreen = isImmersiveFullscreen,
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
         barVisible = queueControlsVisible,
         onBarVisibleChange = onQueueTopBarVisibleChange,
-        visibilityResetKey = queueResetKey,
-        dragOffsetProvider = dragOffsetProvider
+        visibilityResetKey = queueResetKey
     )
     val closeQueueForm = {
         onExitImmersive()
@@ -2314,14 +2311,17 @@ private fun FullPlayerQueueFormHost(
         queueFormVisible = queueFormVisible,
         onClosePlayer = onClosePlayer,
         onExitImmersive = closeQueueForm,
-        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-        isSidebarFullscreen = isSidebarFullscreen,
+        onToggleSidebarFullscreen = if (queueFormVisible) onToggleImmersiveFullscreen else onToggleSidebarFullscreen,
+        isSidebarFullscreen = if (queueFormVisible) isImmersiveFullscreen else isSidebarFullscreen,
+        isImmersiveFullscreen = isImmersiveFullscreen,
+        onToggleImmersiveFullscreen = onToggleImmersiveFullscreen,
         onOpenQueuePage = onOpenQueuePage,
         modifier = modifier
     )
 }
 
-// 与播放页同级常驻的共用左上角按钮：位置按停靠页实际落点（状态栏 inset + 16dp，左侧 4dp gutter + 24dp）
+// 与播放页同级常驻的共用左上角按钮：位置按停靠页实际落点（状态栏 inset + 16dp，左侧 4dp gutter + 24dp）；
+// 唱片架/沉浸态改用与底栏控制条同一水平锚点（40dp，扣掉按钮自身 -4dp 视觉偏移），并加半透明圆形底
 @Composable
 private fun FullPlayerSharedTopBar(
     visible: Boolean,
@@ -2330,6 +2330,8 @@ private fun FullPlayerSharedTopBar(
     onExitImmersive: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
+    isImmersiveFullscreen: Boolean,
+    onToggleImmersiveFullscreen: () -> Unit,
     onOpenQueuePage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2340,7 +2342,13 @@ private fun FullPlayerSharedTopBar(
         exit = fadeOut(animationSpec = motion.tween(durationMillis = 200)),
         modifier = modifier
             .padding(top = melodiaStatusBarTopPadding() + FullPlayerTopBarTopInset)
-            .padding(start = FullPlayerTopBarHorizontalInset + PlayerColumnMetrics.ColumnOuterGutter)
+            .padding(
+                start = if (queueFormVisible) {
+                    QueueTopBarStartInset + FullPlayerCollapseButtonOffset
+                } else {
+                    FullPlayerTopBarHorizontalInset + PlayerColumnMetrics.ColumnOuterGutter
+                }
+            )
     ) {
         FullPlayerCollapseButtons(
             onClose = onClosePlayer,
@@ -2348,7 +2356,8 @@ private fun FullPlayerSharedTopBar(
             isSidebarFullscreen = isSidebarFullscreen,
             onOpenQueue = if (queueFormVisible) null else onOpenQueuePage,
             inImmersive = queueFormVisible,
-            onExitImmersive = onExitImmersive
+            onExitImmersive = onExitImmersive,
+            circular = queueFormVisible
         )
     }
 }
@@ -2380,11 +2389,11 @@ private fun FullPlayerQueueOverlay(
     onDismiss: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
+    isImmersiveFullscreen: Boolean,
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
-    visibilityResetKey: Int = 0,
-    dragOffsetProvider: () -> Float = { 0f }
+    visibilityResetKey: Int = 0
 ) {
     val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
     val lyricColors = rememberPluginLyricColors(coverColors)
@@ -2421,11 +2430,11 @@ private fun FullPlayerQueueOverlay(
         onControlsSideChange = onControlsSideChange,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
+        isImmersiveFullscreen = isImmersiveFullscreen,
         onTopBarVisibleChange = onTopBarVisibleChange,
         barVisible = barVisible,
         onBarVisibleChange = onBarVisibleChange,
-        visibilityResetKey = visibilityResetKey,
-        dragOffsetProvider = dragOffsetProvider
+        visibilityResetKey = visibilityResetKey
     )
 }
 
