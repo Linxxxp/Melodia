@@ -193,6 +193,8 @@ internal fun PlayQueueCoverFlow(
     centerBounds: CoverFlowCenterBounds? = null,
     // 过渡期间居中卡片的透明度（0 与浮动封面同帧交接，避免旧封面残留/闪帧）
     centerCardAlphaProvider: (() -> Float)? = null,
+    // 过渡期间居中卡片倒影/信息条的淡入淡出（与形态进度同一条通道）
+    centerRevealAlphaProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier
 ) {
     val size = queue.size
@@ -583,6 +585,7 @@ internal fun PlayQueueCoverFlow(
                             edgeFadeEnd = edgeFadeEnd,
                             labelAlpha = labelAlphaProvider,
                             centerCardAlphaProvider = centerCardAlphaProvider,
+                            centerRevealAlphaProvider = centerRevealAlphaProvider,
                             modifier = Modifier.offset(x = centeredLeft, y = cardTop)
                         )
                     }
@@ -610,6 +613,7 @@ private fun CoverFlowCard(
     edgeFadeEnd: Float,
     labelAlpha: (Float) -> Float,
     centerCardAlphaProvider: (() -> Float)?,
+    centerRevealAlphaProvider: (() -> Float)?,
     modifier: Modifier = Modifier
 ) {
     val coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
@@ -625,16 +629,28 @@ private fun CoverFlowCard(
     )
     // 位移/旋转/缩放/透明度全部在绘制期按 page 现算：拖动时这里不重组，只重画图层
     val distanceProvider = { abs(slot - pageProvider()) }
-    // 形态切换过渡期间，居中卡片与浮动封面在同一帧交接：居中卡片立即让位，避免旧封面残留闪帧
+    // 形态切换过渡期间，居中封面与浮动封面在同一帧交接：封面立即让位，避免旧封面残留闪帧
     val centerSuppress: () -> Float = {
         if (slot == pageProvider().roundToInt()) centerCardAlphaProvider?.invoke() ?: 1f else 1f
     }
+    // 居中卡片的倒影/信息条随形态进度淡入淡出（同一条进度，不额外开动画通道）
+    val centerReveal: () -> Float = {
+        if (slot == pageProvider().roundToInt()) centerRevealAlphaProvider?.invoke() ?: 1f else 1f
+    }
+    val reflectionRatio = COVER_FLOW_REFLECTION_RATIO
+    val cardHeight = coverSize * COVER_FLOW_CARD_HEIGHT_RATIO
+    val coverPivotYFraction = 0.7f
+    val reflectionPivotYFraction = (0.7f - 1f) / reflectionRatio
 
-    Box(modifier = modifier.width(coverSize)) {
-        // 封面与倒影一起成层做 3D 变换：圆角裁剪在各自子层内完成，旋转后不会露出直角
-        Column(
+    Box(
+        modifier = modifier
+            .width(coverSize)
+            .height(cardHeight)
+    ) {
+        // 封面层：3D 变换支点钉在「封面 + 倒影」中心（相对封面本地高度 0.7）
+        Box(
             modifier = Modifier
-                .width(coverSize)
+                .size(coverSize)
                 .graphicsLayer {
                     val delta = slot - pageProvider()
                     val distance = abs(delta)
@@ -649,49 +665,60 @@ private fun CoverFlowCard(
                     scaleY = scale * playbackScale * handoffScale(distance) * pressScale
                     cameraDistance = coverSize.value * this@graphicsLayer.density *
                         COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT
-                    transformOrigin = TransformOrigin(0.5f, cardCenterPx / size.height.coerceAtLeast(1f))
+                    transformOrigin = TransformOrigin(0.5f, coverPivotYFraction)
                     alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
                         handoffAlpha(distance) * centerSuppress()
                 }
+                .clip(shape)
+                .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
         ) {
-            Box(
+            AntiFlickerCoverImage(url = coverUrl, modifier = Modifier.fillMaxSize())
+        }
+        // 低开销倒影：复用同一张已缓存的封面位图，整张镜像后只露出封面底部的一段，
+        // 圆角遮罩与封面一致；用 DstIn 蒙版做真正的透明度渐隐（顶部就很淡、向下几乎消失）。
+        // 与封面共用同一组 3D 变换参数（支点换算成倒影层本地坐标），透明度独立以便随形态进度淡入
+        Box(
+            modifier = Modifier
+                .offset(y = coverSize)
+                .fillMaxWidth()
+                .height(coverSize * reflectionRatio)
+                .graphicsLayer {
+                    val delta = slot - pageProvider()
+                    val distance = abs(delta)
+                    val offsetDp = coverFlowOffsetDp(delta, coverSize.value)
+                    val scale = coverFlowScale(distance)
+
+                    translationX = offsetDp * this@graphicsLayer.density
+                    rotationY = coverFlowRotationDeg(delta)
+                    scaleX = scale * playbackScale * handoffScale(distance) * pressScale
+                    scaleY = scale * playbackScale * handoffScale(distance) * pressScale
+                    cameraDistance = coverSize.value * this@graphicsLayer.density *
+                        COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT
+                    transformOrigin = TransformOrigin(0.5f, reflectionPivotYFraction)
+                    alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
+                        handoffAlpha(distance) * centerReveal()
+                    this.shape = shape
+                    clip = true
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
+                }
+        ) {
+            AntiFlickerCoverImage(
+                url = coverUrl,
                 modifier = Modifier
-                    .size(coverSize)
-                    .clip(shape)
-                    .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
-            ) {
-                AntiFlickerCoverImage(url = coverUrl, modifier = Modifier.fillMaxSize())
-            }
-            // 低开销倒影：复用同一张已缓存的封面位图，整张镜像后只露出封面底部的一段，
-            // 圆角遮罩与封面一致；用 DstIn 蒙版做真正的透明度渐隐（顶部就很淡、向下几乎消失）
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(coverSize * COVER_FLOW_REFLECTION_RATIO)
-                    .graphicsLayer {
-                        this.shape = shape
-                        clip = true
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
-                    }
-            ) {
-                AntiFlickerCoverImage(
-                    url = coverUrl,
-                    modifier = Modifier
-                        .requiredSize(coverSize)
-                        .graphicsLayer { scaleY = -1f }
-                )
-            }
+                    .requiredSize(coverSize)
+                    .graphicsLayer { scaleY = -1f }
+            )
         }
         // 信息条在封面下方倒影的中段：比贴底远、比原先压在封面边缘松；只跟随水平位移/缩放/透明度，
         // 不参与 rotationY，侧后方的文字因此始终正向直立、可读
         CoverFlowCardLabel(
             item = item,
             isCurrent = isCurrent,
-            alpha = { labelAlpha(distanceProvider()) * centerSuppress() },
+            alpha = { labelAlpha(distanceProvider()) * centerReveal() },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = coverSize * 1.2f - CoverFlowLabelUpShift)
@@ -705,7 +732,7 @@ private fun CoverFlowCard(
                     scaleX = scale * playbackScale
                     scaleY = scale * playbackScale
                     alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
-                        handoffAlpha(distance) * centerSuppress()
+                        handoffAlpha(distance) * centerReveal()
                 }
         )
     }

@@ -163,8 +163,13 @@ internal fun FullPlayerQueuePage(
     // 顶栏与底栏独立计时：与唱片架静置回中同从最后一次触摸起算，互不阻塞
     val barInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     var floatingBarVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(visible) {
+    // 暂停时左上角按钮组与底栏控制组保持可见，不参与自动隐藏计时；恢复播放后重新开始计时
+    LaunchedEffect(visible, isPlaying) {
         if (!visible) return@LaunchedEffect
+        if (!isPlaying) {
+            floatingBarVisible = true
+            return@LaunchedEffect
+        }
         while (true) {
             floatingBarVisible = true
             val touched = withTimeoutOrNull(QueuePageIdleHideMs) { barInteractionChannel.receive() }
@@ -174,6 +179,8 @@ internal fun FullPlayerQueuePage(
             }
         }
     }
+    // 暂停态按钮组常显，不依赖计时状态
+    val showFloatingBar = floatingBarVisible || !isPlaying
 
     // 形态切换进度：0 = 唱片架，1 = 纯歌词。只由这里驱动，绘制期读取，不逐帧重组
     val morph = remember { Animatable(if (lyricsMode) 1f else 0f) }
@@ -328,6 +335,10 @@ internal fun FullPlayerQueuePage(
                                     centerCardAlphaProvider = {
                                         if (morph.value > 0.001f) 0f else 1f
                                     },
+                                    // 倒影/信息条随同一条形态进度淡出/淡入，不做额外动画通道
+                                    centerRevealAlphaProvider = {
+                                        (1f - morph.value).coerceIn(0f, 1f)
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
@@ -421,7 +432,7 @@ internal fun FullPlayerQueuePage(
 
                     // 顶栏：两种形态共用；静置 7 秒淡出、触摸淡入；退出全屏统一用向下收起图标
                     AnimatedVisibility(
-                        visible = floatingBarVisible,
+                        visible = showFloatingBar,
                         enter = fadeIn(uiTween(150)) + slideInVertically(uiTween(150)) { -it / 4 },
                         exit = fadeOut(uiTween(180)) + slideOutVertically(uiTween(180)) { -it / 4 },
                         modifier = Modifier.align(Alignment.TopStart)
@@ -456,7 +467,7 @@ internal fun FullPlayerQueuePage(
                             onTogglePlayPause = onTogglePlayPause,
                             onPlayNext = onPlayNext,
                             onCyclePlayMode = onCyclePlayMode,
-                            visible = floatingBarVisible
+                            visible = showFloatingBar
                         )
                     }
                 }
