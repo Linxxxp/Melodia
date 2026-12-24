@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.core.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +30,7 @@ fun MelodiaIconButton(
     style: PressStyle = MelodiaPress.Icon,
     // 圆底必须由本组件画：调用点的 modifier 排在缩放层外侧，在那里加 background 底色不会跟着缩
     containerColor: Color = Color.Transparent,
+    containerBorderColor: Color = Color.Transparent,
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -43,7 +45,8 @@ fun MelodiaIconButton(
                 onLongClick = onLongClick,
                 onClick = onClick
             )
-            .background(containerColor),
+            .background(containerColor, CircleShape)
+            .border(0.5.dp, containerBorderColor, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         val contentColor = LocalContentColor.current

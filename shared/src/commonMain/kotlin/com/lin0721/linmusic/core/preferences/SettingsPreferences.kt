@@ -146,6 +146,8 @@ class SettingsPreferences(
         private val KEY_SIDE_PLAYER_POSITION = stringPreferencesKey("side_player_position")
         // 侧边播放页上次停留的是唱片架（3D cover flow）页，默认 false（普通播放页）
         private val KEY_SIDE_PLAYER_SHELF_OPEN = booleanPreferencesKey("side_player_shelf_open")
+        // 沉浸页上次停留的形态：false = 唱片架，true = 沉浸歌词；与普通播放页的歌词全屏标志互不影响
+        private val KEY_IMMERSIVE_LYRICS_MODE = booleanPreferencesKey("immersive_lyrics_mode")
         // 平板全局沉浸，默认 false
         private val KEY_TABLET_IMMERSIVE_MODE = booleanPreferencesKey("tablet_immersive_mode")
         // 平板双卡片延伸至手势条，默认 false
@@ -802,6 +804,17 @@ class SettingsPreferences(
     suspend fun saveSidePlayerShelfOpen(open: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_SIDE_PLAYER_SHELF_OPEN] = open
+        }
+    }
+
+    // 沉浸页上次停留的形态（唱片架 / 沉浸歌词）：只记沉浸页自己，不再借用普通播放页的歌词全屏标志
+    val immersiveLyricsMode: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_IMMERSIVE_LYRICS_MODE] ?: false
+    }
+
+    suspend fun saveImmersiveLyricsMode(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_IMMERSIVE_LYRICS_MODE] = enabled
         }
     }
 

@@ -382,7 +382,9 @@ internal fun PlayQueueCoverFlow(
             val pageProvider = { page }
             val labelAlphaProvider: (Float) -> Float = { distance ->
                 val centered = if (distance < 0.5f) 1f else 0f
-                val browsingAlpha = labelAlpha.value *
+                // 相邻卡的歌名会在重叠区压到中心卡下面：按重叠程度淡出，中心卡信息始终最清晰
+                val overlapFade = ((distance - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                val browsingAlpha = labelAlpha.value * overlapFade *
                     (COVER_FLOW_LABEL_MAX_DISTANCE - distance).coerceIn(0f, 1f)
                 maxOf(centered, browsingAlpha)
             }
@@ -728,15 +730,14 @@ private fun CoverFlowCard(
                     .graphicsLayer { scaleY = -1f }
             )
         }
-        // 信息条在封面下方倒影的中段：比贴底远、比原先压在封面边缘松；只跟随水平位移/缩放/透明度，
-        // 不参与 rotationY，侧后方的文字因此始终正向直立、可读
+        // 信息条：中心卡压到卡片最底部并居中；后方卡片的信息整体抬高错开（保留与封面本体的安全间距），
+        // 只跟随水平位移/缩放/透明度，不参与 rotationY，侧后方的文字始终正向直立、可读
         CoverFlowCardLabel(
             item = item,
             isCurrent = isCurrent,
             alpha = { labelAlpha(distanceProvider()) * centerReveal() },
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = coverSize * 1.2f - CoverFlowLabelUpShift)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .graphicsLayer {
                     val delta = slot - pageProvider()
@@ -744,8 +745,11 @@ private fun CoverFlowCard(
                     val offsetDp = coverFlowOffsetDp(delta, coverSize.value)
                     val scale = coverFlowScale(distance)
                     translationX = offsetDp * this@graphicsLayer.density
+                    // 越靠后的卡片信息抬高一点，与中心卡底部信息错开
+                    translationY = -16.dp.toPx() * minOf(distance, 1f)
                     scaleX = scale * playbackScale
                     scaleY = scale * playbackScale
+                    // 相邻卡信息按重叠程度淡出已由 labelAlphaProvider 统一处理，这里只跟随卡片本身
                     alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
                         handoffAlpha(distance) * centerReveal()
                 }
@@ -808,10 +812,11 @@ private fun CoverFlowCardLabel(
     alpha: () -> Float,
     modifier: Modifier = Modifier
 ) {
+    // 不做任何底衬（保持干净）：对比度交给下方流光渐变背景，靠相邻卡信息按重叠程度淡出避免压字
     Column(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha() }
-            .padding(top = 11.dp, start = 6.dp, end = 6.dp),
+            .padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 歌名始终按卡片中线居中；当前曲目红点只是画在文本左侧的独立装饰，不参与宽度计算

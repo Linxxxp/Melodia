@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -43,7 +44,6 @@ import com.lin0721.linmusic.core.ui.components.SwipeToSkipCover
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
-import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.feature.listentogether.ui.ListenTogetherTitleLabel
 import com.lin0721.linmusic.feature.listentogether.ui.ListenTogetherViewModel
@@ -59,14 +59,14 @@ import com.lin0721.linmusic.core.ui.icons.Queue
 import com.lin0721.linmusic.core.ui.icons.Sidebar
 
 // 播放容器内所有形态（侧边/全屏播放页、唱片架/纯歌词）共用的左上角按钮度量：
-// 位置 = 状态栏 inset + 顶部 16dp，左侧留白 = 停靠列 gutter(4dp) + 24dp - 按钮自身 -4dp 视觉偏移 = 24dp
+// 按钮与底栏控制条一致为 40dp 圆形半透明按钮，左侧落点与底栏同一 40dp 锚点
 internal val FullPlayerTopBarTopInset = MelodiaSpacing.md
 internal val FullPlayerTopBarHorizontalInset = MelodiaSpacing.lg
-internal val FullPlayerTopBarButtonSize = 32.dp
+internal val FullPlayerTopBarButtonSize = 40.dp
 internal val FullPlayerCollapseButtonGap = 4.dp
 internal val FullPlayerCollapseButtonOffset = 4.dp
 internal val FullPlayerCollapseButtonsWidth = FullPlayerTopBarButtonSize * 2 + FullPlayerCollapseButtonGap
-// 带动画的按钮组在 Row 里的布局宽度（两个按钮：32+4+32；单按钮：32）
+// 带动画的按钮组在 Row 里的布局宽度（两个按钮：40+4+40；单按钮：40）
 internal fun fullPlayerCollapseButtonsLayoutWidth(hasSidebarToggle: Boolean): Dp =
     if (hasSidebarToggle) FullPlayerCollapseButtonsWidth else FullPlayerTopBarButtonSize
 
@@ -210,8 +210,10 @@ fun FullPlayerCoverArt(
                             }
                             .graphicsLayer {
                                 val p = dynamicCoverProgressProvider().coerceIn(0f, 1f)
+                                // 唱片架/沉浸页显示期间由共享封面接管，普通页封面隐藏，保证全程只有一张封面
+                                val hiddenByQueue = coverBoundsHolder?.hidden == true
                                 if (p <= 0f) {
-                                    alpha = 1f
+                                    alpha = if (hiddenByQueue) 0f else 1f
                                     scaleX = 1f
                                     scaleY = 1f
                                     translationX = 0f
@@ -241,8 +243,10 @@ fun FullPlayerCoverArt(
                                     translationX = (vpWidth / 2f - coverCenterX) * p
                                     translationY = (targetCenterY - coverCenterY) * p
                                 }
-                                // 进度后半段淡出露出下方全屏 MV 视频
-                                alpha = (1f - ((p - 0.5f) / 0.5f)).coerceIn(0f, 1f)
+                                // 进度后半段淡出露出下方全屏 MV 视频；队列页接管期间整体隐藏
+                                alpha = if (hiddenByQueue) 0f else {
+                                    (1f - ((p - 0.5f) / 0.5f)).coerceIn(0f, 1f)
+                                }
                             }
                     ) {
                         SwipeToSkipCover(
@@ -292,6 +296,8 @@ fun FullPlayerCoverArt(
 // 只写普通引用、不触发重组；读取方在过渡开始那一刻取一次快照。
 internal class PlayerCoverBoundsHolder {
     var bounds: Rect? = null
+    // 队列/沉浸页接管封面过渡期间隐藏普通页封面，避免过渡途中出现两张封面
+    var hidden: Boolean by mutableStateOf(false)
 }
 
 internal val LocalPlayerCoverBounds =
@@ -327,7 +333,10 @@ fun FullPlayerSourceBar(
             playContext = playContext,
             podcastRadioName = podcastRadioName,
             onPlaylistClick = onPlaylistClick,
-            modifier = Modifier.weight(1f)
+            // 左右各让出一点内边距：播放来源文案不与两角的按钮贴边/压字
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = MelodiaSpacing.sm)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onFullscreenLyricsClick != null) {
@@ -356,6 +365,7 @@ fun FullPlayerSourceBar(
 // 按钮 1 = 普通 ⇄ 沉浸态：普通页进入沉浸（回到上次停留的形态），唱片架/沉浸歌词里回普通播放页；
 //          没有沉浸入口的承载（手机全屏歌词页等）保持原来的向下收起。
 // 按钮 2 = 展开 / 收起：侧边 ↔ 全屏方向切换，箭头随停靠/全屏与面板实际停靠侧变化。
+// circular = true 时（唱片架/沉浸）每个按钮加半透明圆形底，普通播放页保持原样式不加底。
 @Composable
 fun FullPlayerCollapseButtons(
     onClose: () -> Unit,
@@ -365,17 +375,26 @@ fun FullPlayerCollapseButtons(
     onOpenQueue: (() -> Unit)? = null,
     // 当前处于沉浸态（唱片架或沉浸歌词）
     inImmersive: Boolean = false,
-    onExitImmersive: (() -> Unit)? = null
+    onExitImmersive: (() -> Unit)? = null,
+    circular: Boolean = false
 ) {
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
     val coreStrings = S.player.core
+    // 颜色在组合期取一次：MelodiaColors 的取色是 @Composable getter，不能进非组合 lambda
+    val iconTint = MelodiaColors.TextPrimary
+    // 圆形底/描边与唱片架底部控制栏同一套数值（fill 0.07 / border 0.13 / 0.5dp），
+    // 交给 MelodiaIconButton 自己画（固定 40dp 且内容居中），调用点只保留视觉偏移
+    val circleFill = if (circular) iconTint.copy(alpha = 0.07f) else Color.Transparent
+    val circleBorder = if (circular) iconTint.copy(alpha = 0.13f) else Color.Transparent
+    val buttonModifier = Modifier
+        .offset(x = (-FullPlayerCollapseButtonOffset))
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (inImmersive) {
             MelodiaIconButton(
                 onClick = onExitImmersive ?: onClose,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill,
+                containerBorderColor = circleBorder
             ) {
                 Icon(
                     MelodiaIcons.MusicNote,
@@ -387,9 +406,9 @@ fun FullPlayerCollapseButtons(
         } else if (onOpenQueue != null) {
             MelodiaIconButton(
                 onClick = onOpenQueue,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill,
+                containerBorderColor = circleBorder
             ) {
                 Icon(
                     MelodiaIcons.Queue,
@@ -401,9 +420,9 @@ fun FullPlayerCollapseButtons(
         } else {
             MelodiaIconButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill,
+                containerBorderColor = circleBorder
             ) {
                 Icon(
                     MelodiaIcons.ChevronDown,
@@ -424,9 +443,9 @@ fun FullPlayerCollapseButtons(
             }
             MelodiaIconButton(
                 onClick = onToggleSidebarFullscreen,
-                modifier = Modifier
-                    .size(FullPlayerTopBarButtonSize)
-                    .offset(x = (-FullPlayerCollapseButtonOffset))
+                modifier = buttonModifier,
+                containerColor = circleFill,
+                containerBorderColor = circleBorder
             ) {
                 Icon(
                     arrow,
@@ -515,10 +534,11 @@ fun FullPlayerSourceLabel(
 
 @Composable
 fun FullPlayerMoreButton(onMoreClick: () -> Unit, modifier: Modifier = Modifier) {
+    // 与左上角按钮同尺寸/同顶偏移（状态栏 inset 由容器统一处理），右侧更多按钮不再比左侧低一截
     MelodiaIconButton(
         onClick = onMoreClick,
         modifier = modifier
-            .size(32.dp)
+            .size(FullPlayerTopBarButtonSize)
             .offset(x = 4.dp)
     ) {
         Icon(

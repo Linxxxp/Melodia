@@ -389,6 +389,8 @@ fun MelodiaFullPlayerOverlay(
     lyricsFullScreen: Boolean? = null,
     queuePageOpen: Boolean? = null,
     onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
+    immersiveLyricsMode: Boolean? = null,
+    onImmersiveLyricsModeChange: ((Boolean) -> Unit)? = null,
     queueControlsVisible: Boolean = true,
     onQueueControlsVisibleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -449,6 +451,8 @@ fun MelodiaFullPlayerOverlay(
                 lyricsFullScreen = lyricsFullScreen,
                 queuePageOpen = queuePageOpen,
                 onQueuePageOpenChange = onQueuePageOpenChange,
+                immersiveLyricsMode = immersiveLyricsMode,
+                onImmersiveLyricsModeChange = onImmersiveLyricsModeChange,
                 queueControlsVisible = queueControlsVisible,
                 onQueueControlsVisibleChange = onQueueControlsVisibleChange
             )
