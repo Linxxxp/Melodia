@@ -359,13 +359,18 @@ private fun DrawScope.drawFlowBackdrop(
     val offsetX = ((widthPx - baseWidth) / 2f + frame.baseOffsetX * widthPx).roundToInt()
     val offsetY = ((heightPx - baseHeight) / 2f + frame.baseOffsetY * heightPx).roundToInt()
 
-    // 交叉淡入期间只多画一张旧色渐变底，参数不变、不重建、不加模糊
-    if (outgoingColor != null) {
-        val old = flowBaseBitmap(baseWidth, baseHeight, outgoingColor)
-        drawImage(old, dstOffset = IntOffset(offsetX, offsetY), alpha = 1f - crossfade)
+    // 交叉淡入期间旧色铺底、新色按进度叠在上面：既不闪黑也不会瞬间跳色
+    val hasOutgoing = outgoingColor != null
+    if (hasOutgoing) {
+        val old = flowBaseBitmap(baseWidth, baseHeight, outgoingColor!!)
+        drawImage(old, dstOffset = IntOffset(offsetX, offsetY), alpha = 1f)
     }
     val current = flowBaseBitmap(baseWidth, baseHeight, currentColor)
-    drawImage(current, dstOffset = IntOffset(offsetX, offsetY), alpha = 1f)
+    drawImage(
+        current,
+        dstOffset = IntOffset(offsetX, offsetY),
+        alpha = if (hasOutgoing) crossfade.coerceIn(0f, 1f) else 1f
+    )
 
     val longEdge = maxOf(size.width, size.height)
     val blended = outgoingColor?.let { lerp(it, currentColor, crossfade) } ?: currentColor
