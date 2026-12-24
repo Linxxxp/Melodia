@@ -160,7 +160,9 @@ internal fun FullPlayerQueuePage(
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
     // 从普通播放页切进唱片架/沉浸时递增，强制显示按钮并重置 5 秒静置计时
-    visibilityResetKey: Int = 0
+    visibilityResetKey: Int = 0,
+    // 当前下滑收起的位移（px）：唱片架态用来把顶部迷你歌词固定在原位，只做透明度渐隐
+    dragOffsetProvider: () -> Float = { 0f }
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
@@ -229,6 +231,20 @@ internal fun FullPlayerQueuePage(
     // 共享歌词元素：迷你歌词外接框（唱片架态）与右侧歌词栏外接框（纯歌词态）
     val miniLyricBounds = remember { mutableStateOf<Rect?>(null) }
     val lyricsTargetBounds = remember { mutableStateOf<Rect?>(null) }
+    // 从普通播放页进入：封面从播放页封面外接框连续移动到目标位置（尺寸、位置、圆角都不跳变）
+    val playerCoverBounds = LocalPlayerCoverBounds.current
+    val entry = remember { Animatable(1f) }
+    var entryStart by remember { mutableStateOf<Rect?>(null) }
+    LaunchedEffect(visible) {
+        if (!visible) {
+            entryStart = null
+            return@LaunchedEffect
+        }
+        entryStart = playerCoverBounds?.bounds
+        entry.snapTo(0f)
+        entry.animateTo(1f, motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f)))
+        entryStart = null
+    }
 
     LaunchedEffect(visible, lyricsMode) {
         if (!visible) return@LaunchedEffect
@@ -246,7 +262,9 @@ internal fun FullPlayerQueuePage(
                     }
                 }
             }
-            coverCenterBounds.current()?.let { morphStartBounds.value = it }
+            // 刚进入时起点取普通播放页封面，避免先跳到唱片架中心卡再过渡
+            val entryAnchor = if (entry.value < 0.5f) playerCoverBounds?.bounds else null
+            (entryAnchor ?: coverCenterBounds.current())?.let { morphStartBounds.value = it }
             morph.animateTo(
                 targetValue = 1f,
                 animationSpec = motion.spec(spring(dampingRatio = 0.95f, stiffness = 240f))
@@ -443,7 +461,7 @@ internal fun FullPlayerQueuePage(
                                     centerBounds = coverCenterBounds,
                                     // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
                                     centerCardAlphaProvider = {
-                                        if (morph.value > 0.001f) 0f else 1f
+                                        if (morph.value > 0.001f || entry.value < 0.999f) 0f else 1f
                                     },
                                     // 倒影/信息条随同一条形态进度淡出/淡入，不做额外动画通道
                                     centerRevealAlphaProvider = {
@@ -510,6 +528,15 @@ internal fun FullPlayerQueuePage(
                                             translationY = startCenter.y +
                                                 (targetCenter.y - startCenter.y) * p - targetCenter.y
                                         }
+                                        // 唱片架态下滑收起：整页在父级下移，这里反向抵消，让迷你歌词固定在原位，
+                                        // 只随位移渐隐（沉浸态跟随整页移动）
+                                        if (p < 0.5f) {
+                                            val drag = dragOffsetProvider()
+                                            if (drag > 0f) {
+                                                translationY -= drag
+                                                alpha *= (1f - (drag / 260f)).coerceIn(0f, 1f)
+                                            }
+                                        }
                                     },
                                 horizontalPadding = horizontalPadding,
                                 panelWidth = lyricsColumnWidth,
@@ -526,17 +553,20 @@ internal fun FullPlayerQueuePage(
                                 .onGloballyPositioned { targetRootBounds = it.boundsInRoot() }
                                 .graphicsLayer {
                                     val p = morph.value
-                                    val start = morphStartBounds.value
+                                    // 唱片架态用进入进度把封面从播放页封面矩形送到唱片架中心卡；
+                                    // 沉浸态由形态进度接管（起点同样是播放页封面）
+                                    val progress = if (p > 0.001f) p else entry.value
+                                    val start = morphStartBounds.value ?: entryStart
                                     val target = targetRootBounds
-                                    // 与居中卡片隐藏条件严格互补：同一帧完成交接
-                                    alpha = if (p <= 0.001f) 0f else 1f
-                                    if (start != null && target != null && target.width > 0f && p < 1f) {
+                                    // 与居中卡片隐藏条件互补：过渡结束同一帧交给卡片，不做双份渲染
+                                    alpha = if (p > 0.001f) 1f else if (entry.value < 0.999f) 1f else 0f
+                                    if (start != null && target != null && target.width > 0f && progress < 1f) {
                                         val startCenter = start.center
                                         val targetCenter = target.center
-                                        translationX = startCenter.x + (targetCenter.x - startCenter.x) * p - targetCenter.x
-                                        translationY = startCenter.y + (targetCenter.y - startCenter.y) * p - targetCenter.y
+                                        translationX = startCenter.x + (targetCenter.x - startCenter.x) * progress - targetCenter.x
+                                        translationY = startCenter.y + (targetCenter.y - startCenter.y) * progress - targetCenter.y
                                         val startScale = start.width / target.width
-                                        val scale = startScale + (1f - startScale) * p
+                                        val scale = startScale + (1f - startScale) * progress
                                         scaleX = scale
                                         scaleY = scale
                                     }

@@ -16,10 +16,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -176,6 +178,8 @@ fun FullPlayerCoverArt(
                         .onGloballyPositioned { coverContainerCoords = it }
                 ) {
                     val motion = LocalUiMotion.current
+                    // 提前取出持有者：onGloballyPositioned 回调里不能读 CompositionLocal
+                    val coverBoundsHolder = LocalPlayerCoverBounds.current
                     var isBoxDynamicCoverReady by remember { mutableStateOf(false) }
                     LaunchedEffect(dynamicCoverEnabled, dynamicCoverUrl) {
                         if (!dynamicCoverEnabled || dynamicCoverUrl.isNullOrBlank()) {
@@ -191,6 +195,19 @@ fun FullPlayerCoverArt(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                coverBoundsHolder?.let { holder ->
+                                    // SwipeToSkipCover 左右带边距、本体为 1:1 方形：取中心与短边还原封面矩形
+                                    val rect = coords.boundsInRoot()
+                                    val edge = minOf(rect.width, rect.height)
+                                    holder.bounds = Rect(
+                                        left = rect.center.x - edge / 2f,
+                                        top = rect.center.y - edge / 2f,
+                                        right = rect.center.x + edge / 2f,
+                                        bottom = rect.center.y + edge / 2f
+                                    )
+                                }
+                            }
                             .graphicsLayer {
                                 val p = dynamicCoverProgressProvider().coerceIn(0f, 1f)
                                 if (p <= 0f) {
@@ -239,7 +256,7 @@ fun FullPlayerCoverArt(
                             nextKey = nextKey,
                             contentPadding = PlayerColumnMetrics.CoverSidePadding + coverExtraInset,
                             contentScale = ContentScale.Crop,
-                            shape = RoundedCornerShape(RadiusCompact),
+                            shape = RoundedCornerShape(CoverFlowCorner),
                             elevation = PlayerColumnMetrics.CoverElevation,
                             modifier = Modifier.fillMaxWidth(),
                             onCancelPending = onCancelSwipe,
@@ -270,6 +287,15 @@ fun FullPlayerCoverArt(
         }
     }
 }
+
+// 普通播放页封面当前在屏幕上的外接框：打开唱片架/沉浸时作为共享封面过渡的起点。
+// 只写普通引用、不触发重组；读取方在过渡开始那一刻取一次快照。
+internal class PlayerCoverBoundsHolder {
+    var bounds: Rect? = null
+}
+
+internal val LocalPlayerCoverBounds =
+    androidx.compose.runtime.compositionLocalOf<PlayerCoverBoundsHolder?> { null }
 
 // 播放来源标题栏：侧栏/全屏切换、收起、播放来源、全屏歌词、更多
 @Composable

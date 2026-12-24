@@ -217,7 +217,11 @@ fun FullPlayerScreen(
         immersiveBackdrop = playerBackdrop,
         progressProvider = { dynamicCoverProgress.value }
     ) {
-        CompositionLocalProvider(LocalFullPlayerSkipItemEnter provides skipItemEnter) {
+        val playerCoverBoundsHolder = remember { PlayerCoverBoundsHolder() }
+        CompositionLocalProvider(
+            LocalFullPlayerSkipItemEnter provides skipItemEnter,
+            LocalPlayerCoverBounds provides playerCoverBoundsHolder
+        ) {
         FullPlayerScreenContent(
             currentTrack = currentTrack,
             isPlaying = isPlaying,
@@ -1923,6 +1927,7 @@ private fun FullPlayerScreenContent(
             onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
             queueControlsVisible = queueTopBarVisible,
             queueResetKey = queueFormResetKey,
+            dragOffsetProvider = { offsetY },
             modifier = Modifier.align(Alignment.TopStart)
         )
 
@@ -2254,6 +2259,7 @@ private fun FullPlayerQueueFormHost(
     onQueueTopBarVisibleChange: (Boolean) -> Unit,
     queueControlsVisible: Boolean = true,
     queueResetKey: Int = 0,
+    dragOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     FullPlayerQueueOverlay(
@@ -2293,7 +2299,8 @@ private fun FullPlayerQueueFormHost(
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
         barVisible = queueControlsVisible,
         onBarVisibleChange = onQueueTopBarVisibleChange,
-        visibilityResetKey = queueResetKey
+        visibilityResetKey = queueResetKey,
+        dragOffsetProvider = dragOffsetProvider
     )
     val closeQueueForm = {
         onExitImmersive()
@@ -2376,7 +2383,8 @@ private fun FullPlayerQueueOverlay(
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
-    visibilityResetKey: Int = 0
+    visibilityResetKey: Int = 0,
+    dragOffsetProvider: () -> Float = { 0f }
 ) {
     val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
     val lyricColors = rememberPluginLyricColors(coverColors)
@@ -2416,7 +2424,8 @@ private fun FullPlayerQueueOverlay(
         onTopBarVisibleChange = onTopBarVisibleChange,
         barVisible = barVisible,
         onBarVisibleChange = onBarVisibleChange,
-        visibilityResetKey = visibilityResetKey
+        visibilityResetKey = visibilityResetKey,
+        dragOffsetProvider = dragOffsetProvider
     )
 }
 

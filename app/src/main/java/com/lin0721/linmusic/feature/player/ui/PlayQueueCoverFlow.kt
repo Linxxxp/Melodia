@@ -148,7 +148,8 @@ private const val COVER_FLOW_PLAYING_SCALE = 1.02f
 private const val COVER_FLOW_PAUSED_SCALE = 0.97f
 private const val COVER_FLOW_PLAYBACK_SCALE_MS = 220
 
-private val CoverFlowCorner = 14.dp
+// 封面圆角唯一来源：唱片架中心卡、沉浸封面、普通播放页封面统一用这一个值
+internal val CoverFlowCorner = 14.dp
 // 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块
 private val CoverFlowReflectionFade = Brush.verticalGradient(
     0f to Color.Black.copy(alpha = 0.32f),

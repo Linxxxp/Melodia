@@ -293,14 +293,15 @@ private fun DrawScope.drawFlowBackdrop(
         )
     }
     val longEdge = maxOf(size.width, size.height)
+    // 三枚缓慢游走的柔光/暗影：即使模糊位图接近单色，这一层也保证唱片架与沉浸都能看到流动
     val lightCenter = Offset(
-        x = if (animate) meshPingPong(phaseMs, 26_000L, 0.08f, 0.92f) * size.width else size.width * 0.32f,
-        y = if (animate) meshPingPong(phaseMs + 6_000L, 31_000L, 0.10f, 0.90f) * size.height else size.height * 0.30f
+        x = if (animate) meshPingPong(phaseMs, 17_000L, 0.02f, 0.98f) * size.width else size.width * 0.30f,
+        y = if (animate) meshPingPong(phaseMs + 6_000L, 21_000L, 0.05f, 0.95f) * size.height else size.height * 0.28f
     )
-    val lightRadius = longEdge * 0.62f
+    val lightRadius = longEdge * 0.70f
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(baseColor.lighten(0.24f).copy(alpha = 0.16f), Color.Transparent),
+            colors = listOf(baseColor.lighten(0.30f).copy(alpha = 0.22f), Color.Transparent),
             center = lightCenter,
             radius = lightRadius
         ),
@@ -308,18 +309,33 @@ private fun DrawScope.drawFlowBackdrop(
         center = lightCenter
     )
     val shadowCenter = Offset(
-        x = if (animate) meshPingPong(phaseMs + 9_000L, 29_000L, 0.90f, 0.10f) * size.width else size.width * 0.72f,
-        y = if (animate) meshPingPong(phaseMs + 2_000L, 34_000L, 0.88f, 0.12f) * size.height else size.height * 0.74f
+        x = if (animate) meshPingPong(phaseMs + 9_000L, 19_000L, 0.96f, 0.04f) * size.width else size.width * 0.74f,
+        y = if (animate) meshPingPong(phaseMs + 2_000L, 24_000L, 0.94f, 0.06f) * size.height else size.height * 0.76f
     )
-    val shadowRadius = longEdge * 0.55f
+    val shadowRadius = longEdge * 0.62f
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent),
+            colors = listOf(Color.Black.copy(alpha = 0.24f), Color.Transparent),
             center = shadowCenter,
             radius = shadowRadius
         ),
         radius = shadowRadius,
         center = shadowCenter
+    )
+    // 中间色第三枚：与另两枚反向游走，避免观感上像单点手电在动
+    val midCenter = Offset(
+        x = if (animate) meshPingPong(phaseMs + 4_000L, 23_000L, 0.10f, 0.90f) * size.width else size.width * 0.5f,
+        y = if (animate) meshPingPong(phaseMs + 11_000L, 16_000L, 0.85f, 0.15f) * size.height else size.height * 0.55f
+    )
+    val midRadius = longEdge * 0.48f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(baseColor.copy(alpha = 0.20f), Color.Transparent),
+            center = midCenter,
+            radius = midRadius
+        ),
+        radius = midRadius,
+        center = midCenter
     )
 }
 
