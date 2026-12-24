@@ -3,7 +3,7 @@ name: Release
 # 推送 v1.2.3 或 v1.2.3-beta.1/-rc.1 形式的 tag 时触发：Android 与桌面端并行构建，
 # 两端都成功后才创建 GitHub Release，避免发出缺一端安装包的版本。
 # 预发布与正式版 tag 都必须打在 main 上，否则直接失败。
-# 手动运行为演练：按输入的版本号打两端安装包、作为 artifact 留存，不创建 Release
+# 手动运行为演练：只构建 Android 安装包、作为 artifact 留存，不创建 Release
 on:
   push:
     tags:
@@ -13,6 +13,10 @@ on:
       version:
         description: '演练用版本号，如 1.2.3 或 1.2.3-beta.1（不带 v）'
         required: true
+        type: string
+      versionCode:
+        description: '可选：手动指定 versionCode（留空则按版本号自动计算）'
+        required: false
         type: string
 
 permissions:
@@ -37,6 +41,7 @@ jobs:
         id: version
         env:
           DRY_RUN_VERSION: ${{ github.event.inputs.version }}
+          DRY_RUN_VERSION_CODE: ${{ github.event.inputs.versionCode }}
         run: |
           TAG_NAME=${DRY_RUN_VERSION:-${GITHUB_REF_NAME#v}}
           BASE_VERSION=${TAG_NAME%%-*}
@@ -83,6 +88,13 @@ jobs:
           fi
 
           VERSION_CODE=$(( (MAJOR * 10000 + MINOR * 100 + PATCH) * 100 + SUB_CODE ))
+          if [ -n "$DRY_RUN_VERSION_CODE" ]; then
+            if ! [[ "$DRY_RUN_VERSION_CODE" =~ ^[0-9]+$ ]]; then
+              echo "versionCode 必须为纯数字：$DRY_RUN_VERSION_CODE" >&2
+              exit 1
+            fi
+            VERSION_CODE=$DRY_RUN_VERSION_CODE
+          fi
           echo "name=$TAG_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
@@ -160,6 +172,8 @@ jobs:
   # windows-latest 自带 CMake、VS 2022（编 SMTC 桥接 DLL 与安装/卸载程序）与 WiX 3（打内嵌的 MSI）
   desktop:
     needs: version
+    # 演练（workflow_dispatch）只出 Android；正式打 tag 时照常构建桌面端
+    if: github.event_name == 'push'
     runs-on: windows-latest
     defaults:
       run:
@@ -209,6 +223,8 @@ jobs:
   # 两个架构统一在 ubuntu:22.04 容器中构建，保持 glibc 2.35 基线一致
   linux:
     needs: version
+    # 演练（workflow_dispatch）只出 Android；正式打 tag 时照常构建 Linux 端
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -311,6 +327,8 @@ jobs:
 
   aur-pkgbuild:
     needs: [version, linux]
+    # 演练（workflow_dispatch）只出 Android；正式打 tag 时照常生成 AUR PKGBUILD
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
     steps:
@@ -344,6 +362,8 @@ jobs:
   # 两个架构各用原生 runner 构建，libmpv 与桥接库按本机架构准备
   macos:
     needs: version
+    # 演练（workflow_dispatch）只出 Android；正式打 tag 时照常构建 macOS 端
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
