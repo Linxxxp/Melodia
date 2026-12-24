@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,15 +57,7 @@ import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.icons.ChevronDown
 import com.lin0721.linmusic.core.ui.icons.FullscreenExit
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
-import com.lin0721.linmusic.core.ui.icons.Pause
-import com.lin0721.linmusic.core.ui.icons.Play
-import com.lin0721.linmusic.core.ui.icons.Repeat
-import com.lin0721.linmusic.core.ui.icons.RepeatOne
-import com.lin0721.linmusic.core.ui.icons.Shuffle
 import com.lin0721.linmusic.core.ui.icons.Sidebar
-import com.lin0721.linmusic.core.ui.icons.SkipNext
-import com.lin0721.linmusic.core.ui.icons.SkipPrevious
-import com.lin0721.linmusic.core.ui.icons.Sparkle
 import com.lin0721.linmusic.core.ui.theme.ImmersiveTheme
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -89,19 +80,22 @@ internal fun FullPlayerQueuePage(
     queue: List<QueueItem>,
     currentIndex: Int,
     isPlaying: Boolean,
-    isHeartModeActive: Boolean,
     playMode: PlayMode,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isLyricsLoading: Boolean,
     colors: PlayerBackdropPalette,
     onPlayAtIndex: (Int) -> Unit,
-    onToggleHeartMode: () -> Unit,
     onPlayPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
     onDismiss: () -> Unit,
+    // 底栏控制条跟随最后一次触摸的横向位置：左半边靠左、右半边靠右
+    controlsOnRight: Boolean = false,
+    onControlsSideChange: (Boolean) -> Unit = {},
+    // 三竖条按钮：切到全屏歌词页
+    onToggleLyricsFullScreen: () -> Unit = {},
     // 侧边停靠面板的「侧边 ↔ 全屏」切换；手机全屏页为 null
     onToggleSidebarFullscreen: (() -> Unit)? = null,
     isSidebarFullscreen: Boolean = false
@@ -129,12 +123,16 @@ internal fun FullPlayerQueuePage(
                     .pointerInput(Unit) {
                         detectTapGestures(onDoubleTap = { recenterRequest++ })
                     }
-                    // Initial 阶段只观察不消费：任何触摸都重置唱片架静置计时
+                    // Initial 阶段只观察不消费：任何触摸都重置唱片架静置计时，并按落点记录控制条靠左还是靠右
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
                                 interactionChannel.trySend(Unit)
+                                val down = event.changes.firstOrNull { it.changedToDown() }
+                                if (down != null) {
+                                    onControlsSideChange(down.position.x > size.width / 2f)
+                                }
                             }
                         }
                     }
@@ -180,15 +178,20 @@ internal fun FullPlayerQueuePage(
                         interactionChannel = interactionChannel,
                         modifier = Modifier.weight(1f)
                     )
-                    QueuePageControlStrip(
+                    PlayerFloatingControlBar(
+                        isQueueActive = true,
                         isPlaying = isPlaying,
-                        isHeartModeActive = isHeartModeActive,
                         playMode = playMode,
-                        onToggleHeartMode = onToggleHeartMode,
+                        controlsOnRight = controlsOnRight,
+                        onToggleView = onToggleLyricsFullScreen,
                         onPlayPrevious = onPlayPrevious,
                         onTogglePlayPause = onTogglePlayPause,
                         onPlayNext = onPlayNext,
-                        onCyclePlayMode = onCyclePlayMode
+                        onCyclePlayMode = onCyclePlayMode,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 4.dp, bottom = 18.dp)
                     )
                 }
             }
@@ -315,82 +318,6 @@ private fun QueuePageLyricBlock(
                     }
                 }
             }
-        }
-    }
-}
-
-// 底栏控制条整体再抬高一点，离屏幕底边更远（横竖屏、窄/宽面板一致）
-private val QueuePageControlBottomLift = 32.dp
-
-// 底栏控制条：心动模式开关（开启时高亮）、上一首、播放/暂停、下一首、播放模式（列表/单曲/随机三态循环）
-// 横竖屏都水平居中、整体再往中间收一点，并额外抬高离底边更远
-@Composable
-private fun QueuePageControlStrip(
-    isPlaying: Boolean,
-    isHeartModeActive: Boolean,
-    playMode: PlayMode,
-    onToggleHeartMode: () -> Unit,
-    onPlayPrevious: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onPlayNext: () -> Unit,
-    onCyclePlayMode: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = MelodiaSpacing.xl,
-                end = MelodiaSpacing.xl,
-                top = MelodiaSpacing.sm,
-                bottom = QueuePageControlBottomLift
-            ),
-        horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MelodiaIconButton(onClick = onToggleHeartMode) {
-            Icon(
-                imageVector = MelodiaIcons.Sparkle,
-                contentDescription = S.player.core.heartModeDesc,
-                tint = if (isHeartModeActive) MelodiaColors.Accent else MelodiaColors.TextPrimary,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-        MelodiaIconButton(onClick = onPlayPrevious) {
-            Icon(
-                imageVector = MelodiaIcons.SkipPrevious,
-                contentDescription = S.player.core.previousDesc,
-                tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-        MelodiaIconButton(onClick = onTogglePlayPause) {
-            Icon(
-                imageVector = if (isPlaying) MelodiaIcons.Pause else MelodiaIcons.Play,
-                contentDescription = null,
-                tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(34.dp)
-            )
-        }
-        MelodiaIconButton(onClick = onPlayNext) {
-            Icon(
-                imageVector = MelodiaIcons.SkipNext,
-                contentDescription = S.player.core.nextDesc,
-                tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-        // 播放模式：图标与状态直接取 playMode，三态循环仍走 playerManager.rotatePlayMode
-        MelodiaIconButton(onClick = onCyclePlayMode) {
-            Icon(
-                imageVector = when (playMode) {
-                    PlayMode.LIST_LOOP -> MelodiaIcons.Repeat
-                    PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne
-                    PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
-                },
-                contentDescription = S.player.core.playModeLabel(playMode),
-                tint = MelodiaColors.TextPrimary,
-                modifier = Modifier.size(26.dp)
-            )
         }
     }
 }

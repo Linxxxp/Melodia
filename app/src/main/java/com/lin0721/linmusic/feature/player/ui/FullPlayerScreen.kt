@@ -379,6 +379,8 @@ private fun FullPlayerScreenContent(
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     var isLyricsFullScreen by remember { mutableStateOf(false) }
+    // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
+    var controlsOnRight by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
     LightStatusBarIconsWhile(
         isPlayerOpen && isLyricsFullScreen && onToggleSidebarFullscreen == null &&
@@ -1745,6 +1747,13 @@ private fun FullPlayerScreenContent(
             onPlayPrevious = viewModel.playerManager::playPrevious,
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
             onToggleRepeat = viewModel.playerManager::toggleRepeat,
+            onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
+            controlsOnRight = controlsOnRight,
+            onControlsSideChange = { controlsOnRight = it },
+            onOpenQueuePage = {
+                isLyricsFullScreen = false
+                updateQueuePage(true)
+            },
             onMoreClick = { showMoreOptionsSheet = true },
             isPersonalFm = isPersonalFm,
             onTrashFm = viewModel::trashCurrentFmSong,
@@ -1799,19 +1808,23 @@ private fun FullPlayerScreenContent(
             queue = queue,
             currentIndex = currentQueueIndex,
             isPlaying = isPlaying,
-            isHeartModeActive = intelligencePreferred,
             playMode = playMode,
             lyrics = songDetailState.miniLyricLines,
             currentLyricIndex = currentLyricIndex,
             isLyricsLoading = songDetailState.isMiniLyricLoading,
             colors = colors,
             onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
-            onToggleHeartMode = viewModel.playerManager::toggleIntelligence,
             onPlayPrevious = viewModel.playerManager::playPrevious,
             onTogglePlayPause = onTogglePlay,
             onPlayNext = viewModel.playerManager::playNext,
             onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
             onDismiss = { updateQueuePage(false) },
+            controlsOnRight = controlsOnRight,
+            onControlsSideChange = { controlsOnRight = it },
+            onToggleLyricsFullScreen = {
+                updateQueuePage(false)
+                isLyricsFullScreen = true
+            },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen
         )

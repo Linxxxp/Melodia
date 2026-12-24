@@ -692,6 +692,9 @@ fun FullScreenControls(
     playMode: PlayMode,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
+    onCyclePlayMode: () -> Unit = onToggleShuffle,
+    controlsOnRight: Boolean = false,
+    onOpenQueuePage: () -> Unit = {},
     secondaryMode: String,
     hasTranslation: Boolean,
     hasRoma: Boolean,
@@ -830,154 +833,20 @@ fun FullScreenControls(
 
         Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
 
-        // 4. 底部播放控制五键（两端严格对齐）
-        val resolvedButtons = remember(playerButtonLayout, isPersonalFm) {
-            PlayerButtonLayout.resolveControlButtons(
-                buttons = CONTROL_BUTTONS,
-                config = playerButtonLayout,
-                isPersonalFm = isPersonalFm,
-                isPodcast = false
-            )
         }
-        val prevIdx = resolvedButtons.indexOf("previous")
-        val nextIdx = resolvedButtons.indexOf("next")
-        val leftKey = if (prevIdx > 0) resolvedButtons[0] else null
-        val rightKey = if (nextIdx >= 0 && nextIdx < resolvedButtons.lastIndex) resolvedButtons[nextIdx + 1] else null
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = MelodiaSpacing.xs),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (leftKey != null) {
-                PlayerSlotButton(
-                    buttonKey = leftKey,
-                    playMode = playMode,
-                    onToggleShuffle = onToggleShuffle,
-                    onToggleRepeat = onToggleRepeat,
-                    isPersonalFm = isPersonalFm,
-                    onTrashFm = onTrashFm,
-                    isLiked = isLiked,
-                    onToggleLike = onToggleLike,
-                    isHeartModeActive = isIntelligencePreferred,
-                    isHeartModeAvailable = isHeartModeAvailable,
-                    onToggleIntelligence = onToggleIntelligence,
-                    onSeekBack = { onSeek((currentPositionProvider() - 15_000L).coerceAtLeast(0L)) },
-                    onSeekForward = { onSeek((currentPositionProvider() + 15_000L).coerceAtMost(duration.coerceAtLeast(0L))) },
-                    sleepTimerActive = sleepTimerActive,
-                    onSleepTimerClick = onSleepTimerClick,
-                    onDislikeNotSupported = onDislikeNotSupported,
-                    iconSize = 26.dp,
-                    activeTint = MaterialTheme.colorScheme.onSurface,
-                    inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp)
-                )
-            } else {
-                Spacer(modifier = Modifier.size(40.dp))
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MelodiaIconButton(
-                    onClick = onPlayPrevious,
-                    enabled = !isPersonalFm,
-                    style = MelodiaPress.Transport
-                ) {
-                    Icon(
-                        imageVector = MelodiaIcons.SkipPrevious,
-                        contentDescription = null,
-                        tint = if (isPersonalFm) {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.size(46.dp)
-                    )
-                }
-
-                val playInteraction = remember { MutableInteractionSource() }
-                val isPressed by playInteraction.collectIsPressedAsState()
-                val buttonAlpha = remember { Animatable(1f) }
-                var clickTrigger by remember { mutableIntStateOf(0) }
-
-                LaunchedEffect(isPressed) {
-                    if (isPressed) {
-                        buttonAlpha.animateTo(0.70f, motion.tween(durationMillis = 80))
-                    } else if (clickTrigger == 0) {
-                        buttonAlpha.animateTo(1f, motion.tween(durationMillis = 200, easing = FastOutSlowInEasing))
-                    }
-                }
-
-                LaunchedEffect(clickTrigger) {
-                    if (clickTrigger > 0) {
-                        buttonAlpha.snapTo(0.70f)
-                        buttonAlpha.animateTo(1f, motion.tween(durationMillis = 220, easing = FastOutSlowInEasing))
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .graphicsLayer {
-                            alpha = buttonAlpha.value
-                        }
-                        .background(MelodiaColors.TextPrimary, CircleShape)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = playInteraction,
-                            indication = null,
-                            onClick = {
-                                clickTrigger++
-                                onTogglePlay()
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PlayPauseIcon(isPlaying, MelodiaColors.InverseText, size = 42.dp)
-                }
-
-                MelodiaIconButton(onClick = onPlayNext, style = MelodiaPress.Transport) {
-                    Icon(
-                        imageVector = MelodiaIcons.SkipNext,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(46.dp)
-                    )
-                }
-            }
-
-            if (rightKey != null) {
-                PlayerSlotButton(
-                    buttonKey = rightKey,
-                    playMode = playMode,
-                    onToggleShuffle = onToggleShuffle,
-                    onToggleRepeat = onToggleRepeat,
-                    isPersonalFm = isPersonalFm,
-                    onTrashFm = onTrashFm,
-                    isLiked = isLiked,
-                    onToggleLike = onToggleLike,
-                    isHeartModeActive = isIntelligencePreferred,
-                    isHeartModeAvailable = isHeartModeAvailable,
-                    onToggleIntelligence = onToggleIntelligence,
-                    onSeekBack = { onSeek((currentPositionProvider() - 15_000L).coerceAtLeast(0L)) },
-                    onSeekForward = { onSeek((currentPositionProvider() + 15_000L).coerceAtMost(duration.coerceAtLeast(0L))) },
-                    sleepTimerActive = sleepTimerActive,
-                    onSleepTimerClick = onSleepTimerClick,
-                    onDislikeNotSupported = onDislikeNotSupported,
-                    iconSize = 26.dp,
-                    activeTint = MaterialTheme.colorScheme.onSurface,
-                    inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp)
-                )
-            } else {
-                Spacer(modifier = Modifier.size(40.dp))
-            }
-        }
+        // 4. 底部播放控制：圆形半透明五键（全屏歌词 ↔ 唱片架切换、上一首、播放暂停、下一首、播放模式三态）
+        PlayerFloatingControlBar(
+            isQueueActive = false,
+            isPlaying = isPlaying,
+            playMode = playMode,
+            controlsOnRight = controlsOnRight,
+            onToggleView = onOpenQueuePage,
+            onPlayPrevious = onPlayPrevious,
+            onTogglePlayPause = onTogglePlay,
+            onPlayNext = onPlayNext,
+            onCyclePlayMode = onCyclePlayMode,
+            modifier = Modifier.padding(top = MelodiaSpacing.sm)
+        )
     }
 }
 }
-

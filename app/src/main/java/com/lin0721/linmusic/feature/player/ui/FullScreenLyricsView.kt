@@ -103,6 +103,10 @@ fun FullScreenLyricsView(
     playMode: PlayMode,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
+    onCyclePlayMode: () -> Unit = onToggleShuffle,
+    controlsOnRight: Boolean = false,
+    onControlsSideChange: (Boolean) -> Unit = {},
+    onOpenQueuePage: () -> Unit = {},
     onMoreClick: () -> Unit,
     sungColor: Color? = null,
     harmonySungColor: Color? = null,
@@ -323,6 +327,18 @@ fun FullScreenLyricsView(
                     }
                 }
             }
+            // Initial 阶段只观察不消费：按最后一次触摸落点记录底栏控制条靠左还是靠右
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.firstOrNull { it.changedToDown() }
+                        if (down != null) {
+                            onControlsSideChange(down.position.x > size.width / 2f)
+                        }
+                    }
+                }
+            }
     ) {
 
             Column(
@@ -460,6 +476,9 @@ fun FullScreenLyricsView(
                         playMode = playMode,
                         onToggleShuffle = onToggleShuffle,
                         onToggleRepeat = onToggleRepeat,
+                        onCyclePlayMode = onCyclePlayMode,
+                        controlsOnRight = controlsOnRight,
+                        onOpenQueuePage = onOpenQueuePage,
                         secondaryMode = fullScreenLyricSecondaryMode,
                         hasTranslation = hasTranslation,
                         hasRoma = hasRoma,
