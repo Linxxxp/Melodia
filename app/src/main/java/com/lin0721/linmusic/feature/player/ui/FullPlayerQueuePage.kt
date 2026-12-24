@@ -31,8 +31,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 
 // 播放页里的播放列表整页（唱片架）：沿用全屏歌词页那一套外观（同一 Immersive 背景、同一顶栏收起按钮与整页进出），
 // 顶栏下方是跟随播放进度的单行歌词，中间是 3D cover flow（居中那张自带歌名/歌手，浏览时每张都带），
@@ -104,6 +107,20 @@ internal fun FullPlayerQueuePage(
     var recenterRequest by remember { mutableIntStateOf(0) }
     // 整页任意触摸（拖动、点击、控制条操作）都往这里投递一次，供唱片架静置计时重新起算
     val interactionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+    // 底部浮动控制条独立计时：与唱片架静置回中同从最后一次触摸起算，互不阻塞
+    val barInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+    var floatingBarVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        while (true) {
+            floatingBarVisible = true
+            val touched = withTimeoutOrNull(FloatingBarIdleHideMs) { barInteractionChannel.receive() }
+            if (touched == null) {
+                floatingBarVisible = false
+                barInteractionChannel.receive()
+            }
+        }
+    }
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
@@ -129,6 +146,7 @@ internal fun FullPlayerQueuePage(
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 interactionChannel.trySend(Unit)
+                                barInteractionChannel.trySend(Unit)
                                 val down = event.changes.firstOrNull { !it.previousPressed && it.pressed }
                                 if (down != null) {
                                     onControlsSideChange(down.position.x > size.width / 2f)
@@ -188,6 +206,7 @@ internal fun FullPlayerQueuePage(
                         onTogglePlayPause = onTogglePlayPause,
                         onPlayNext = onPlayNext,
                         onCyclePlayMode = onCyclePlayMode,
+                        visible = floatingBarVisible,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)

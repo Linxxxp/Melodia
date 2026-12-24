@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -42,6 +45,7 @@ import com.lin0721.linmusic.core.ui.icons.Shuffle
 import com.lin0721.linmusic.core.ui.icons.SkipNext
 import com.lin0721.linmusic.core.ui.icons.SkipPrevious
 import com.lin0721.linmusic.core.ui.interaction.pressable
+import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 
@@ -59,14 +63,15 @@ internal fun PlayerFloatingControlBar(
     onTogglePlayPause: () -> Unit,
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
+    visible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val motion = LocalUiMotion.current
     val iconColor = MelodiaColors.TextPrimary
     val buttonFill = iconColor.copy(alpha = 0.07f)
     val buttonBorder = iconColor.copy(alpha = 0.13f)
-    val playFill = iconColor.copy(alpha = 0.12f)
-    val activeFill = MelodiaColors.Accent
-    val onActive = MelodiaColors.OnAccent
+    val playFill = iconColor.copy(alpha = 0.10f)
+    val inactiveIcon = iconColor.copy(alpha = 0.55f)
     val coreStrings = S.player.core
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -85,6 +90,14 @@ internal fun PlayerFloatingControlBar(
                 barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
             }
         }
+        // 常驻占位高度，按钮组淡出时不影响上方内容的位置
+        Box(modifier = Modifier.fillMaxWidth().height(buttonSize)) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(motion.tween(150)),
+                exit = fadeOut(motion.tween(180)),
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
         Row(
             modifier = Modifier
                 .offset(x = if (shownOnRight) maxOffset else 0.dp)
@@ -95,8 +108,8 @@ internal fun PlayerFloatingControlBar(
         ) {
             ControlCircle(
                 size = buttonSize,
-                fill = if (isQueueActive) activeFill else buttonFill,
-                border = if (isQueueActive) activeFill else buttonBorder,
+                fill = buttonFill,
+                border = buttonBorder,
                 contentDescription = if (isQueueActive) {
                     coreStrings.fullscreenLyricsDesc
                 } else {
@@ -105,7 +118,7 @@ internal fun PlayerFloatingControlBar(
                 onClick = onToggleView
             ) {
                 ThreeVerticalBars(
-                    tint = if (isQueueActive) onActive else iconColor,
+                    tint = if (isQueueActive) iconColor else inactiveIcon,
                     barHeight = buttonSize * 0.32f
                 )
             }
@@ -169,8 +182,13 @@ internal fun PlayerFloatingControlBar(
                 )
             }
         }
+            }
+        }
     }
 }
+
+// 按钮组静置隐藏时长：与唱片架静置回中同一个 7 秒基准，互不阻塞
+internal const val FloatingBarIdleHideMs = 7_000L
 
 @Composable
 private fun ControlCircle(

@@ -2,8 +2,8 @@ package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
@@ -105,9 +105,20 @@ private val CoverFlowLabelUpShift = 3.dp
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
 private const val COVER_FLOW_DRAG_RATIO = 0.34f
-private const val COVER_FLOW_SETTLE_MS = 350
 // 轻扫阈值同样下调（200 → 130 → 90 → 70 dp/s），小幅快扫也能翻页
 private const val COVER_FLOW_FLING_THRESHOLD_DP = 70f
+// 甩动速度每超过阈值这么多倍，额外多滑一张（封顶多滑 2 张，即最多 3 张）
+private const val COVER_FLOW_FLING_EXTRA_STEP_FACTOR = 2.0f
+private const val COVER_FLOW_FLING_MAX_EXTRA_STEPS = 2
+// 落位/回中统一用的临界阻尼弹簧：初速大时先快后慢收敛，不回弹
+private const val COVER_FLOW_SETTLE_DAMPING = 1.0f
+private const val COVER_FLOW_SETTLE_STIFFNESS = 300f
+// 拖动跟手轻快，越过半个卡位后阻力逐渐增大到最低灵敏度
+private const val COVER_FLOW_DRAG_RESIST_START = 0.55f
+private const val COVER_FLOW_DRAG_RESIST_MIN = 0.38f
+// 阻尼按小步积分，避免一次大位移直接跨过阻力区间
+private const val COVER_FLOW_DRAG_CHUNK_SLOTS = 0.12f
+private const val COVER_FLOW_DRAG_MAX_CHUNKS = 12
 
 // 浏览时每张唱片下方的信息条：两行（歌名 + 歌手），高度按实际文字撑开，不设固定高度免得被裁
 private const val COVER_FLOW_LABEL_FADE_MS = 160
@@ -135,8 +146,16 @@ private val CoverFlowReflectionFade = Brush.verticalGradient(
 )
 // 当前播放曲目歌名前的小红点
 private val CurrentTrackDot = Color(0xFFFF453A)
-// easeOutCubic：与参考的 350ms 落位曲线一致
-private val CoverFlowSettleEasing = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
+// 拖动阻力：卡位前半段完全跟手，越过大半个卡位后平滑加重阻尼直到最低灵敏度
+private fun coverFlowDragSensitivity(page: Float, direction: Float): Float {
+    if (direction == 0f) return 1f
+    val withinSlot = if (direction > 0f) page - floor(page) else ceil(page) - page
+    if (withinSlot <= COVER_FLOW_DRAG_RESIST_START) return 1f
+    val t = ((withinSlot - COVER_FLOW_DRAG_RESIST_START) / (1f - COVER_FLOW_DRAG_RESIST_START))
+        .coerceIn(0f, 1f)
+    val eased = t * t * (3f - 2f * t)
+    return 1f - (1f - COVER_FLOW_DRAG_RESIST_MIN) * eased
+}
 
 // 播放列表的 3D cover flow：队列按环形排布，两侧是循环相邻的曲目。
 // 位置只由用户的手势决定——打开页面、切播放模式、随机重排、自动切歌都不会把当前项拉回居中，
@@ -198,6 +217,7 @@ internal fun PlayQueueCoverFlow(
                 (maxHeight - (coverSize * COVER_FLOW_CARD_HEIGHT_RATIO + CoverFlowLabelReserve)) / 2
                 ).coerceAtLeast(0.dp) + CoverFlowVerticalShift
             val centeredLeft = (maxWidth - coverSize) / 2
+            val cardTopPx = with(density) { cardTop.toPx() }
 
             fun settleTo(target: Float, velocityPxPerSec: Float) {
                 settleJob?.cancel()
@@ -206,15 +226,25 @@ internal fun PlayQueueCoverFlow(
                     browsing = false
                     return
                 }
-                // 一次滑到位：按跨越的格数略微拉长时长，长距离不会一上来就窜出去
-                val steps = abs(target - page)
-                val durationMs = (COVER_FLOW_SETTLE_MS * (0.75f + minOf(steps, 6f) * 0.2f)).toInt()
+                if (abs(target - page) < 0.001f) {
+                    page = target
+                    browsing = false
+                    return
+                }
+                // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
+                val velocitySlots = velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO)
                 settleJob = scope.launch {
                     animate(
                         initialValue = page,
                         targetValue = target,
-                        initialVelocity = velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO),
-                        animationSpec = motion.tween(durationMs, easing = CoverFlowSettleEasing)
+                        initialVelocity = velocitySlots,
+                        animationSpec = motion.spec(
+                            spring(
+                                dampingRatio = COVER_FLOW_SETTLE_DAMPING,
+                                stiffness = COVER_FLOW_SETTLE_STIFFNESS,
+                                visibilityThreshold = 0.001f
+                            )
+                        )
                     ) { value, _ -> page = value }
                     browsing = false
                 }
@@ -222,7 +252,16 @@ internal fun PlayQueueCoverFlow(
 
             val dragState = rememberDraggableState { delta ->
                 settleJob?.cancel()
-                page -= delta / (coverPx * COVER_FLOW_DRAG_RATIO)
+                // 拖动跟手阶段轻快；越过大半个卡位后阻力平滑增大，不把阻尼平均摊到整段
+                var remaining = -delta / (coverPx * COVER_FLOW_DRAG_RATIO)
+                val direction = if (remaining >= 0f) 1f else -1f
+                var chunks = 0
+                while (abs(remaining) > 1e-4f && chunks < COVER_FLOW_DRAG_MAX_CHUNKS) {
+                    val chunk = remaining.coerceIn(-COVER_FLOW_DRAG_CHUNK_SLOTS, COVER_FLOW_DRAG_CHUNK_SLOTS)
+                    page += chunk * coverFlowDragSensitivity(page, direction)
+                    remaining -= chunk
+                    chunks++
+                }
             }
 
             // 拖动/落位过程中 page 每帧都在变，所以整条链路上不在（组合期）读它：
@@ -339,24 +378,29 @@ internal fun PlayQueueCoverFlow(
                         },
                         onDragStopped = { velocity ->
                             val threshold = COVER_FLOW_FLING_THRESHOLD_DP * density.density
-                            val step = when {
-                                velocity < -threshold -> 1
-                                velocity > threshold -> -1
-                                else -> 0
+                            val absVelocity = abs(velocity)
+                            if (absVelocity >= threshold) {
+                                // 甩动越快滑过越多张：按速度分档决定滑 1～3 张，并由弹簧初速自然减速落位
+                                val direction = if (velocity < 0f) 1f else -1f
+                                val extra = ((absVelocity - threshold) / (threshold * COVER_FLOW_FLING_EXTRA_STEP_FACTOR))
+                                    .toInt().coerceIn(0, COVER_FLOW_FLING_MAX_EXTRA_STEPS)
+                                val target = (page + direction * (1 + extra)).roundToInt().toFloat()
+                                settleTo(target, velocity)
+                            } else {
+                                settleTo(page.roundToInt().toFloat(), 0f)
                             }
-                            val nearest = if (step != 0) page + step else page
-                            settleTo(nearest.roundToInt().toFloat(), velocity)
                         }
                     )
             ) {
-                // 卡片背后的整页手势层：单击按落点找最近的卡片（封面、倒影、信息条都算命中，
-                // 后方/被压住的卡片也能点中），非居中项一次滑到居中、居中项开始播放；
-                // 双击把正在播放的那张滑回居中。命中统一按屏幕坐标算，不依赖 3D 变换后的点击区域
+                // 卡片背后的整页手势层：单击按落点找最近卡片，但命中范围严格限定在封面本体矩形内
+                // （不含倒影、不含信息条），后方/被压住的卡片也能点中；非居中项一次滑到居中、
+                // 居中项开始播放；双击把正在播放的那张滑回居中。命中统一按屏幕坐标算，不依赖 3D 变换
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(size, currentIndex, coverPx, visibleRange) {
-                            fun hitSlotAt(x: Float): Int {
+                        .pointerInput(size, currentIndex, coverPx, visibleRange, cardTopPx) {
+                            fun hitSlotAt(x: Float, y: Float): Int {
+                                if (y < cardTopPx || y > cardTopPx + coverPx) return Int.MIN_VALUE
                                 val centerX = this.size.width / 2f
                                 val baseSlot = floor(page).toInt()
                                 var hitSlot = Int.MIN_VALUE
@@ -365,16 +409,12 @@ internal fun PlayQueueCoverFlow(
                                     val cardCenterX = centerX +
                                         coverFlowOffsetDp(slot - page, coverSize.value) * density.density
                                     val d = abs(x - cardCenterX)
-                                    if (d < hitDistance) {
+                                    if (d <= coverPx / 2f && d < hitDistance) {
                                         hitDistance = d
                                         hitSlot = slot
                                     }
                                 }
-                                return if (hitSlot == Int.MIN_VALUE || hitDistance > coverPx * 0.7f) {
-                                    Int.MIN_VALUE
-                                } else {
-                                    hitSlot
-                                }
+                                return hitSlot
                             }
                             val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
                             val touchSlop = viewConfiguration.touchSlop
@@ -384,7 +424,7 @@ internal fun PlayQueueCoverFlow(
                             // waitForUpOrCancellation 会返回 null 并取消本次点击
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                val hitSlot = hitSlotAt(down.position.x)
+                                val hitSlot = hitSlotAt(down.position.x, down.position.y)
                                 if (hitSlot == Int.MIN_VALUE) return@awaitEachGesture
                                 pressedSlot = hitSlot
                                 // 吃掉按下事件，避免穿透到底层播放页

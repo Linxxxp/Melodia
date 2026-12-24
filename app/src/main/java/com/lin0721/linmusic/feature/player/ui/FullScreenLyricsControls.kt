@@ -712,6 +712,7 @@ fun FullScreenControls(
     sleepTimerActive: Boolean = false,
     onSleepTimerClick: () -> Unit = {},
     onDislikeNotSupported: () -> Unit = {},
+    floatingBarVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -845,6 +846,7 @@ fun FullScreenControls(
             onTogglePlayPause = onTogglePlay,
             onPlayNext = onPlayNext,
             onCyclePlayMode = onCyclePlayMode,
+            visible = floatingBarVisible,
             modifier = Modifier.padding(top = MelodiaSpacing.sm)
         )
     }

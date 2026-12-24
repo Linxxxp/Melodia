@@ -61,8 +61,10 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.feature.player.presentation.hasSecondaryText
@@ -256,6 +258,20 @@ fun FullScreenLyricsView(
     // 歌词页手势拖动的纯 UI 交互态，不涉及业务数据，只在本组件内部使用
     var isUserScrolling by remember { mutableStateOf(false) }
 
+    // 底部浮动控制条静置 7 秒后自动淡出，任意触摸后重新出现
+    val barInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+    var floatingBarVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            floatingBarVisible = true
+            val touched = withTimeoutOrNull(FloatingBarIdleHideMs) { barInteractionChannel.receive() }
+            if (touched == null) {
+                floatingBarVisible = false
+                barInteractionChannel.receive()
+            }
+        }
+    }
+
     val isPlayingState = rememberUpdatedState(isPlaying)
 
     // 拖动/点击跳转播放进度后，同时结束用户滚动态，恢复自动跟随当前歌词行
@@ -327,11 +343,12 @@ fun FullScreenLyricsView(
                     }
                 }
             }
-            // Initial 阶段只观察不消费：按最后一次触摸落点记录底栏控制条靠左还是靠右
+            // Initial 阶段只观察不消费：按最后一次触摸落点记录底栏控制条靠左还是靠右，并重置其静置隐藏计时
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        barInteractionChannel.trySend(Unit)
                         val down = event.changes.firstOrNull { !it.previousPressed && it.pressed }
                         if (down != null) {
                             onControlsSideChange(down.position.x > size.width / 2f)
@@ -350,35 +367,21 @@ fun FullScreenLyricsView(
                     .windowInsetsPadding(topSafeInsets)
             ) {
                 val lyricsList: @Composable (Modifier) -> Unit = { listModifier ->
-                    FullScreenLyricsList(
-                        centerFirstLine = fullScreenLyricCenterFirstLine,
+                    FullScreenLyricsStage(
                         modifier = listModifier,
                         lyrics = lyrics,
                         currentIndex = currentIndex,
-                        activeIndices = activeIndices,
                         isLoading = isLoading,
-                        isUserScrolling = isUserScrolling,
                         highlightColor = highlightColor,
                         sungColor = sungColor,
-                        harmonySungColor = harmonySungColor,
-                        harmonyUnsungColor = harmonyUnsungColor,
                         translationColor = translationColor,
                         romanizationColor = romanizationColor,
                         currentPositionProvider = lyricPositionProvider,
-                        lazyListState = lazyListState,
-                        viewportHeightPx = dragState.viewportHeightPx,
-                        onViewportHeightChange = { height -> dragState.onViewportHeightChange(height) },
-                        gestureModifier = gestureModifier,
                         fontSize = effectiveLyricTextSize,
                         lyricsStyle = rememberPluginLyricsStyle(),
-                        alignment = fullScreenLyricAlignment,
                         secondaryMode = fullScreenLyricSecondaryMode,
-                        lineSpacing = fullScreenLyricLineSpacing,
-                        secondarySpacing = fullScreenLyricSecondarySpacing,
-                        advancedKaraokeEffect = fullScreenKaraokeAdvancedEffect,
-                        springScrollEnabled = fullScreenLyricSpringScroll,
                         isPlaying = isPlaying,
-                        onSeek = handleSeek,
+                        gestureModifier = gestureModifier,
                         onLyricClick = { line ->
                             if (fullScreenLyricAutoHideControls && areControlsVisible) {
                                 // 当控制栏显示时，轻触屏幕任意区域（包括歌词行）均立即隐藏控制栏，且不误触跳转进度
@@ -487,7 +490,8 @@ fun FullScreenLyricsView(
                         onLyricsSettingsClick = { showSettingsSheet = true },
                         isPersonalFm = isPersonalFm,
                         onTrashFm = onTrashFm,
-                        playerButtonLayout = lyricButtonLayout
+                        playerButtonLayout = lyricButtonLayout,
+                        floatingBarVisible = floatingBarVisible
                     )
                 }
                 }
