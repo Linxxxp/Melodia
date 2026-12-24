@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -80,7 +81,8 @@ internal fun FullScreenLyricsStage(
     isPlaying: Boolean,
     onLyricClick: (LyricLine) -> Unit,
     modifier: Modifier = Modifier.fillMaxSize(),
-    gestureModifier: Modifier = Modifier
+    gestureModifier: Modifier = Modifier,
+    horizontalPadding: Dp = 24.dp
 ) {
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
@@ -165,7 +167,7 @@ internal fun FullScreenLyricsStage(
                 val sweepActive = isCurrentSlot && current != null
 
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {

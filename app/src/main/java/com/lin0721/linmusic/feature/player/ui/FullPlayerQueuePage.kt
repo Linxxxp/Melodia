@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -138,8 +139,7 @@ internal fun FullPlayerQueuePage(
     lyricPositionProvider: () -> Long = currentPositionProvider,
     // 侧边停靠面板的「侧边 ↔ 全屏」切换；手机全屏页为 null
     onToggleSidebarFullscreen: (() -> Unit)? = null,
-    isSidebarFullscreen: Boolean = false,
-    onCenteredCoverBoundsChange: ((Rect) -> Unit)? = null
+    isSidebarFullscreen: Boolean = false
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
@@ -180,8 +180,9 @@ internal fun FullPlayerQueuePage(
     var lyricsLayerComposed by remember { mutableStateOf(lyricsMode) }
     var queueLayerComposed by remember { mutableStateOf(!lyricsMode) }
     var initializedMode by remember { mutableStateOf(lyricsMode) }
-    // 居中播放封面的实际屏幕矩形（由唱片架按实际布局上报）
-    var queueCenterBounds by remember { mutableStateOf<Rect?>(null) }
+    // 居中封面真实外接框查询器；过渡起点在切换瞬间取一次快照，不再随每个绘制帧变化
+    val coverCenterBounds = remember { CoverFlowCenterBounds() }
+    val morphStartBounds = remember { MorphStartBounds() }
 
     LaunchedEffect(visible, lyricsMode) {
         if (!visible) return@LaunchedEffect
@@ -191,6 +192,15 @@ internal fun FullPlayerQueuePage(
         if (lyricsMode) {
             lyricsLayerComposed = true
             queueLayerComposed = true
+            // 起点严格取唱片架当前居中封面在屏幕上的实际外接框（含当前缩放/旋转）
+            if (coverCenterBounds.current() == null) {
+                withTimeoutOrNull(100L) {
+                    while (coverCenterBounds.current() == null) {
+                        withFrameNanos { }
+                    }
+                }
+            }
+            coverCenterBounds.current()?.let { morphStartBounds.value = it }
             morph.animateTo(
                 targetValue = 1f,
                 animationSpec = motion.spec(spring(dampingRatio = 0.95f, stiffness = 240f))
@@ -199,24 +209,21 @@ internal fun FullPlayerQueuePage(
         } else {
             lyricsLayerComposed = true
             if (!queueLayerComposed) {
-                // 先让唱片架完成一次布局拿到居中封面真实矩形，再开始回程动画
-                queueCenterBounds = null
                 queueLayerComposed = true
             }
+            // 等唱片架完成布局并给出当前居中封面外接框后再启动回程，避免从旧位置起步
             withTimeoutOrNull(160L) {
-                while (queueCenterBounds == null) {
+                while (coverCenterBounds.current() == null) {
                     withFrameNanos { }
                 }
             }
+            coverCenterBounds.current()?.let { morphStartBounds.value = it }
             morph.animateTo(
                 targetValue = 0f,
                 animationSpec = motion.spec(spring(dampingRatio = 0.95f, stiffness = 240f))
             )
             lyricsLayerComposed = false
         }
-    }
-    val bottomBarGuardPx = with(density) {
-        (QueueBottomBarReserve + melodiaNavigationBarBottomPadding()).toPx()
     }
 
     AnimatedVisibility(
@@ -233,14 +240,10 @@ internal fun FullPlayerQueuePage(
                 animateMesh = isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
-                    // 只处理落在空白处的双击（顺带吃掉这次点击，不再往下传给底层播放页）；
-                    // 底栏区域与封面/倒影/信息条不触发回中
-                    .pointerInput(bottomBarGuardPx) {
-                        detectTapGestures(onDoubleTap = { offset ->
-                            if (offset.y < size.height - bottomBarGuardPx) {
-                                recenterRequest++
-                            }
-                        })
+                    // 除封面本体与各个按钮外的所有位置（含倒影/信息条/背景）双击都回到当前播放唱片居中；
+                    // 封面与按钮会消费触摸，不会冒泡到这里
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { recenterRequest++ })
                     }
                     // Initial 阶段只观察不消费：任何触摸都重置静置计时，并按落点记录控制条靠左还是靠右
                     .pointerInput(Unit) {
@@ -282,14 +285,17 @@ internal fun FullPlayerQueuePage(
                         val maxH = maxHeight
                         val wide = maxW >= 600.dp
                         val sidePadding = if (wide) MelodiaSpacing.xl else MelodiaSpacing.lg
-                        val coverGap = if (wide) 24.dp else 14.dp
+                        // 纯歌词态封面离开左边缘留出明显间隙，同时与右侧歌词栏保持呼吸感
+                        val coverLeftInset = if (wide) 52.dp else 40.dp
+                        val coverGap = if (wide) 28.dp else 18.dp
                         val coverSize = if (wide) {
-                            minOf(maxW * 0.26f, maxH * 0.50f, 260.dp)
+                            minOf(maxW * 0.24f, maxH * 0.50f, 240.dp)
                         } else {
-                            minOf(maxW * 0.26f, maxH * 0.38f).coerceIn(84.dp, 168.dp)
+                            minOf(maxW * 0.24f, maxH * 0.38f).coerceIn(80.dp, 156.dp)
                         }
-                        val coverTargetLeft = sidePadding
+                        val coverTargetLeft = coverLeftInset
                         val coverTargetTop = (maxH - coverSize) / 2
+                        val coverShape = RoundedCornerShape(QueueCoverCorner)
                         val contentHeightPx = with(density) { maxH.toPx() }
                         val topLyricCenterPx = with(density) { QueueLyricBlockCenter.toPx() }
                         val slideFromTopPx = (contentHeightPx * 0.5f - topLyricCenterPx).coerceAtLeast(0f)
@@ -317,9 +323,10 @@ internal fun FullPlayerQueuePage(
                                     onPlayAtIndex = onPlayAtIndex,
                                     recenterRequest = recenterRequest,
                                     interactionChannel = interactionChannel,
-                                    onCenteredCoverBoundsChange = { bounds ->
-                                        queueCenterBounds = bounds
-                                        onCenteredCoverBoundsChange?.invoke(bounds)
+                                    centerBounds = coverCenterBounds,
+                                    // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
+                                    centerCardAlphaProvider = {
+                                        if (morph.value > 0.001f) 0f else 1f
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -343,9 +350,10 @@ internal fun FullPlayerQueuePage(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = sidePadding),
+                                        .padding(end = sidePadding),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Spacer(modifier = Modifier.width(coverLeftInset))
                                     Spacer(modifier = Modifier.size(coverSize))
                                     Spacer(modifier = Modifier.width(coverGap))
                                     FullScreenLyricsStage(
@@ -365,7 +373,8 @@ internal fun FullPlayerQueuePage(
                                         onLyricClick = {},
                                         modifier = Modifier
                                             .weight(1f)
-                                            .fillMaxHeight()
+                                            .fillMaxHeight(),
+                                        horizontalPadding = if (wide) 24.dp else 16.dp
                                     )
                                 }
                             }
@@ -380,8 +389,9 @@ internal fun FullPlayerQueuePage(
                                 .onGloballyPositioned { targetRootBounds = it.boundsInRoot() }
                                 .graphicsLayer {
                                     val p = morph.value
-                                    val start = queueCenterBounds
+                                    val start = morphStartBounds.value
                                     val target = targetRootBounds
+                                    // 与居中卡片隐藏条件严格互补：同一帧完成交接
                                     alpha = if (p <= 0.001f) 0f else 1f
                                     if (start != null && target != null && target.width > 0f && p < 1f) {
                                         val startCenter = start.center
@@ -394,7 +404,12 @@ internal fun FullPlayerQueuePage(
                                         scaleY = scale
                                     }
                                 }
-                                .clip(RoundedCornerShape(QueueCoverCorner))
+                                .clip(coverShape)
+                                .border(
+                                    width = 1.dp,
+                                    color = MelodiaColors.Outline.copy(alpha = 0.35f),
+                                    shape = coverShape
+                                )
                         ) {
                             AntiFlickerCoverImage(
                                 url = coverUrl,
@@ -426,7 +441,8 @@ internal fun FullPlayerQueuePage(
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .padding(bottom = melodiaNavigationBarBottomPadding())
-                            .padding(horizontal = 16.dp)
+                            // 左右安全边距在导航栏 padding 之外再留一档，横竖屏/侧边/全屏统一
+                            .padding(horizontal = MelodiaSpacing.lg)
                             .padding(top = 4.dp, bottom = 18.dp)
                     ) {
                         PlayerFloatingControlBar(
@@ -446,6 +462,11 @@ internal fun FullPlayerQueuePage(
             }
         }
     }
+}
+
+// 形态过渡起点快照（普通引用，不触发重组；由 morph 绘制帧驱动重算）
+private class MorphStartBounds {
+    var value: Rect? = null
 }
 
 // 底色柔化：往自身灰度方向混一点，降低饱和度但不改变明度
