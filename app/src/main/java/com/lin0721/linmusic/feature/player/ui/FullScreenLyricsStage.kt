@@ -82,13 +82,20 @@ internal fun FullScreenLyricsStage(
     onLyricClick: (LyricLine) -> Unit,
     modifier: Modifier = Modifier.fillMaxSize(),
     gestureModifier: Modifier = Modifier,
-    horizontalPadding: Dp = 24.dp
+    horizontalPadding: Dp = 24.dp,
+    // 传入面板实际宽度后按宽度自适应字号：常见 7 字左右的当前句约铺满面板宽度的 2/3
+    panelWidth: Dp? = null
 ) {
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
     val fontScale = lyricsStyle?.fontScale ?: 1f
-    val mainFontSize = (fontSize * MainFontMultiplier * fontScale).coerceIn(22f, 48f)
-    val nextFontSize = (mainFontSize * NextFontScale).coerceIn(16f, 34f)
+    val mainFontSize = if (panelWidth != null) {
+        (panelWidth.value * AdaptiveFontWidthRatio * (fontSize / 22f) * fontScale)
+            .coerceIn(26f, 56f)
+    } else {
+        (fontSize * MainFontMultiplier * fontScale).coerceIn(22f, 48f)
+    }
+    val nextFontSize = (mainFontSize * NextFontScale).coerceIn(16f, 40f)
     val secondaryFontSize = (mainFontSize * SecondaryFontScale).coerceIn(13f, 22f)
     val ink = sungColor ?: MelodiaColors.TextPrimary
     val lyricsFont = LocalMelodiaFonts.current.lyrics
@@ -336,6 +343,8 @@ private const val UnsungAlpha = 0.46f
 private const val NextLineAlpha = 0.38f
 private const val SecondaryAlpha = 0.66f
 private const val MainFontMultiplier = 1.35f
+// 面板宽度自适应系数：默认设置下约 7 个汉字宽 ≈ 面板宽度的 2/3
+private const val AdaptiveFontWidthRatio = 0.09f
 private const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L

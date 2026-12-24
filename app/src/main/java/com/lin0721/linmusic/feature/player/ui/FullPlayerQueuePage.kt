@@ -97,7 +97,7 @@ import org.koin.compose.koinInject
 // 纯歌词态：居中的播放封面从中间平移缩放到左侧固定位，大字歌词从顶部迷你歌词位置同步滑入到两栏右侧并真正上下居中；
 // 底栏与顶栏都是覆盖层，不参与内容列高，7 秒静置淡出、触摸淡入。
 private val QueueTopBarReserve = 52.dp
-private val QueueBottomBarReserve = 62.dp
+private val QueueBottomBarReserve = 70.dp
 private val QueueLyricBlockCenter = 93.dp
 private val QueueCoverCorner = 14.dp
 // 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
@@ -284,14 +284,14 @@ internal fun FullPlayerQueuePage(
                         val maxW = maxWidth
                         val maxH = maxHeight
                         val wide = maxW >= 600.dp
-                        val sidePadding = if (wide) MelodiaSpacing.xl else MelodiaSpacing.lg
-                        // 纯歌词态封面离开左边缘留出明显间隙，同时与右侧歌词栏保持呼吸感
-                        val coverLeftInset = if (wide) 52.dp else 40.dp
+                        val sidePadding = if (wide) MelodiaSpacing.xl else 16.dp
+                        // 纯歌词态封面离屏幕左边缘更远、尺寸更大，与右侧歌词栏间距相应微调
+                        val coverLeftInset = if (wide) 68.dp else 52.dp
                         val coverGap = if (wide) 28.dp else 18.dp
                         val coverSize = if (wide) {
-                            minOf(maxW * 0.24f, maxH * 0.50f, 240.dp)
+                            minOf(maxW * 0.27f, maxH * 0.52f, 280.dp)
                         } else {
-                            minOf(maxW * 0.24f, maxH * 0.38f).coerceIn(80.dp, 156.dp)
+                            minOf(maxW * 0.26f, maxH * 0.40f).coerceIn(90.dp, 172.dp)
                         }
                         val coverTargetLeft = coverLeftInset
                         val coverTargetTop = (maxH - coverSize) / 2
@@ -374,7 +374,8 @@ internal fun FullPlayerQueuePage(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight(),
-                                        horizontalPadding = if (wide) 24.dp else 16.dp
+                                        horizontalPadding = if (wide) 24.dp else 12.dp,
+                                        panelWidth = maxW
                                     )
                                 }
                             }
@@ -441,9 +442,9 @@ internal fun FullPlayerQueuePage(
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .padding(bottom = melodiaNavigationBarBottomPadding())
-                            // 左右安全边距在导航栏 padding 之外再留一档，横竖屏/侧边/全屏统一
-                            .padding(horizontal = MelodiaSpacing.lg)
-                            .padding(top = 4.dp, bottom = 18.dp)
+                            // 左右与下边距都再放大一档，横竖屏/侧边/全屏统一
+                            .padding(horizontal = MelodiaSpacing.xl)
+                            .padding(top = 4.dp, bottom = 26.dp)
                     ) {
                         PlayerFloatingControlBar(
                             isQueueActive = !lyricsMode,
@@ -507,29 +508,14 @@ private fun QueuePageTopBar(
             .padding(top = MelodiaSpacing.md, bottom = MelodiaSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (onToggleSidebarFullscreen != null) {
-            MelodiaIconButton(onClick = onToggleSidebarFullscreen) {
-                Icon(
-                    imageVector = MelodiaIcons.Sidebar,
-                    contentDescription = if (isSidebarFullscreen) S.player.core.collapseSidebarDesc else S.player.core.expandFullscreenDesc,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer { scaleX = if (isPanelAtStart) -1f else 1f }
-                )
-            }
-            Spacer(modifier = Modifier.size(4.dp))
-        }
-        MelodiaIconButton(onClick = onDismiss) {
-            Icon(
-                imageVector = MelodiaIcons.ChevronDown,
-                contentDescription = if (lyricsMode) S.player.lyrics.collapseLyricsDesc else S.common.close,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(32.dp)
-            )
-        }
+        // 与全屏/侧边播放页共用同一组左上角按钮组件：同一尺寸、间距与基线，两种形态位置完全一致
+        FullPlayerCollapseButtons(
+            onClose = onDismiss,
+            onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+            isSidebarFullscreen = isSidebarFullscreen
+        )
         if (lyricsMode) {
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
