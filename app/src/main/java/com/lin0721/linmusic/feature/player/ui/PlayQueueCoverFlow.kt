@@ -107,7 +107,8 @@ private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
 // 唱片架整体（封面 + 倒影 + 信息条）相对垂直中心再往下移一点
-private val CoverFlowVerticalShift = 11.dp
+// 封面、倒影、歌曲信息三件套整体下移：11dp → 26dp（共 +15dp），底部歌词块位置不动
+private val CoverFlowVerticalShift = 26.dp
 // 信息条相对封面单独再往上收一点，与封面分开调
 private val CoverFlowLabelUpShift = 3.dp
 
@@ -480,11 +481,9 @@ internal fun PlayQueueCoverFlow(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(size, currentIndex, coverPx, visibleRange, cardTopPx, labelReservePx) {
-                            // 用按下瞬间的几何快照（当时的 page、槽位位置与尺寸）判断点了哪张卡，
-                            // 不随后续动画中途的位置变化重新换算
-                            fun hitSlotAt(x: Float, y: Float): Int {
+                            // 用按下瞬间的几何快照（传入当时的 page，而不是滑动中的实时 page）判断点了哪张卡
+                            fun hitSlotAt(x: Float, y: Float, pageSnapshot: Float): Int {
                                 if (y < cardTopPx || y > cardTopPx + coverPx) return Int.MIN_VALUE
-                                val pageSnapshot = page
                                 val centerX = this.size.width / 2f
                                 val baseSlot = floor(pageSnapshot).toInt()
                                 var hitSlot = Int.MIN_VALUE
@@ -500,70 +499,68 @@ internal fun PlayQueueCoverFlow(
                                 }
                                 return hitSlot
                             }
-                            // 单击动作延迟到双击窗口之后再触发：窗口内同一张卡再次点击直接走双击语义，
-                            // 避免第一次点击立刻开始落位动画导致第二次按下命中到相邻卡片
+                            // 单击抬手立即生效（非居中直接落位、居中播放/暂停）；
+                            // 双击窗口内第二下用第一下按下时的几何快照命中同一张卡，避免落位途中误判相邻卡。
                             val doubleTapDelay = viewConfiguration.doubleTapTimeoutMillis.coerceIn(250L, 300L)
-                            coroutineScope {
-                                val gestureScope = this
-                                var pendingTapJob: Job? = null
-                                var pendingTapSlot = Int.MIN_VALUE
-                                var pendingTapWasCenter = false
-                                // 拖动一旦消费位移 waitForUpOrCancellation 返回 null 并取消本次点击
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    val hitSlot = hitSlotAt(down.position.x, down.position.y)
-                                    // 未命中封面本体（倒影/信息条/空白）：不消费，交给页面层双击回中；单击不切歌
-                                    if (hitSlot == Int.MIN_VALUE) {
-                                        // 落点在空白并可能开始拖动时，取消尚未触发的单击
-                                        pendingTapJob?.cancel()
-                                        pendingTapJob = null
-                                        pendingTapSlot = Int.MIN_VALUE
-                                        return@awaitEachGesture
-                                    }
-                                    val wasCenter = abs(hitSlot - page) < 0.5f
-                                    pressedSlot = hitSlot
-                                    // 吃掉按下事件，避免穿透到底层播放页
+                            var lastTapSlot = Int.MIN_VALUE
+                            var lastTapWasCenter = false
+                            var lastTapPageSnapshot = 0f
+                            var lastTapUpTime = Long.MIN_VALUE
+                            // 拖动一旦消费位移 waitForUpOrCancellation 返回 null 并取消本次点击
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val downSnapshotPage = page
+                                val sameCardAsLastTap = lastTapSlot != Int.MIN_VALUE &&
+                                    down.uptimeMillis - lastTapUpTime <= doubleTapDelay &&
+                                    hitSlotAt(down.position.x, down.position.y, lastTapPageSnapshot) == lastTapSlot
+                                if (sameCardAsLastTap) {
                                     down.consume()
                                     val up = waitForUpOrCancellation()
-                                    pressedSlot = null
                                     if (up == null) {
-                                        pendingTapJob?.cancel()
-                                        pendingTapJob = null
-                                        pendingTapSlot = Int.MIN_VALUE
+                                        lastTapSlot = Int.MIN_VALUE
                                         return@awaitEachGesture
                                     }
                                     up.consume()
-                                    val sameCardPending = pendingTapJob?.isActive == true &&
-                                        pendingTapSlot == hitSlot
-                                    if (sameCardPending) {
-                                        pendingTapJob?.cancel()
-                                        pendingTapJob = null
-                                        pendingTapSlot = Int.MIN_VALUE
-                                        if (pendingTapWasCenter) {
-                                            // 双击居中封面：保持单击居中的播放/暂停原逻辑
-                                            onPlayAtIndex(modulo(hitSlot, size))
-                                        } else {
-                                            // 双击非居中封面：滑到居中并直接播放那一首
-                                            browsing = true
-                                            settleTo(hitSlot.toFloat(), 0f)
-                                            onPlayAtIndex(modulo(hitSlot, size))
-                                        }
-                                    } else {
-                                        pendingTapJob?.cancel()
-                                        pendingTapSlot = hitSlot
-                                        pendingTapWasCenter = wasCenter
-                                        pendingTapJob = gestureScope.launch {
-                                            delay(doubleTapDelay)
-                                            pendingTapSlot = Int.MIN_VALUE
-                                            pendingTapJob = null
-                                            if (pendingTapWasCenter) {
-                                                onPlayAtIndex(modulo(hitSlot, size))
-                                            } else {
-                                                browsing = true
-                                                settleTo(hitSlot.toFloat(), 0f)
-                                            }
-                                        }
+                                    val doubleSlot = lastTapSlot
+                                    val doubleWasCenter = lastTapWasCenter
+                                    lastTapSlot = Int.MIN_VALUE
+                                    if (!doubleWasCenter) {
+                                        // 双击非居中封面：滑到居中并直接播放那一首（首击已开始落位）
+                                        browsing = true
+                                        settleTo(doubleSlot.toFloat(), 0f)
+                                        onPlayAtIndex(modulo(doubleSlot, size))
                                     }
+                                    // 双击居中封面：首击已执行播放/暂停，第二下不重复切换
+                                    return@awaitEachGesture
+                                }
+                                val hitSlot = hitSlotAt(down.position.x, down.position.y, downSnapshotPage)
+                                // 未命中封面本体（倒影/信息条/空白）：不消费，交给页面层双击回中；单击不切歌
+                                if (hitSlot == Int.MIN_VALUE) {
+                                    lastTapSlot = Int.MIN_VALUE
+                                    return@awaitEachGesture
+                                }
+                                val wasCenter = abs(hitSlot - downSnapshotPage) < 0.5f
+                                pressedSlot = hitSlot
+                                // 吃掉按下事件，避免穿透到底层播放页
+                                down.consume()
+                                val up = waitForUpOrCancellation()
+                                pressedSlot = null
+                                if (up == null) {
+                                    lastTapSlot = Int.MIN_VALUE
+                                    return@awaitEachGesture
+                                }
+                                up.consume()
+                                lastTapSlot = hitSlot
+                                lastTapWasCenter = wasCenter
+                                lastTapPageSnapshot = downSnapshotPage
+                                lastTapUpTime = up.uptimeMillis
+                                if (wasCenter) {
+                                    // 单击居中封面立即播放/暂停
+                                    onPlayAtIndex(modulo(hitSlot, size))
+                                } else {
+                                    // 单击非居中封面立即开始落位（不切歌），抬手无等待感
+                                    browsing = true
+                                    settleTo(hitSlot.toFloat(), 0f)
                                 }
                             }
                         }

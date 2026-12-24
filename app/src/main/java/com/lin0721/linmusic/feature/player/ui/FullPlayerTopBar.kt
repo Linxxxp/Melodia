@@ -51,6 +51,7 @@ fun FullPlayerTopBar(
     currentPositionProvider: () -> Long = { 0L },
     duration: Long = 0L,
     onArtistClick: (() -> Unit)? = null,
+    showCloseButton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     // 与全屏背景顶部同色纯色铺底，不做光斑/模糊
@@ -73,13 +74,18 @@ fun FullPlayerTopBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MelodiaIconButton(onClick = onClose) {
-                    Icon(
-                        MelodiaIcons.ChevronDown,
-                        contentDescription = null,
-                        tint = MelodiaColors.TextPrimary,
-                        modifier = Modifier.size(32.dp)
-                    )
+                if (showCloseButton) {
+                    MelodiaIconButton(onClick = onClose) {
+                        Icon(
+                            MelodiaIcons.ChevronDown,
+                            contentDescription = null,
+                            tint = MelodiaColors.TextPrimary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                } else {
+                    // 左上角收起按钮由容器级共用顶栏渲染，这里保留占位避免标题与右侧按钮位移
+                    Spacer(modifier = Modifier.size(40.dp))
                 }
                 Column(
                     modifier = Modifier

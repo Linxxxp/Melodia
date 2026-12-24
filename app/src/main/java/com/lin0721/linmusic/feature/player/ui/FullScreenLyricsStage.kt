@@ -1,6 +1,5 @@
 package com.lin0721.linmusic.feature.player.ui
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -14,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,15 +35,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -51,12 +54,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.player.domain.WordInfo
 import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
 import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -64,19 +69,26 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.feature.player.presentation.secondaryText
+import java.text.BreakIterator
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
+import kotlin.math.sqrt
 
-// 纯歌词页：对齐 olbyine-music 的两句大字版式与流光扫光。
-// 只显示当前句与下一句：当前句以整句播放进度推进渐变扫光（暗字 20%，亮字按 300ms 墨色缓动淡入，
-// 退出 450ms 淡回暗部），下一句静态弱化到 22%；换句使用 LyricKt 全屏行滚动的过阻尼弹簧（位移一个行步距），
-// 句透明度 400ms cubic-bezier(.25,.1,.25,1)；当前句另有整句轻微上浮 + 柔光（1s），不涉及逐字时间轴。
-// 扫光/微动/辉光进度只在绘制阶段读取，帧循环仅在当前句演唱期间运行，扫完即停；UiMotion 关闭时全部 snap。
+// 纯歌词页：对齐 olbyine-music LyricKt 的两句大字版式与逐字/逐词流光。
+// 只显示当前句与下一句：当前句按逐字/逐词时间轴推进扫光（词间 gap 停住、起止 feather 边缘补偿、
+// 未扫到 0.20 扫到 1.0），逐字有词开始后的轻上浮，长时值词/末词带 emphasis（放大、错位、上浮、同色辉光）。
+// 换句保留 LyricKt 行滚动过阻尼弹簧、当前句 0.97→1.0 缩放弹簧、句透明度 400ms cubic-bezier 与墨色 300/450ms。
+// 逐字进度与逐字变换只在绘制阶段读取，帧循环仅在当前句演唱期间运行；UiMotion 关闭时全部 snap。
 @Composable
 internal fun FullScreenLyricsStage(
     lyrics: List<LyricLine>,
@@ -96,42 +108,54 @@ internal fun FullScreenLyricsStage(
     gestureModifier: Modifier = Modifier,
     horizontalPadding: Dp = 24.dp,
     // 传入面板实际宽度后按宽度自适应字号：常见 7 字左右的当前句约铺满面板宽度的 2/3
-    panelWidth: Dp? = null
+    panelWidth: Dp? = null,
+    // 唱片架迷你歌词 ↔ 纯歌词大字共享同一元素时，下一句透明度随 morph 连续过渡
+    nextLineAlphaMorphProvider: (() -> Float)? = null
 ) {
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
     val fontScale = lyricsStyle?.fontScale ?: 1f
-    val mainFontSize = if (panelWidth != null) {
-        (panelWidth.value * AdaptiveFontWidthRatio * (fontSize / 22f) * fontScale)
-            .coerceIn(26f, 56f)
-    } else {
-        (fontSize * MainFontMultiplier * fontScale).coerceIn(22f, 48f)
-    }
-    val nextFontSize = (mainFontSize * NextFontScale).coerceIn(16f, 40f)
-    val secondaryFontSize = (mainFontSize * SecondaryFontScale).coerceIn(13f, 22f)
     val ink = sungColor ?: MelodiaColors.TextPrimary
     val lyricsFont = LocalMelodiaFonts.current.lyrics
-    val mainStyle = TextStyle(
-        fontSize = mainFontSize.sp,
-        lineHeight = (mainFontSize * 1.32f).sp,
-        // 对齐 olbyine-music LyricKt 的行重：当前句 700，背景句 500；非静态行无额外字距变化
-        fontWeight = FontWeight.Bold,
-        fontFamily = lyricsFont
-    )
-    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val measurer = rememberTextMeasurer(cacheSize = 16)
     val density = LocalDensity.current
-    val emPx = remember(mainFontSize, density) { with(density) { mainFontSize.sp.toPx() } }
-    // 一个行步距：当前句行高 + 行距，对应 LyricKt 全屏行列表滚动时新旧行中心的距离
-    val lineStepPx = remember(mainFontSize, density) {
-        with(density) {
-            (mainFontSize * 1.32f).sp.toPx().roundToInt() + LineGap.roundToPx()
-        }
-    }
 
-    Box(
+    // 以当前实际可见宽高为唯一来源动态定字号：宽度变化（停靠/全屏、分屏、封面占位变化）当帧重算
+    BoxWithConstraints(
         modifier = modifier.then(gestureModifier),
         contentAlignment = Alignment.Center
     ) {
+        val currentText = lyrics.getOrNull(currentIndex)?.text?.ifBlank { "♪" } ?: ""
+        val mainFontSize = rememberLyricMainFontSize(
+            text = currentText,
+            visibleWidth = maxWidth,
+            visibleHeight = maxHeight,
+            horizontalPadding = horizontalPadding,
+            density = density,
+            measurer = measurer,
+            lyricsFont = lyricsFont,
+            fontSizeSetting = fontSize,
+            fontScale = fontScale
+        )
+        // 当前句与下一句 / 辅助行保持固定比例
+        val nextFontSize = mainFontSize * NextFontScale
+        val secondaryFontSize = mainFontSize * SecondaryFontScale
+        val mainStyle = remember(mainFontSize, lyricsFont) {
+            TextStyle(
+                fontSize = mainFontSize.sp,
+                lineHeight = (mainFontSize * 1.32f).sp,
+                // 对齐 olbyine-music LyricKt 的行重：当前句 700，背景句 500
+                fontWeight = FontWeight.Bold,
+                fontFamily = lyricsFont
+            )
+        }
+        val emPx = remember(mainFontSize, density) { with(density) { mainFontSize.sp.toPx() } }
+        // 一个行步距：当前句行高 + 行距，对应 LyricKt 全屏行列表滚动时新旧行中心的距离
+        val lineStepPx = remember(mainFontSize, density) {
+            with(density) {
+                (mainFontSize * 1.32f).sp.toPx().roundToInt() + LineGap.roundToPx()
+            }
+        }
         if (isLoading && lyrics.isEmpty()) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
@@ -194,13 +218,9 @@ internal fun FullScreenLyricsStage(
                     lyricPlayDurationMs(it, lyrics.getOrNull(shown + 1))
                 } ?: 0L
                 val positionState = rememberUpdatedState(currentPositionProvider)
-                var frameTick by remember(shown) { mutableLongStateOf(0L) }
+                val frameTick = remember(shown) { mutableLongStateOf(0L) }
 
-                // 整句进入进度（1s）：上浮与辉光共用；墨色 300ms 进入 / 450ms 退出；句透明度 400ms
-                // 全部用 Animatable 在绘制层读取，不触发逐帧重组
-                val enterProgress = remember(shown, current?.timeMs, current?.text) {
-                    Animatable(if (motionEnabled && isCurrentSlot) 0f else 1f)
-                }
+                // 墨色 300ms 进入 / 450ms 退出；句透明度 400ms；全部用 Animatable 在绘制层读取，不逐帧重组
                 val inkAlphaAnim = remember(shown, current?.timeMs, current?.text) {
                     Animatable(if (motionEnabled && isCurrentSlot) 0f else 1f)
                 }
@@ -208,19 +228,6 @@ internal fun FullScreenLyricsStage(
                     Animatable(if (motionEnabled && isCurrentSlot) InactiveLineAlpha else 1f)
                 }
 
-                LaunchedEffect(shown, current?.timeMs, current?.text, isCurrentSlot, motionEnabled) {
-                    if (!isCurrentSlot) {
-                        enterProgress.snapTo(1f)
-                    } else if (!motionEnabled) {
-                        enterProgress.snapTo(1f)
-                    } else {
-                        enterProgress.snapTo(0f)
-                        enterProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(LineEnterWarmupMs, easing = LinearEasing)
-                        )
-                    }
-                }
                 LaunchedEffect(shown, current?.timeMs, current?.text, isCurrentSlot, motionEnabled) {
                     when {
                         !motionEnabled -> inkAlphaAnim.snapTo(if (isCurrentSlot) 1f else 0f)
@@ -260,47 +267,10 @@ internal fun FullScreenLyricsStage(
                     val duration = lineDurationMs.takeIf { it > 0L } ?: DefaultSweepDurationMs
                     while (true) {
                         val finished = withFrameNanos { frameNanos ->
-                            frameTick = frameNanos
+                            frameTick.longValue = frameNanos
                             positionState.value() - line.timeMs >= duration
                         }
                         if (finished) break
-                    }
-                }
-
-                val sweepProgress: () -> Float = {
-                    val line = current
-                    if (!isCurrentSlot || !motionEnabled || line == null) {
-                        1f
-                    } else {
-                        val duration = lineDurationMs.takeIf { it > 0L } ?: DefaultSweepDurationMs
-                        ((positionState.value() - line.timeMs).toFloat() / duration).coerceIn(0f, 1f)
-                    }
-                }
-                val sweepActive = isCurrentSlot && current != null
-                val floatOffsetPx: () -> Float = {
-                    val t = enterProgress.value.coerceIn(0f, 1f)
-                    -LineEnterFloatEm * emPx * (1f - LineEaseOutEasing.transform(t))
-                }
-                val glowAlpha: () -> Float = {
-                    if (!motionEnabled || !isCurrentSlot) {
-                        0f
-                    } else {
-                        val t = enterProgress.value.coerceIn(0f, 1f)
-                        val envelope = if (t <= GlowRiseFraction) {
-                            t / GlowRiseFraction
-                        } else {
-                            (1f - (t - GlowRiseFraction) / (1f - GlowRiseFraction)).coerceIn(0f, 1f)
-                        }
-                        GlowPeakAlpha * envelope
-                    }
-                }
-                val glowRadiusPx: () -> Float = {
-                    if (!motionEnabled || !isCurrentSlot) {
-                        0f
-                    } else {
-                        val t = enterProgress.value.coerceIn(0f, 1f)
-                        val grow = LineEaseOutEasing.transform((t / GlowRadiusRiseFraction).coerceIn(0f, 1f))
-                        GlowRadiusEm * emPx * grow
                     }
                 }
 
@@ -313,23 +283,20 @@ internal fun FullScreenLyricsStage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer {
-                                    alpha = wrapperAlpha.value
-                                    translationY = floatOffsetPx()
-                                },
+                                .graphicsLayer { alpha = wrapperAlpha.value },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             SweepLyricLine(
                                 line = current,
+                                lineDurationMs = lineDurationMs,
                                 measurer = measurer,
                                 style = mainStyle,
                                 ink = ink,
-                                progress = sweepProgress,
-                                active = sweepActive,
-                                frameTick = frameTick,
+                                emPx = emPx,
+                                motionEnabled = motionEnabled,
+                                frameTick = { frameTick.longValue },
+                                positionProvider = { positionState.value() },
                                 inkAlpha = { inkAlphaAnim.value },
-                                glowAlpha = glowAlpha,
-                                glowRadiusPx = glowRadiusPx,
                                 modifier = Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
                             )
                             val secondary = secondaryText(current, secondaryMode)
@@ -364,9 +331,11 @@ internal fun FullScreenLyricsStage(
                             lineHeight = (nextFontSize * 1.32f).sp,
                             fontFamily = lyricsFont,
                             fontWeight = FontWeight.Medium,
-                            color = ink.copy(
-                                alpha = ink.alpha * (if (isCurrentSlot) InactiveLineAlpha else 0f)
-                            ),
+                            color = if (nextLineAlphaMorphProvider == null) {
+                                ink.copy(alpha = ink.alpha * (if (isCurrentSlot) InactiveLineAlpha else 0f))
+                            } else {
+                                ink
+                            },
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -374,6 +343,14 @@ internal fun FullScreenLyricsStage(
                                 .graphicsLayer {
                                     scaleX = LineInactiveScale
                                     scaleY = LineInactiveScale
+                                    if (nextLineAlphaMorphProvider != null) {
+                                        val p = nextLineAlphaMorphProvider().coerceIn(0f, 1f)
+                                        alpha = if (isCurrentSlot) {
+                                            ink.alpha * (0.55f + (InactiveLineAlpha - 0.55f) * p)
+                                        } else {
+                                            0f
+                                        }
+                                    }
                                 }
                                 .pressable(MelodiaPress.None) { onLyricClick(next) }
                         )
@@ -387,110 +364,192 @@ internal fun FullScreenLyricsStage(
 @Composable
 private fun SweepLyricLine(
     line: LyricLine,
+    lineDurationMs: Long,
     measurer: TextMeasurer,
     style: TextStyle,
     ink: Color,
-    progress: () -> Float,
-    active: Boolean,
-    frameTick: Long,
+    emPx: Float,
+    motionEnabled: Boolean,
+    frameTick: () -> Long,
+    positionProvider: () -> Long,
     inkAlpha: () -> Float,
-    glowAlpha: () -> Float = { 0f },
-    glowRadiusPx: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     val text = line.text.ifBlank { "♪" }
-    val layout = remember(text, measurer, style) {
-        measurer.measure(text, style, overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
+    val fallbackDurationMs = lineDurationMs.takeIf { it > 0L } ?: DefaultSweepDurationMs
+    val model = remember(text, line.words, fallbackDurationMs, style, measurer) {
+        buildLyricDrawModel(
+            text = text,
+            words = line.words,
+            fallbackDurationMs = fallbackDurationMs,
+            style = style,
+            measurer = measurer
+        )
     }
-    val follow = remember(text) { SweepFollow() }
-    val glowFollow = remember(text) { SweepFollow() }
-    val height = with(LocalDensity.current) { layout.size.height.toDp() }
-    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val follow = remember(model) { SweepFollow() }
+    val height = with(LocalDensity.current) { model.fullLayout.size.height.toDp() }
+    val textWidth = model.textWidth
     Box(
         modifier = modifier.fillMaxWidth().height(height)
     ) {
-        // 整句柔光：与 ink 同色，绘制在主层之下；半径与 alpha 都在绘制层读取进度，不逐帧重组
-        Spacer(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer {
-                    val alpha = glowAlpha()
-                    this.alpha = alpha
-                    val radius = glowRadiusPx()
-                    renderEffect = if (blurSupported && radius > 0.5f && alpha > 0.001f) {
-                        BlurEffect(radius, radius, TileMode.Decal)
-                    } else {
-                        null
-                    }
-                }
-                .drawBehind {
-                    @Suppress("UNUSED_VARIABLE")
-                    val tickRead = frameTick
-                    val alpha = glowAlpha()
-                    if (alpha <= 0.001f) return@drawBehind
-                    val radius = glowRadiusPx()
-                    val textWidth = layout.size.width.toFloat()
-                    val overflow = (textWidth - size.width).coerceAtLeast(0f)
-                    val p = if (active) progress().coerceIn(0f, 1f) else 1f
-                    val scroll = nextSweepScroll(glowFollow, size.width, textWidth, p)
-                    val originX = if (overflow > 0f) -scroll else (size.width - textWidth) / 2f
-                    translate(originX, (size.height - layout.size.height) / 2f) {
-                        if (blurSupported) {
-                            drawText(layout, color = ink, alpha = 1f)
-                        } else {
-                            // Android 12 以下无 RenderEffect 模糊，用少量偏移副本模拟柔光
-                            val r = radius * 0.5f
-                            for (i in 0 until 8) {
-                                val angle = i * (2.0 * PI / 8.0)
-                                translate(
-                                    (cos(angle) * r).toFloat(),
-                                    (sin(angle) * r).toFloat()
-                                ) {
-                                    drawText(layout, color = ink, alpha = 0.12f)
-                                }
-                            }
-                            drawText(layout, color = ink, alpha = 0.15f)
-                        }
-                    }
-                }
-        )
         Spacer(
             modifier = Modifier
                 .matchParentSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawBehind {
+                    // 每帧刷新只读心跳，保证绘制阶段按刷新率重算逐字进度，不触发重组
                     @Suppress("UNUSED_VARIABLE")
-                    val tickRead = frameTick
-                    val textWidth = layout.size.width.toFloat()
-                    val overflow = (textWidth - size.width).coerceAtLeast(0f)
-                    // 退出中的旧句停在句末位置，只做墨色淡出，不把扫光回卷到开头
-                    val p = if (active) progress().coerceIn(0f, 1f) else 1f
-                    val inkFactor = inkAlpha().coerceIn(0f, 1f)
+                    val tickRead = frameTick()
+                    val k = inkAlpha().coerceIn(0f, 1f)
+                    val elapsedMs = (positionProvider() - line.timeMs).toDouble()
+                    val viewportWidth = size.width
+                    val overflow = (textWidth - viewportWidth).coerceAtLeast(0f)
+                    val sample = if (motionEnabled) model.track?.sample(elapsedMs.toLong()) else null
+                    val feather = model.featherPx
+                    val halfFeather = feather * 0.5f
+                    val center = when {
+                        !motionEnabled -> textWidth + feather
+                        sample != null -> sample.distance + sample.featherOffset * feather
+                        else -> textWidth + feather
+                    }
+                    val fadeLeft = center - halfFeather
+                    val fadeRight = center + halfFeather
+                    val scroll = nextSweepScrollCenter(follow, viewportWidth, textWidth, center)
+                    val originX = if (overflow > 0f) -scroll else (viewportWidth - textWidth) / 2f
+                    val originY = (size.height - model.lineHeight) / 2f
+                    val allSwept = !motionEnabled || fadeLeft >= textWidth
                     val darkInk = ink.copy(alpha = ink.alpha * UnsungAlpha)
                     val brightInk = ink.copy(
-                        alpha = ink.alpha * (UnsungAlpha + (1f - UnsungAlpha) * inkFactor)
+                        alpha = ink.alpha * (UnsungAlpha + (1f - UnsungAlpha) * k)
                     )
-                    val clear = ink.copy(alpha = 0f)
-                    val scroll = nextSweepScroll(follow, size.width, textWidth, p)
-                    val originX = if (overflow > 0f) -scroll else (size.width - textWidth) / 2f
-                    translate(originX, (size.height - layout.size.height) / 2f) {
-                        drawText(layout, color = darkInk)
-                        when {
-                            !active || p >= 1f -> drawText(layout, color = brightInk, alpha = 1f)
-                            p > 0f -> {
-                                val fade = SweepFade.toPx()
-                                drawText(
-                                    textLayoutResult = layout,
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(brightInk, clear),
-                                        startX = textWidth * p - fade,
-                                        endX = textWidth * p + fade
-                                    ),
-                                    alpha = 1f
+                    val brightOverlay = ink.copy(alpha = ink.alpha * k)
+                    val em = emPx
+                    val pivotY = model.pivotY
+
+                    translate(originX, originY) {
+                        // 1) 逐词 emphasis 的柔光先画，保证正文永远压在光晕之上
+                        if (motionEnabled) {
+                            for (glyph in model.glyphs) {
+                                val glyphLayout = glyph.layout ?: continue
+                                val group = glyph.token?.emphasisGroup ?: continue
+                                val timing = group.timing
+                                val start = timing.delayForCharacter(glyph.charIndexInGroup)
+                                if (elapsedMs <= start) continue
+                                val frame = emphasisSample(
+                                    lineElapsedMs = elapsedMs,
+                                    timing = timing,
+                                    characterIndex = glyph.charIndexInGroup,
+                                    totalCharacters = group.count
+                                )
+                                if (frame.glowAlpha <= 0.001f || frame.radiusFraction <= 0.001f) continue
+                                val radius = em * frame.glowRadiusEm
+                                if (radius <= 0.15f) continue
+                                val scale = frame.scale
+                                val tx = glyph.x + glyph.width * 0.5f * (1f - scale) +
+                                    em * frame.translateXEm * scale
+                                val ty = pivotY * (1f - scale) +
+                                    em * (frame.floatYEm + frame.translateYEm * scale)
+                                val sweepFactor = glowSweepFactor(
+                                    glyph.x + glyph.width * 0.5f,
+                                    fadeLeft,
+                                    fadeRight
+                                )
+                                val alpha = ink.alpha * k * frame.glowAlpha *
+                                    frame.radiusFraction * sweepFactor
+                                if (alpha <= 0.001f) continue
+                                drawHaloGlyph(
+                                    layout = glyphLayout,
+                                    ink = ink,
+                                    tx = tx,
+                                    ty = ty,
+                                    scale = scale,
+                                    radius = radius,
+                                    alpha = alpha
                                 )
                             }
                         }
+
+                        // 2) 正文：逐字变换（普通上浮 / emphasis 缩放错位上浮），再按扫光做暗部与亮部叠加
+                        for (glyph in model.glyphs) {
+                            val glyphLayout = glyph.layout ?: continue
+                            val token = glyph.token
+                            var scale = 1f
+                            var tx = glyph.x
+                            var ty = 0f
+                            if (motionEnabled) {
+                                val group = token?.emphasisGroup
+                                val emphasisStart = group?.timing
+                                    ?.delayForCharacter(glyph.charIndexInGroup)
+                                    ?: Double.POSITIVE_INFINITY
+                                if (group != null && elapsedMs > emphasisStart) {
+                                    val frame = emphasisSample(
+                                        lineElapsedMs = elapsedMs,
+                                        timing = group.timing,
+                                        characterIndex = glyph.charIndexInGroup,
+                                        totalCharacters = group.count
+                                    )
+                                    scale = frame.scale
+                                    tx = glyph.x + glyph.width * 0.5f * (1f - scale) +
+                                        em * frame.translateXEm * scale
+                                    ty = pivotY * (1f - scale) +
+                                        em * (frame.floatYEm + frame.translateYEm * scale)
+                                } else if (group == null && token != null) {
+                                    val lift = normalFloatYEm(
+                                        sampleTimeMs = elapsedMs,
+                                        wordStartMs = token.beginMs.toDouble(),
+                                        wordDurationMs = token.durationMs.toDouble()
+                                    )
+                                    ty = em * lift
+                                }
+                            }
+                            if (allSwept) {
+                                drawGlyph(
+                                    layout = glyphLayout,
+                                    tx = tx,
+                                    ty = ty,
+                                    scale = scale,
+                                    color = brightInk
+                                )
+                            } else {
+                                drawGlyph(
+                                    layout = glyphLayout,
+                                    tx = tx,
+                                    ty = ty,
+                                    scale = scale,
+                                    color = darkInk
+                                )
+                                if (fadeRight > glyph.x) {
+                                    if (fadeLeft >= glyph.x + glyph.width) {
+                                        drawGlyph(
+                                            layout = glyphLayout,
+                                            tx = tx,
+                                            ty = ty,
+                                            scale = scale,
+                                            color = brightOverlay
+                                        )
+                                    } else {
+                                        // 渐变锚定在整行坐标里，抵消逐字缩放/位移，避免扫光随字形一起漂
+                                        val localStart = (fadeLeft - tx) / scale
+                                        val localEnd = (fadeRight - tx) / scale
+                                        val brush = Brush.horizontalGradient(
+                                            colors = listOf(ink, ink.copy(alpha = 0f)),
+                                            startX = localStart,
+                                            endX = localEnd
+                                        )
+                                        drawGlyph(
+                                            layout = glyphLayout,
+                                            tx = tx,
+                                            ty = ty,
+                                            scale = scale,
+                                            brush = brush,
+                                            alpha = k
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+
                     if (overflow > 0f) {
                         val edge = SweepEdgeFade.toPx().coerceAtMost(size.width / 4f)
                         val leftFade = (scroll / edge).coerceIn(0f, 1f)
@@ -511,15 +570,76 @@ private fun SweepLyricLine(
     }
 }
 
-private fun nextSweepScroll(
+private fun DrawScope.drawGlyph(
+    layout: TextLayoutResult,
+    tx: Float,
+    ty: Float,
+    scale: Float,
+    color: Color? = null,
+    brush: Brush? = null,
+    alpha: Float = 1f
+) {
+    withTransform({
+        translate(left = tx, top = ty)
+        scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+    }) {
+        if (brush != null) {
+            drawText(textLayoutResult = layout, brush = brush, topLeft = Offset.Zero, alpha = alpha)
+        } else if (color != null) {
+            drawText(textLayoutResult = layout, color = color, topLeft = Offset.Zero, alpha = alpha)
+        }
+    }
+}
+
+// 用多层偏移副本近似高斯光晕（olbyine 的缓存 halo 纹理等价效果），只围绕强调字绘制
+private fun DrawScope.drawHaloGlyph(
+    layout: TextLayoutResult,
+    ink: Color,
+    tx: Float,
+    ty: Float,
+    scale: Float,
+    radius: Float,
+    alpha: Float
+) {
+    if (alpha <= 0.001f || radius <= 0f) return
+    val baseAlpha = (ink.alpha * alpha).coerceIn(0f, 1f)
+    fun drawAt(dx: Float, dy: Float, weight: Float) {
+        val a = baseAlpha * weight
+        if (a <= 0.001f) return
+        drawGlyph(layout, tx + dx, ty + dy, scale, color = ink.copy(alpha = a))
+    }
+    drawAt(0f, 0f, 0.28f)
+    val inner = radius * 0.55f
+    for (i in 0 until 6) {
+        val angle = i * (2.0 * PI / 6.0)
+        drawAt((cos(angle) * inner).toFloat(), (sin(angle) * inner).toFloat(), 0.14f)
+    }
+    val outer = radius
+    for (i in 0 until 8) {
+        val angle = (i + 0.5) * (2.0 * PI / 8.0)
+        drawAt((cos(angle) * outer).toFloat(), (sin(angle) * outer).toFloat(), 0.055f)
+    }
+}
+
+private fun glowSweepFactor(x: Float, fadeLeft: Float, fadeRight: Float): Float {
+    val bright = when {
+        fadeRight <= fadeLeft -> if (x < fadeLeft) 1f else 0f
+        x <= fadeLeft -> 1f
+        x >= fadeRight -> 0f
+        else -> 1f - (x - fadeLeft) / (fadeRight - fadeLeft)
+    }
+    return UnsungAlpha + (1f - UnsungAlpha) * bright
+}
+
+private fun nextSweepScrollCenter(
     follow: SweepFollow,
     viewportWidth: Float,
     textWidth: Float,
-    progress: Float
+    center: Float
 ): Float {
     val overflow = (textWidth - viewportWidth).coerceAtLeast(0f)
     if (overflow <= 0f) return 0f
-    val target = (textWidth * progress - viewportWidth * 0.58f).coerceIn(0f, overflow)
+    val target = (center - viewportWidth * 0.58f).coerceIn(0f, overflow)
     val now = System.nanoTime()
     val elapsedMs = (now - follow.lastNanos) / 1_000_000f
     follow.position = if (follow.lastNanos == 0L || elapsedMs > 250f) {
@@ -563,6 +683,81 @@ private fun lyricScrollStiffness(intervalMs: Long): Float {
     return springK / LineSwitchMass
 }
 
+@Composable
+private fun rememberLyricMainFontSize(
+    text: String,
+    visibleWidth: Dp,
+    visibleHeight: Dp,
+    horizontalPadding: Dp,
+    density: Density,
+    measurer: TextMeasurer,
+    lyricsFont: FontFamily?,
+    fontSizeSetting: Int,
+    fontScale: Float
+): Float = remember(
+    text,
+    visibleWidth,
+    visibleHeight,
+    horizontalPadding,
+    density,
+    measurer,
+    lyricsFont,
+    fontSizeSetting,
+    fontScale
+) {
+    computeLyricMainFontSize(
+        text = text,
+        visibleWidth = visibleWidth,
+        visibleHeight = visibleHeight,
+        horizontalPadding = horizontalPadding,
+        density = density,
+        measurer = measurer,
+        lyricsFont = lyricsFont,
+        fontSizeSetting = fontSizeSetting,
+        fontScale = fontScale
+    )
+}
+
+// 按当前可见宽度 + 当前句实际字宽算字号：基准 100sp 测量一次文本宽度，再按目标行宽反推字号；
+// 只在文本/可用宽高/字体设置变化时计算一次，不参与逐帧绘制与重组
+internal fun computeLyricMainFontSize(
+    text: String,
+    visibleWidth: Dp,
+    visibleHeight: Dp,
+    horizontalPadding: Dp,
+    density: Density,
+    measurer: TextMeasurer,
+    lyricsFont: FontFamily?,
+    fontSizeSetting: Int,
+    fontScale: Float
+): Float {
+    if (visibleWidth <= 0.dp || visibleHeight <= 0.dp) return 22f
+    val contentWidth = (visibleWidth - horizontalPadding * 2).coerceAtLeast(1.dp)
+    val targetLineWidthPx = with(density) {
+        (contentWidth * LyricFitLineWidthFraction).toPx().coerceAtLeast(1f)
+    }
+    val scanText = text.ifBlank { "♪" }
+    val refStyle = TextStyle(
+        fontSize = 100.sp,
+        fontWeight = FontWeight.Bold,
+        fontFamily = lyricsFont
+    )
+    val refLayout = measurer.measure(
+        text = scanText,
+        style = refStyle,
+        overflow = TextOverflow.Clip,
+        softWrap = false,
+        maxLines = 1
+    )
+    val refWidthPx = refLayout.size.width.toFloat().coerceAtLeast(1f)
+    val fitSp = 100f * targetLineWidthPx / refWidthPx
+    val settingScale = (fontSizeSetting / 22f) * fontScale
+    val widthCap = contentWidth.value * LyricShortLineMaxWidthFraction * settingScale
+    val heightCap = visibleHeight.value * LyricShortLineMaxHeightFraction * settingScale
+    val shortCapSp = minOf(widthCap, heightCap).coerceAtLeast(LyricMinFontSp)
+    return fitSp.coerceAtMost(shortCapSp).coerceAtLeast(LyricMinFontSp)
+}
+
 private val RowEase = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 private val LineEaseOutEasing = CubicBezierEasing(0f, 0f, 0.58f, 1f)
 
@@ -582,19 +777,625 @@ private const val SecondaryAlpha = 0.66f
 private const val LineInkEnterMs = 300
 private const val LineInkExitMs = 450
 private const val LineWrapperMs = 400
-private const val LineEnterWarmupMs = 1000
-// 整句级微动与柔光（替代逐词 emphasis，不引入逐字时间轴）
-private const val LineEnterFloatEm = 0.05f
-private const val GlowPeakAlpha = 0.35f
-private const val GlowRadiusEm = 0.30f
-private const val GlowRiseFraction = 0.25f
-private const val GlowRadiusRiseFraction = 0.35f
-private const val MainFontMultiplier = 1.35f
-// 面板宽度自适应系数：默认设置下约 7 个汉字宽 ≈ 面板宽度的 2/3
-private const val AdaptiveFontWidthRatio = 0.09f
+// 动态字号：长句按实际测量文本收缩到「可见宽度约 2/3」的目标行宽为上限；
+// 短句再用可见宽高共同约束上限，避免一两个字被过度放大；当前句/下一句比例固定
+private const val LyricFitLineWidthFraction = 0.66f
+private const val LyricShortLineMaxWidthFraction = 0.17f
+private const val LyricShortLineMaxHeightFraction = 0.105f
+private const val LyricMinFontSp = 12f
 private const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L
 private val LineGap = 16.dp
-private val SweepFade = 9.dp
 private val SweepEdgeFade = 20.dp
+
+// ---------------------------------------------------------------------------
+// 逐字/逐词模型与 olbyine AmllWordMotion / LyricSweep 的纯 Kotlin 移植
+// ---------------------------------------------------------------------------
+
+private class GlyphModel(
+    val text: String,
+    val startOffset: Int,
+    val endOffset: Int,
+    val x: Float,
+    val width: Float,
+    val isWhitespace: Boolean,
+    val layout: TextLayoutResult?
+) {
+    var token: TokenModel? = null
+    var charIndexInGroup: Int = 0
+}
+
+private class TokenModel(
+    val text: String,
+    val beginMs: Long,
+    val endMs: Long,
+    val glyphs: MutableList<GlyphModel>,
+    val contentStartOffset: Int,
+    val contentEndOffset: Int,
+    val isCjk: Boolean
+) {
+    var width: Float = 0f
+    var emphasisGroup: EmphasisGroupModel? = null
+    val durationMs: Long get() = (endMs - beginMs).coerceAtLeast(0L)
+}
+
+private class EmphasisTimingModel(
+    val amount: Float,
+    val blur: Float,
+    val durationMs: Double,
+    val floatDurationMs: Double,
+    val wordDelayMs: Double,
+    val spacingMs: Double,
+    val anchorCharCount: Int
+) {
+    fun delayForCharacter(index: Int): Double = wordDelayMs + spacingMs * index
+}
+
+private class EmphasisGroupModel(
+    val timing: EmphasisTimingModel,
+    val count: Int
+)
+
+private class EmphasisSampleModel(
+    val scale: Float,
+    val translateXEm: Float,
+    val translateYEm: Float,
+    val glowRadiusEm: Float,
+    val glowAlpha: Float,
+    val floatYEm: Float,
+    val radiusFraction: Float
+)
+
+private class SweepStep(val start: Double, val end: Double, val from: Float, val to: Float) {
+    fun fraction(time: Double): Float =
+        ((time - start) / (end - start)).coerceIn(0.0, 1.0).toFloat()
+}
+
+private class SweepSample(val distance: Float, val featherOffset: Float)
+
+private class SweepTrack(private val steps: List<SweepStep>) {
+    private val opening = steps.first()
+    private val closing = steps.last()
+
+    fun sample(timeMs: Long): SweepSample {
+        val time = timeMs.toDouble()
+        var lo = 0
+        var hi = steps.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (steps[mid].end <= time) lo = mid + 1 else hi = mid
+        }
+        val step = steps.getOrNull(lo)
+        val distance = if (step == null) closing.to else {
+            step.from + (step.to - step.from) * step.fraction(time)
+        }
+        val openingProgress = opening.fraction(time)
+        val closingProgress = closing.fraction(time)
+        return SweepSample(
+            distance = distance,
+            featherOffset = -1.5f * (1f - openingProgress) + 0.5f * closingProgress
+        )
+    }
+}
+
+private class LyricDrawModel(
+    val fullLayout: TextLayoutResult,
+    val textWidth: Float,
+    val lineHeight: Float,
+    val pivotY: Float,
+    val glyphs: List<GlyphModel>,
+    val tokens: List<TokenModel>,
+    val track: SweepTrack?,
+    val featherPx: Float
+)
+
+private fun buildLyricDrawModel(
+    text: String,
+    words: List<WordInfo>,
+    fallbackDurationMs: Long,
+    style: TextStyle,
+    measurer: TextMeasurer
+): LyricDrawModel {
+    val fullLayout = measurer.measure(
+        text = text,
+        style = style,
+        overflow = TextOverflow.Clip,
+        softWrap = false,
+        maxLines = 1
+    )
+    val textWidth = fullLayout.size.width.toFloat().coerceAtLeast(1f)
+    val lineHeight = fullLayout.size.height.toFloat().coerceAtLeast(1f)
+    val pivotY = fullLayout.firstBaseline.let { baseline ->
+        // 单行行盒中心，接近 Paint.ascent/descent 中点
+        (baseline + (fullLayout.getLineBottom(0) - baseline) * 0.5f +
+            (fullLayout.getLineTop(0) - baseline) * 0.5f)
+    }
+
+    val glyphs = ArrayList<GlyphModel>()
+    val iterator = BreakIterator.getCharacterInstance()
+    iterator.setText(text)
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE) {
+        val glyphText = text.substring(start, end)
+        val isWhitespace = glyphText.isNotEmpty() && glyphText.all {
+            Character.isWhitespace(it) || Character.isSpaceChar(it)
+        }
+        val x = runCatching { fullLayout.getHorizontalPosition(start, true) }
+            .getOrElse { fullLayout.getBoundingBox(start).left }
+        val nextX = runCatching { fullLayout.getHorizontalPosition(end, true) }
+            .getOrElse { x + fullLayout.getBoundingBox(start).width }
+        var width = nextX - x
+        if (width < 0.01f) {
+            width = runCatching { fullLayout.getBoundingBox(start).width }.getOrDefault(0.01f)
+        }
+        if (width < 0.01f && !isWhitespace) width = 0.01f
+        val glyphLayout = if (isWhitespace) {
+            null
+        } else {
+            measurer.measure(
+                text = glyphText,
+                style = style,
+                overflow = TextOverflow.Clip,
+                softWrap = false,
+                maxLines = 1
+            )
+        }
+        glyphs += GlyphModel(
+            text = glyphText,
+            startOffset = start,
+            endOffset = end,
+            x = x,
+            width = width,
+            isWhitespace = isWhitespace,
+            layout = glyphLayout
+        )
+        start = end
+        end = iterator.next()
+    }
+
+    val tokens = buildTokens(text, glyphs, words, fallbackDurationMs)
+    val track = compileSweepTrack(tokens)
+    assignEmphasisGroups(tokens, text)
+
+    return LyricDrawModel(
+        fullLayout = fullLayout,
+        textWidth = textWidth,
+        lineHeight = lineHeight,
+        pivotY = pivotY,
+        glyphs = glyphs,
+        tokens = tokens,
+        track = track,
+        featherPx = lineHeight * 0.5f
+    )
+}
+
+private fun buildTokens(
+    text: String,
+    glyphs: List<GlyphModel>,
+    words: List<WordInfo>,
+    fallbackDurationMs: Long
+): List<TokenModel> {
+    val tokens = ArrayList<TokenModel>()
+    var searchFrom = 0
+    for (word in words) {
+        if (word.text.isEmpty()) continue
+        val located = locateWord(text, word.text, searchFrom) ?: continue
+        val matchStart = located.first
+        val matchEnd = matchStart + located.second
+        searchFrom = matchEnd
+        val chunkGlyphs = glyphs.filter { it.startOffset >= matchStart && it.startOffset < matchEnd }
+        if (chunkGlyphs.isEmpty()) continue
+        appendChunkTokens(
+            chunkGlyphs = chunkGlyphs,
+            beginMs = word.startOffsetMs,
+            endMs = word.startOffsetMs + word.durationMs.coerceAtLeast(0L),
+            out = tokens
+        )
+    }
+
+    if (tokens.isNotEmpty()) {
+        absorbUnassignedGlyphs(glyphs, tokens)
+        return tokens
+    }
+
+    // 退化推定：没有可用的逐字时间戳时，按整行时长与字符数均分等宽逐字轴
+    val nonSpaceGlyphs = glyphs.filter { !it.isWhitespace }
+    val sourceGlyphs = if (nonSpaceGlyphs.isNotEmpty()) nonSpaceGlyphs else glyphs
+    val duration = fallbackDurationMs.coerceAtLeast(1L)
+    val count = sourceGlyphs.size.coerceAtLeast(1)
+    val synthetic = ArrayList<TokenModel>(sourceGlyphs.size)
+    sourceGlyphs.forEachIndexed { index, glyph ->
+        val begin = duration * index / count
+        val end = duration * (index + 1) / count
+        val token = TokenModel(
+            text = glyph.text,
+            beginMs = begin,
+            endMs = end,
+            glyphs = mutableListOf(glyph),
+            contentStartOffset = glyph.startOffset,
+            contentEndOffset = glyph.endOffset,
+            isCjk = isAmllCjk(glyph.text)
+        )
+        glyph.token = token
+        synthetic += token
+    }
+    absorbUnassignedGlyphs(glyphs, synthetic)
+    return synthetic
+}
+
+// 定位词文本在整行中的位置；容忍 KRC 对整行做 trim 后的首尾空白差异
+private fun locateWord(text: String, word: String, from: Int): Pair<Int, Int>? {
+    if (from <= text.length && text.startsWith(word, from)) return from to word.length
+    val exactIndex = text.indexOf(word, from)
+    if (exactIndex >= 0) return exactIndex to word.length
+    val trimmed = word.trim()
+    if (trimmed.isNotEmpty()) {
+        if (from <= text.length && text.startsWith(trimmed, from)) return from to trimmed.length
+        val trimmedIndex = text.indexOf(trimmed, from)
+        if (trimmedIndex >= 0) return trimmedIndex to trimmed.length
+    }
+    return null
+}
+
+private fun appendChunkTokens(
+    chunkGlyphs: List<GlyphModel>,
+    beginMs: Long,
+    endMs: Long,
+    out: MutableList<TokenModel>
+) {
+    val sorted = chunkGlyphs.sortedBy { it.startOffset }
+    val nonSpaceChars = sorted.filter { !it.isWhitespace }.sumOf { it.text.length }.coerceAtLeast(1)
+    val duration = (endMs - beginMs).coerceAtLeast(0L)
+    val unit = duration.toDouble() / nonSpaceChars
+
+    // 按空白切成原子段（与 olbyine AMLL token 规则一致）
+    val runs = ArrayList<Pair<Boolean, MutableList<GlyphModel>>>()
+    for (glyph in sorted) {
+        val ws = glyph.isWhitespace
+        val last = runs.lastOrNull()
+        if (last != null && last.first == ws) {
+            last.second.add(glyph)
+        } else {
+            runs += ws to mutableListOf(glyph)
+        }
+    }
+
+    var used = 0.0
+    for ((isSpace, run) in runs) {
+        if (isSpace) continue
+        val runText = buildString { run.forEach { append(it.text) } }
+        if (isAmllCjk(runText) && run.size > 1) {
+            // 多字 CJK 段：按字符等分该段时间，每个字独立成 token
+            val share = runText.length.toDouble() / run.size
+            for (glyph in run) {
+                val tokenBegin = beginMs + (used * unit).roundToLong()
+                used += share
+                val tokenEnd = beginMs + (used * unit).roundToLong()
+                val token = TokenModel(
+                    text = glyph.text,
+                    beginMs = tokenBegin,
+                    endMs = tokenEnd,
+                    glyphs = mutableListOf(glyph),
+                    contentStartOffset = glyph.startOffset,
+                    contentEndOffset = glyph.endOffset,
+                    isCjk = isAmllCjk(glyph.text)
+                )
+                glyph.token = token
+                out += token
+            }
+        } else {
+            val tokenBegin = beginMs + (used * unit).roundToLong()
+            used += runText.length
+            val tokenEnd = beginMs + (used * unit).roundToLong()
+            val token = TokenModel(
+                text = runText,
+                beginMs = tokenBegin,
+                endMs = tokenEnd,
+                glyphs = run.toMutableList(),
+                contentStartOffset = run.first().startOffset,
+                contentEndOffset = run.last().endOffset,
+                isCjk = isAmllCjk(runText)
+            )
+            for (glyph in run) glyph.token = token
+            out += token
+        }
+    }
+}
+
+// 空白与未带时间戳的标点吸附到相邻 token（优先前一个），保证扫光宽度连续不断档
+private fun absorbUnassignedGlyphs(glyphs: List<GlyphModel>, tokens: List<TokenModel>) {
+    val unassigned = glyphs.filter { it.token == null }
+    if (unassigned.isNotEmpty()) {
+        for (glyph in unassigned) {
+            val prev = tokens.lastOrNull { it.contentStartOffset < glyph.startOffset }
+            val next = tokens.firstOrNull { it.contentStartOffset > glyph.startOffset }
+            val target = prev ?: next ?: tokens.firstOrNull() ?: continue
+            target.glyphs.add(glyph)
+            glyph.token = target
+        }
+    }
+    for (token in tokens) {
+        token.glyphs.sortBy { it.startOffset }
+        token.width = token.glyphs.sumOf { it.width.toDouble() }.toFloat()
+    }
+}
+
+private fun compileSweepTrack(tokens: List<TokenModel>): SweepTrack? {
+    if (tokens.isEmpty()) return null
+    val steps = ArrayList<SweepStep>()
+    var sourceTime = tokens.first().beginMs.toDouble()
+    var cursorTime = sourceTime
+    var cursor = 0f
+    var pendingWidth = 0f
+
+    fun advance(start: Double, end: Double, width: Float) {
+        val next = cursor + width + pendingWidth
+        steps += SweepStep(start, end, cursor, next)
+        cursor = next
+        pendingWidth = 0f
+    }
+
+    fun finishPendingWidth() {
+        if (steps.isEmpty()) return
+        val last = steps.last()
+        cursor += pendingWidth
+        steps[steps.lastIndex] = SweepStep(last.start, last.end, last.from, cursor)
+        pendingWidth = 0f
+    }
+
+    for (token in tokens) {
+        if (token.width <= 0f) continue
+        val duration = token.durationMs.toDouble()
+        if (duration == 0.0) {
+            pendingWidth += token.width
+            continue
+        }
+        // gap 保持上一位置：只在下一个词真正开始时推进时间游标
+        cursorTime += (token.beginMs - sourceTime).coerceAtLeast(0.0)
+        val nextTime = cursorTime + duration
+        advance(cursorTime, nextTime, token.width)
+        cursorTime = nextTime
+        sourceTime = token.endMs.toDouble()
+    }
+    if (steps.isEmpty()) {
+        if (pendingWidth <= 0f) return null
+        steps += SweepStep(cursorTime, cursorTime + 1.0, 0f, pendingWidth)
+    } else if (pendingWidth > 0f) {
+        finishPendingWidth()
+    }
+    return SweepTrack(steps)
+}
+
+private fun assignEmphasisGroups(tokens: List<TokenModel>, text: String) {
+    if (tokens.isEmpty()) return
+    val lastWordText = tokens.lastOrNull { it.text.isNotBlank() }?.text ?: ""
+    fun hasSpaceBetween(left: TokenModel, right: TokenModel): Boolean {
+        val from = left.contentEndOffset.coerceAtMost(text.length)
+        val to = right.contentStartOffset.coerceAtLeast(from).coerceAtMost(text.length)
+        if (to <= from) return false
+        for (i in from until to) {
+            val c = text[i]
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) return true
+        }
+        return false
+    }
+    fun wordEnd(first: Int): Int {
+        if (tokens[first].isCjk) return first
+        var last = first
+        while (last + 1 < tokens.size) {
+            val next = tokens[last + 1]
+            if (next.isCjk) break
+            if (hasSpaceBetween(tokens[last], next)) break
+            last++
+        }
+        return last
+    }
+
+    var index = 0
+    while (index < tokens.size) {
+        val first = index
+        val last = wordEnd(first)
+        index = last + 1
+        if (tokens[first].text.isBlank()) continue
+        val groupText = buildString {
+            for (i in first..last) append(tokens[i].text.trim())
+        }
+        if (groupText.isEmpty()) continue
+        val start = (first..last).minOf { tokens[it].beginMs }
+        val end = (first..last).maxOf { tokens[it].endMs }
+        val emphasized = (first..last).any { i ->
+            val token = tokens[i]
+            shouldEmphasize(token.text, token.durationMs)
+        } || (!isAmllCjk(groupText) && shouldEmphasize(groupText, end - start))
+        if (!emphasized) continue
+        val count = (first..last).sumOf { i ->
+            tokens[i].glyphs.count { !it.isWhitespace }
+        }.coerceAtLeast(1)
+        val timing = emphasisTiming(
+            wordStartMs = start,
+            wordEndMs = end,
+            lineStartMs = 0L,
+            characterCount = count,
+            rubyCharCount = 0,
+            lastWord = lastWordText.isNotEmpty() && groupText.contains(lastWordText)
+        )
+        val group = EmphasisGroupModel(timing, count)
+        var charCursor = 0
+        for (i in first..last) {
+            val token = tokens[i]
+            token.emphasisGroup = group
+            for (glyph in token.glyphs) {
+                if (glyph.isWhitespace) continue
+                glyph.charIndexInGroup = charCursor
+                charCursor++
+            }
+        }
+    }
+}
+
+private fun isAmllCjk(text: String): Boolean {
+    if (text.isEmpty()) return false
+    var index = 0
+    while (index < text.length) {
+        val codePoint = text.codePointAt(index)
+        if (!isAmllCjkCodePoint(codePoint)) return false
+        index += Character.charCount(codePoint)
+    }
+    return true
+}
+
+private fun isAmllCjkCodePoint(codePoint: Int): Boolean =
+    Character.isIdeographic(codePoint) || codePoint in 0x0800..0x9FFC
+
+private fun shouldEmphasize(text: String, durationMs: Long): Boolean {
+    if (text.isEmpty()) return false
+    if (isAmllCjk(text)) return durationMs >= 1_000L
+    val trimmedLength = text.trim().length
+    return durationMs >= 1_000L && trimmedLength in 2..7
+}
+
+private fun emphasisTiming(
+    wordStartMs: Long,
+    wordEndMs: Long,
+    lineStartMs: Long,
+    characterCount: Int,
+    rubyCharCount: Int,
+    lastWord: Boolean
+): EmphasisTimingModel {
+    val delayMs = (wordStartMs - lineStartMs).coerceAtLeast(0L).toDouble()
+    var durationMs = max(1_000L, wordEndMs - wordStartMs).toDouble()
+    val anchorCount = if (rubyCharCount > 0) rubyCharCount else max(1, characterCount)
+
+    var amount = durationMs / 2_000.0
+    amount = if (amount > 1.0) sqrt(amount) else amount.pow(3.0)
+    var blur = durationMs / 3_000.0
+    blur = if (blur > 1.0) sqrt(blur) else blur.pow(3.0)
+    amount *= .6
+    blur *= .5
+
+    if (lastWord) {
+        amount *= 1.6
+        blur *= 1.5
+        durationMs *= 1.2
+    }
+    amount = min(1.2, amount)
+    blur = min(.8, blur)
+
+    return EmphasisTimingModel(
+        amount = amount.toFloat(),
+        blur = blur.toFloat(),
+        durationMs = durationMs,
+        floatDurationMs = durationMs * 1.4,
+        wordDelayMs = delayMs,
+        spacingMs = durationMs / 2.5 / anchorCount,
+        anchorCharCount = anchorCount
+    )
+}
+
+private fun emphasisSample(
+    lineElapsedMs: Double,
+    timing: EmphasisTimingModel,
+    characterIndex: Int,
+    totalCharacters: Int
+): EmphasisSampleModel {
+    val wordElapsed = (lineElapsedMs - timing.delayForCharacter(characterIndex)).coerceAtLeast(0.0)
+    val progress = (wordElapsed / timing.durationMs).coerceIn(0.0, 1.0)
+    val frame = progress * AMLL_FRAME_QUANTITY
+    val lower = frame.toInt()
+    val upper = min(lower + 1, AMLL_FRAME_QUANTITY)
+    val fraction = frame - lower
+    val eased = lerpDouble(glowFrames[lower], glowFrames[upper], fraction)
+    fun scaleAt(index: Int): Double =
+        round((1.0 + glowFrames[index] * .1 * timing.amount) * 10_000.0) / 10_000.0
+
+    val floatFrame = (wordElapsed / timing.floatDurationMs).coerceIn(0.0, 1.0) * AMLL_FRAME_QUANTITY
+    val floatLower = floatFrame.toInt()
+    val floatUpper = min(floatLower + 1, AMLL_FRAME_QUANTITY)
+    val up = lerpDouble(floatFrames[floatLower], floatFrames[floatUpper], floatFrame - floatLower)
+
+    val maxGlowRadiusEm = min(.3, timing.blur * .3)
+    val radiusFraction = min(frame, 1.0)
+    return EmphasisSampleModel(
+        scale = lerpDouble(scaleAt(lower), scaleAt(upper), fraction).toFloat(),
+        translateXEm = (-eased * .03 * timing.amount * (totalCharacters / 2.0 - characterIndex)).toFloat(),
+        translateYEm = (-eased * .025 * timing.amount).toFloat(),
+        glowRadiusEm = (maxGlowRadiusEm * radiusFraction).toFloat(),
+        glowAlpha = (eased * timing.blur).toFloat(),
+        floatYEm = up.toFloat(),
+        radiusFraction = radiusFraction.toFloat()
+    )
+}
+
+// 普通上浮：词开始后至少 1s 内 easeOut 上浮到 -0.05em 并保持（olbyine 原样）
+private fun normalFloatYEm(
+    sampleTimeMs: Double,
+    wordStartMs: Double,
+    wordDurationMs: Double
+): Float {
+    val durationMs = max(1_000.0, wordDurationMs)
+    val progress = ((sampleTimeMs - wordStartMs) / durationMs).coerceIn(0.0, 1.0)
+    return -NormalFloatAmplitude * lineEaseOut(progress.toFloat())
+}
+
+private fun lineEaseOut(progress: Float): Float =
+    cubicBezier(progress.coerceIn(0f, 1f), 0f, 0f, .58f, 1f)
+
+private fun cubicBezier(progress: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+    val x = progress.toDouble()
+    if (!(x > 0.0 && x < 1.0)) return x.coerceIn(0.0, 1.0).toFloat()
+    if (x1 == y1 && x2 == y2) return x.toFloat()
+    val a = (3.0 * x1 - 3.0 * x2 + 1.0) / 2.0
+    val b = x2 - 2.0 * x1
+    val c = x1.toDouble()
+    val t = solveBezierParameter(x, a, b, c)
+    val ay = 3.0 * y1 - 3.0 * y2 + 1.0
+    val by = 3.0 * (y2 - 2.0 * y1)
+    val cy = 3.0 * y1
+    return (((ay * t + by) * t + cy) * t).toFloat()
+}
+
+private fun solveBezierParameter(x: Double, a: Double, b: Double, c: Double): Double {
+    val j = 1.0 / max(c, sqrt(x))
+    val k = x * j
+    val l = k * j
+    val s = c * j
+    val q = b * l
+    val m = s * s + q
+    val h = -s * (s * s + 1.5 * q) - a * k * l
+    val discriminant = h * h - m * m * m
+    val v: Double
+    if (m == 0.0 || discriminant > 1e-12 * h * h) {
+        val root = sqrt(max(0.0, discriminant))
+        val cubeRoot = -Math.cbrt(if (h < 0.0) h - root else h + root)
+        v = if (abs(cubeRoot) < 1e-15) 0.0 else cubeRoot + m / cubeRoot
+    } else {
+        val r = sqrt(m)
+        val cosine = (-h / (m * r)).coerceIn(-1.0, 1.0)
+        v = 2.0 * r * cos(acos(cosine) / 3.0)
+    }
+    return min(1.0, k / (v + s))
+}
+
+private fun lerpDouble(from: Double, to: Double, fraction: Double): Double =
+    from + (to - from) * fraction
+
+private fun emphasisEasing(x: Double): Double {
+    val bounded = x.coerceIn(0.0, 1.0)
+    return if (bounded < .5) {
+        cubicBezier((bounded / .5).toFloat(), .2f, .4f, .58f, 1f).toDouble()
+    } else {
+        1.0 - cubicBezier(((bounded - .5) / .5).toFloat(), .3f, 0f, .58f, 1f)
+    }
+}
+
+private const val AMLL_FRAME_QUANTITY = 32
+private const val NormalFloatAmplitude = 0.05f
+private val glowFrames = DoubleArray(AMLL_FRAME_QUANTITY + 1) {
+    emphasisEasing(it / AMLL_FRAME_QUANTITY.toDouble())
+}
+private val floatFrames = DoubleArray(AMLL_FRAME_QUANTITY + 1) {
+    val x = it / AMLL_FRAME_QUANTITY.toDouble()
+    -(.05 * sin(x * Math.PI) + .05 * x)
+}

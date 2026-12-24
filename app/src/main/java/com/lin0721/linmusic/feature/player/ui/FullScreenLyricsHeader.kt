@@ -26,7 +26,9 @@ import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.FullscreenExit
 import com.lin0721.linmusic.core.ui.icons.ChevronDown
+import com.lin0721.linmusic.core.ui.icons.MoreVert
 
 // 全屏歌词页顶部栏：折叠入口、歌曲标题与歌手、更多菜单，整行承载下拉关闭手势
 @Composable
@@ -34,6 +36,7 @@ fun FullScreenLyricsHeader(
     title: String,
     artist: String,
     onClose: () -> Unit,
+    onMoreClick: () -> Unit,
     onDragDelta: (Float) -> Unit,
     onDragStart: () -> Unit,
     onDragRelease: (Float) -> Unit
@@ -66,8 +69,8 @@ fun FullScreenLyricsHeader(
     ) {
         MelodiaIconButton(onClick = onClose) {
             Icon(
-                imageVector = MelodiaIcons.ChevronDown,
-                contentDescription = lyricsStrings.collapseLyricsDesc,
+                imageVector = if (isLandscapeOrWide) MelodiaIcons.FullscreenExit else MelodiaIcons.ChevronDown,
+                contentDescription = if (isLandscapeOrWide) lyricsStrings.exitFullscreenDesc else lyricsStrings.collapseLyricsDesc,
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(32.dp)
             )
@@ -88,6 +91,15 @@ fun FullScreenLyricsHeader(
                 fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        MelodiaIconButton(onClick = onMoreClick) {
+            Icon(
+                imageVector = MelodiaIcons.MoreVert,
+                contentDescription = lyricsStrings.moreOptionsDesc,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(28.dp)
             )
         }
     }

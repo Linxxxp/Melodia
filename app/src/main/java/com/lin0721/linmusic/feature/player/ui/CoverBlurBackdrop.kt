@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
@@ -41,6 +43,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 private const val TAG = "CoverBlurBackdrop"
 
@@ -180,6 +183,167 @@ private fun scaledToEdge(bitmap: Bitmap, edge: Int): Bitmap {
     val width = (bitmap.width * ratio).toInt().coerceAtLeast(1)
     val height = (bitmap.height * ratio).toInt().coerceAtLeast(1)
     return Bitmap.createScaledBitmap(bitmap, width, height, true)
+}
+
+// 唱片架/纯歌词页共用的低成本流光背景：
+// 封面只在变化时预渲染一次模糊位图（模糊半径约屏宽的 7%，不再每帧挂 RenderEffect），
+// 屏幕上叠两层不同缩放/转速的缓慢漂移，再盖约 18% 暗色 scrim；UiMotion 关闭时漂移停住只留静态背景。
+private const val FLOW_BACKDROP_EDGE = 160
+private const val FLOW_BACKDROP_BLUR_RADIUS_FRACTION = 0.07f
+private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.18f
+
+private val flowBackdropCache = android.util.LruCache<String, Bitmap>(4)
+
+@Composable
+fun FlowCoverBackdrop(
+    coverUrl: String,
+    animate: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit = {}
+) {
+    val context = LocalContext.current
+    val motion = LocalUiMotion.current
+    val drift = animate && motion.enabled
+    val phaseMs = rememberMeshPhaseMs(drift)
+    val canonical = remember(coverUrl) { coverUrl.substringBefore("?param=") }
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(canonical) {
+        if (canonical.isBlank()) {
+            image = null
+            return@LaunchedEffect
+        }
+        val blurred = withContext(Dispatchers.Default) {
+            flowBackdropCache.get(canonical)?.let { return@withContext it }
+            val source = loadCoverBitmap(context, canonical, 256) ?: return@withContext null
+            preBlurFlowBitmap(source).also { flowBackdropCache.put(canonical, it) }
+        }
+        image = blurred?.asImageBitmap()
+    }
+
+    Box(modifier) {
+        val current = image
+        if (current != null) {
+            FlowBackdropLayer(current, { phaseMs.longValue }, drift, layerIndex = 0, modifier = Modifier.matchParentSize())
+            FlowBackdropLayer(current, { phaseMs.longValue }, drift, layerIndex = 1, modifier = Modifier.matchParentSize())
+        }
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
+        content()
+    }
+}
+
+@Composable
+private fun FlowBackdropLayer(
+    image: ImageBitmap,
+    phaseMs: () -> Long,
+    drift: Boolean,
+    layerIndex: Int,
+    modifier: Modifier = Modifier
+) {
+    Image(
+        bitmap = image,
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        filterQuality = FilterQuality.Medium,
+        modifier = modifier.graphicsLayer {
+            if (layerIndex == 0) {
+                scaleX = 1.22f
+                scaleY = 1.22f
+                if (drift) {
+                    val phase = phaseMs()
+                    rotationZ = meshPingPong(phase, 30000L, -1.8f, 1.8f)
+                    translationX = meshPingPong(phase, 22000L, -0.032f, 0.032f) * size.width
+                    translationY = meshPingPong(phase, 26000L, -0.028f, 0.028f) * size.height
+                }
+            } else {
+                scaleX = 1.40f
+                scaleY = 1.40f
+                alpha = 0.55f
+                if (drift) {
+                    val phase = phaseMs()
+                    rotationZ = meshPingPong(phase, 37000L, 2.4f, -2.4f)
+                    translationX = meshPingPong(phase, 28000L, 0.045f, -0.045f) * size.width
+                    translationY = meshPingPong(phase, 34000L, 0.032f, -0.032f) * size.height
+                }
+            }
+        }
+    )
+}
+
+// 低分辨率预模糊：先缩到 160 边长，再做 3 次盒式模糊近似高斯；半径按边长 7% 取，铺满屏即约屏宽的 7%
+private fun preBlurFlowBitmap(source: Bitmap): Bitmap {
+    val edge = FLOW_BACKDROP_EDGE
+    val scaled = Bitmap.createScaledBitmap(source, edge, edge, true)
+    val width = scaled.width
+    val height = scaled.height
+    val pixels = IntArray(width * height)
+    scaled.getPixels(pixels, 0, width, 0, 0, width, height)
+    val temp = IntArray(width * height)
+    val radius = (edge * FLOW_BACKDROP_BLUR_RADIUS_FRACTION).roundToInt().coerceAtLeast(1)
+    repeat(3) {
+        boxBlurHorizontal(pixels, temp, width, height, radius)
+        boxBlurVertical(temp, pixels, width, height, radius)
+    }
+    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+}
+
+private fun boxBlurHorizontal(src: IntArray, dst: IntArray, width: Int, height: Int, radius: Int) {
+    val div = radius * 2 + 1
+    for (y in 0 until height) {
+        val row = y * width
+        var sumA = 0
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (i in -radius..radius) {
+            val c = src[row + i.coerceIn(0, width - 1)]
+            sumA += c ushr 24 and 0xFF
+            sumR += c ushr 16 and 0xFF
+            sumG += c ushr 8 and 0xFF
+            sumB += c and 0xFF
+        }
+        for (x in 0 until width) {
+            dst[row + x] = ((sumA / div) shl 24) or
+                ((sumR / div) shl 16) or
+                ((sumG / div) shl 8) or
+                (sumB / div)
+            val outColor = src[row + (x - radius).coerceIn(0, width - 1)]
+            val inColor = src[row + (x + radius + 1).coerceIn(0, width - 1)]
+            sumA += (inColor ushr 24 and 0xFF) - (outColor ushr 24 and 0xFF)
+            sumR += (inColor ushr 16 and 0xFF) - (outColor ushr 16 and 0xFF)
+            sumG += (inColor ushr 8 and 0xFF) - (outColor ushr 8 and 0xFF)
+            sumB += (inColor and 0xFF) - (outColor and 0xFF)
+        }
+    }
+}
+
+private fun boxBlurVertical(src: IntArray, dst: IntArray, width: Int, height: Int, radius: Int) {
+    val div = radius * 2 + 1
+    for (x in 0 until width) {
+        var sumA = 0
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (i in -radius..radius) {
+            val c = src[i.coerceIn(0, height - 1) * width + x]
+            sumA += c ushr 24 and 0xFF
+            sumR += c ushr 16 and 0xFF
+            sumG += c ushr 8 and 0xFF
+            sumB += c and 0xFF
+        }
+        for (y in 0 until height) {
+            dst[y * width + x] = ((sumA / div) shl 24) or
+                ((sumR / div) shl 16) or
+                ((sumG / div) shl 8) or
+                (sumB / div)
+            val outColor = src[(y - radius).coerceIn(0, height - 1) * width + x]
+            val inColor = src[(y + radius + 1).coerceIn(0, height - 1) * width + x]
+            sumA += (inColor ushr 24 and 0xFF) - (outColor ushr 24 and 0xFF)
+            sumR += (inColor ushr 16 and 0xFF) - (outColor ushr 16 and 0xFF)
+            sumG += (inColor ushr 8 and 0xFF) - (outColor ushr 8 and 0xFF)
+            sumB += (inColor and 0xFF) - (outColor and 0xFF)
+        }
+    }
 }
 
 // 画布 state.cover：长边 128px 的 JPEG data URI

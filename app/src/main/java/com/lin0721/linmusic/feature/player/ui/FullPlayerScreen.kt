@@ -183,7 +183,11 @@ fun FullPlayerScreen(
     onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
     isPlayerVisible: Boolean = isPlayerOpen,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
-    onLyricsControlsVisibilityChange: (Boolean) -> Unit = {}
+    onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
+    // 纯歌词形态与按钮显隐由页面宿主统一持有，跨断点/密度变化迁移播放页承载方式时沿用
+    lyricsFullScreen: Boolean? = null,
+    queueControlsVisible: Boolean = true,
+    onQueueControlsVisibleChange: (Boolean) -> Unit = {}
 ) {
     // 播放区透出皮肤背景图或动态封面视频过渡过半时按深色配色渲染，保证浅色主题下的可读性
     val outerIsDark = MelodiaColors.IsDark
@@ -245,6 +249,9 @@ fun FullPlayerScreen(
             isPlayerVisible = isPlayerVisible,
             onLyricsFullScreenChange = onLyricsFullScreenChange,
             onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange,
+            lyricsFullScreen = lyricsFullScreen,
+            queueControlsVisible = queueControlsVisible,
+            onQueueControlsVisibleChange = onQueueControlsVisibleChange,
             dynamicCoverProgress = dynamicCoverProgress,
             outerIsDark = outerIsDark
         )
@@ -313,6 +320,9 @@ private fun FullPlayerScreenContent(
     isPlayerVisible: Boolean = isPlayerOpen,
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
+    lyricsFullScreen: Boolean? = null,
+    queueControlsVisible: Boolean = true,
+    onQueueControlsVisibleChange: (Boolean) -> Unit = {},
     dynamicCoverProgress: Animatable<Float, AnimationVector1D>,
     outerIsDark: Boolean
 ) {
@@ -373,7 +383,7 @@ private fun FullPlayerScreenContent(
     // 播放列表整页（3D cover flow 唱片架）：手机全屏用内部状态；
     // 侧边停靠面板由外部传入持久化状态，保证从迷你条重新拉起时恢复上次停留的模式
     var localShowQueuePage by remember { mutableStateOf(false) }
-    val controlledQueuePage = if (onToggleSidebarFullscreen != null) queuePageOpen else null
+    val controlledQueuePage = queuePageOpen
     val showQueuePage = controlledQueuePage ?: localShowQueuePage
     val updateQueuePage: (Boolean) -> Unit = { open ->
         if (controlledQueuePage != null) {
@@ -383,7 +393,16 @@ private fun FullPlayerScreenContent(
         }
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
-    var isLyricsFullScreen by remember { mutableStateOf(false) }
+    var localIsLyricsFullScreen by remember { mutableStateOf(false) }
+    val isLyricsFullScreen = lyricsFullScreen ?: localIsLyricsFullScreen
+    val setLyricsFullScreen: (Boolean) -> Unit = { target ->
+        if (lyricsFullScreen != null) {
+            onLyricsFullScreenChange(target)
+        } else {
+            localIsLyricsFullScreen = target
+        }
+    }
+    val controlledLyricsFullScreen by rememberUpdatedState(lyricsFullScreen)
     // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
     var controlsOnRight by remember { mutableStateOf(false) }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
@@ -393,15 +412,20 @@ private fun FullPlayerScreenContent(
     )
 
     LaunchedEffect(isLyricsFullScreen) {
-        onLyricsFullScreenChange(isLyricsFullScreen)
+        if (controlledLyricsFullScreen == null) {
+            onLyricsFullScreenChange(isLyricsFullScreen)
+        }
         if (!isLyricsFullScreen) {
             onLyricsControlsVisibilityChange(true)
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            onLyricsFullScreenChange(false)
-            onLyricsControlsVisibilityChange(true)
+            // 受控形态下销毁（跨断点迁移承载树）不清空页面形态，由宿主保留现场
+            if (controlledLyricsFullScreen == null) {
+                onLyricsFullScreenChange(false)
+                onLyricsControlsVisibilityChange(true)
+            }
         }
     }
     var showMoreOptionsSheet by remember { mutableStateOf(false) }
@@ -569,7 +593,7 @@ private fun FullPlayerScreenContent(
         enabled = isLyricsFullScreen,
         state = lyricsBackDismissState
     ) {
-        isLyricsFullScreen = false
+        setLyricsFullScreen(false)
         updateQueuePage(false)
     }
 
@@ -846,8 +870,16 @@ private fun FullPlayerScreenContent(
     // 宿主横屏：左列（停靠竖排那一套）常驻，右侧歌词栏宽度随面板铺开增长，停靠态为 0。
     // 侧栏 ↔ 全屏因此只剩一个宽度动画，没有两套左列并存的过渡帧
     val hostWideLyrics = canUseWideLayout && !usePluginWideLayout
-    // 唱片架页不再只属于全屏态：手机全屏与侧边停靠面板都打开同一个 3D cover flow 页面
-    val openQueue: () -> Unit = { updateQueuePage(true) }
+    // 左上角按钮始终打开唱片架整页；底部列表按钮保持旧行为：停靠态走队列弹窗，全屏态走唱片架整页
+    val isFullscreenPlayerPage = onToggleSidebarFullscreen == null || isSidebarFullscreen
+    val openQueuePage: () -> Unit = { updateQueuePage(true) }
+    val openQueue: () -> Unit = {
+        if (isFullscreenPlayerPage) {
+            updateQueuePage(true)
+        } else {
+            showQueueSheet = true
+        }
+    }
     val showColumnLayout by remember(usePluginWideLayout) {
         derivedStateOf { !usePluginWideLayout || fullscreenProgress() < WideCrossfadeEnd }
     }
@@ -952,7 +984,7 @@ private fun FullPlayerScreenContent(
             offsetY = 0f
             isScrollGestureActive = false
             isGestureStartedAtTop = true
-            isLyricsFullScreen = false
+            setLyricsFullScreen(false)
         }
     }
 
@@ -1023,7 +1055,7 @@ private fun FullPlayerScreenContent(
             onToggleSubscribe = viewModel::toggleSubscribe,
             onArtistClick = openSongArtist,
             onAlbumClick = openSongAlbum,
-            onMiniLyricClick = if (showInfoCards) scrollToLyricsCard else ({ isLyricsFullScreen = true }),
+            onMiniLyricClick = if (showInfoCards) scrollToLyricsCard else ({ setLyricsFullScreen(true) }),
             onSeek = viewModel::seekToTime,
             onTogglePlay = onTogglePlay,
             onPlayNext = viewModel.playerManager::playNext,
@@ -1035,7 +1067,7 @@ private fun FullPlayerScreenContent(
             onQueueClick = openQueue,
             onShareClick = { shareCurrentSong() },
             onMoreClick = { showMoreOptionsSheet = true },
-            onOpenFullScreenLyrics = { isLyricsFullScreen = true },
+            onOpenFullScreenLyrics = { setLyricsFullScreen(true) },
             onClose = onClose,
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
@@ -1066,6 +1098,18 @@ private fun FullPlayerScreenContent(
         null
     }
 
+    // 播放容器内平级形态：唱片架/纯歌词与播放页共享同一容器、同一套共用左上角按钮与下滑收起手势
+    val hasLegacyLyricsOverlay = pluginLyricsLayout != null && !pluginLyricsLayout.hostContent && pluginParts != null
+    val pluginCustomFullForm = pluginFullLayout != null && !pluginFullLayout.hostContent && pluginParts != null
+    val useSharedPlayerTopControls = !pluginCustomFullForm && pluginWideLayout == null && !hasLegacyLyricsOverlay
+    val queueFormVisible = showQueuePage || (isLyricsFullScreen && !hasLegacyLyricsOverlay)
+    val queueTopBarVisible = queueControlsVisible
+    LaunchedEffect(queueFormVisible) {
+        if (!queueFormVisible) onQueueControlsVisibleChange(true)
+    }
+    val queueSwipeDragState = rememberDraggableState { delta ->
+        offsetY = (offsetY + delta).coerceAtLeast(0f)
+    }
     val nestedScrollConnection = rememberFullPlayerNestedScrollConnection(
         listState = listState,
         offsetYState = offsetYState,
@@ -1079,6 +1123,19 @@ private fun FullPlayerScreenContent(
             .fillMaxSize()
             .onSizeChanged { screenHeightPx = it.height.toFloat() }
             .nestedScroll(nestedScrollConnection)
+            // 唱片架/纯歌词态复用普通播放页同一条下滑收起手势；竖向 slop 判定，不抢横向拖动与双击
+            .then(
+                if (queueFormVisible) {
+                    Modifier.draggable(
+                        orientation = Orientation.Vertical,
+                        state = queueSwipeDragState,
+                        onDragStarted = { isGestureStartedAtTop = true },
+                        onDragStopped = { velocity -> handleDragRelease(velocity = velocity) }
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .graphicsLayer {
                 translationY = offsetY
             }
@@ -1348,7 +1405,7 @@ private fun FullPlayerScreenContent(
                                 onMoreClick = { showMoreOptionsSheet = true },
                                 onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                                 isSidebarFullscreen = isSidebarFullscreen,
-                                onOpenQueue = openQueue,
+                                onOpenQueue = openQueuePage,
                                 onPlaylistClick = openPlaylistSource,
                                 modifier = barModifier.padding(horizontal = MelodiaSpacing.lg)
                             )
@@ -1366,6 +1423,7 @@ private fun FullPlayerScreenContent(
                         nextKey = nextQueueItem?.songId?.toString(),
                         queueTarget = swipeQueueTarget,
                         coverExtraInset = coverExtraInset,
+                        showTopLeftControls = !useSharedPlayerTopControls,
                         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                         isSidebarFullscreen = isSidebarFullscreen,
                         title = displayedTitle,
@@ -1401,6 +1459,7 @@ private fun FullPlayerScreenContent(
                         onTrashFm = viewModel::trashCurrentFmSong,
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
                         onQueueClick = openQueue,
+                        onOpenQueue = openQueuePage,
                         onShareClick = { shareCurrentSong() },
                         connectedDevice = connectedDevice,
                         remoteDeviceName = remoteDeviceName,
@@ -1421,7 +1480,7 @@ private fun FullPlayerScreenContent(
                         sleepTimerActive = sleepTimerRemaining > 0L,
                         onSleepTimerClick = { showTimerSheet = true },
                         onCommentsClick = { showCommentsSheet = true },
-                        onLyricsClick = { isLyricsFullScreen = true },
+                        onLyricsClick = { setLyricsFullScreen(true) },
                         onDislikeNotSupported = onDislikeNotSupported,
                         dynamicCoverProgressProvider = { dynamicCoverProgress.value },
                         dynamicCoverSlotHeightPxProvider = dynamicCoverSlotHeightPxProvider,
@@ -1456,7 +1515,7 @@ private fun FullPlayerScreenContent(
                             cardLayout
                         },
                         cardEntries = cardEntries,
-                        onOpenFullScreenLyrics = { isLyricsFullScreen = true },
+                        onOpenFullScreenLyrics = { setLyricsFullScreen(true) },
                         onCommentsClick = { showCommentsSheet = true },
                         onRetryComments = viewModel::retryComments,
                         onFollowArtistClick = { artistId -> viewModel.toggleArtistFollow(artistId) },
@@ -1481,6 +1540,7 @@ private fun FullPlayerScreenContent(
                     currentPositionProvider = currentPositionProvider,
                     duration = duration,
                     onArtistClick = openSongArtist,
+                    showCloseButton = !useSharedPlayerTopControls,
                     modifier = Modifier.draggable(
                         orientation = Orientation.Vertical,
                         state = rememberDraggableState { delta ->
@@ -1531,7 +1591,7 @@ private fun FullPlayerScreenContent(
                             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                             isSidebarFullscreen = isSidebarFullscreen,
                             modifier = Modifier.align(Alignment.TopStart).padding(horizontal = MelodiaSpacing.lg).padding(top = MelodiaSpacing.md),
-                            onOpenQueue = openQueue
+                            onOpenQueue = openQueuePage
                         )
                     }
                 } else {
@@ -1551,7 +1611,7 @@ private fun FullPlayerScreenContent(
                         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                         isSidebarFullscreen = isSidebarFullscreen,
                         onOpenQueue = openQueue,
-                        onFullscreenLyricsClick = { isLyricsFullScreen = true },
+                        onFullscreenLyricsClick = { setLyricsFullScreen(true) },
                         onPlaylistClick = openPlaylistSource,
                         modifier = barModifier
                     )
@@ -1667,7 +1727,7 @@ private fun FullPlayerScreenContent(
                         onSleepTimerClick = { showTimerSheet = true },
                         sleepTimerActive = sleepTimerRemaining > 0L,
                         onCommentsClick = { showCommentsSheet = true },
-                        onLyricsClick = { isLyricsFullScreen = true },
+                        onLyricsClick = { setLyricsFullScreen(true) },
                         isPodcast = podcast.isPodcast,
                         playbackSpeed = playbackSpeed,
                         onSpeedClick = openSpeedPicker
@@ -1733,7 +1793,7 @@ private fun FullPlayerScreenContent(
             null
         }
         // 标准布局：唱片架与纯歌词是同一页里的两种形态；只有插件自定义歌词页才沿用旧覆盖层
-        val useLegacyLyricsOverlay = pluginLyricsContent != null
+        val useLegacyLyricsOverlay = hasLegacyLyricsOverlay
 
         if (useLegacyLyricsOverlay) {
         FullPlayerLyricsOverlay(
@@ -1757,25 +1817,18 @@ private fun FullPlayerScreenContent(
             onSeek = { timeMs ->
                 viewModel.seekToTime(timeMs)
             },
-            onClose = { isLyricsFullScreen = false },
+            onClose = { setLyricsFullScreen(false) },
             onControlsVisibilityChange = onLyricsControlsVisibilityChange,
             onTogglePlay = onTogglePlay,
             onPlayNext = viewModel.playerManager::playNext,
             onPlayPrevious = viewModel.playerManager::playPrevious,
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
             onToggleRepeat = viewModel.playerManager::toggleRepeat,
-            onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
-            controlsOnRight = controlsOnRight,
-            onControlsSideChange = { controlsOnRight = it },
-            onOpenQueuePage = {
-                isLyricsFullScreen = false
-                updateQueuePage(true)
-            },
             onMoreClick = { showMoreOptionsSheet = true },
             isPersonalFm = isPersonalFm,
             onTrashFm = viewModel::trashCurrentFmSong,
             onNavigateToPrivateChat = { uid ->
-                isLyricsFullScreen = false
+                setLyricsFullScreen(false)
                 onNavigateToPrivateChat(uid)
             },
             pluginContent = pluginLyricsContent,
@@ -1809,12 +1862,16 @@ private fun FullPlayerScreenContent(
             emptyMap()
         }
 
-        // 全屏播放页的播放列表整页：唱片架 ↔ 纯歌词在同一页内做形态切换，共用背景、顶栏、底栏与手势层
-        FullPlayerQueueOverlay(
+        // 容器内同级形态：唱片架/纯歌词与播放页共用同一套背景、顶栏与手势层
+        FullPlayerQueueFormHost(
             viewModel = viewModel,
-            visible = showQueuePage || (isLyricsFullScreen && !useLegacyLyricsOverlay),
+            queueFormVisible = queueFormVisible,
+            queueTopBarVisible = queueTopBarVisible,
+            useSharedPlayerTopControls = useSharedPlayerTopControls,
+            hasLegacyLyricsOverlay = hasLegacyLyricsOverlay,
+            isLyricsFullScreen = isLyricsFullScreen,
             queue = queue,
-            currentIndex = currentQueueIndex,
+            currentQueueIndex = currentQueueIndex,
             isPlaying = isPlaying,
             playMode = playMode,
             lyrics = songDetailState.miniLyricLines,
@@ -1822,31 +1879,24 @@ private fun FullPlayerScreenContent(
             isLyricsLoading = songDetailState.isMiniLyricLoading,
             fullLyrics = songDetailState.lyrics,
             isFullLyricsLoading = songDetailState.isLyricsLoading,
-            lyricsMode = isLyricsFullScreen && !useLegacyLyricsOverlay,
-            onToggleLyricsMode = { targetLyrics ->
-                if (useLegacyLyricsOverlay) {
-                    updateQueuePage(false)
-                    isLyricsFullScreen = targetLyrics
-                } else {
-                    isLyricsFullScreen = targetLyrics
-                    updateQueuePage(true)
-                }
-            },
             title = title,
             artist = artist,
             coverUrl = coverUrl,
             currentPositionProvider = currentPositionProvider,
             lyricPositionProvider = lyricPositionProvider,
             colors = colors,
-            onTogglePlayPause = onTogglePlay,
+            onTogglePlay = onTogglePlay,
             controlsOnRight = controlsOnRight,
             onControlsSideChange = { controlsOnRight = it },
-            onDismiss = {
-                isLyricsFullScreen = false
-                updateQueuePage(false)
-            },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-            isSidebarFullscreen = isSidebarFullscreen
+            isSidebarFullscreen = isSidebarFullscreen,
+            onClosePlayer = onClose,
+            onSetLyricsFullScreen = { setLyricsFullScreen(it) },
+            onUpdateQueuePage = updateQueuePage,
+            onOpenQueuePage = openQueuePage,
+            onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
+            queueControlsVisible = queueTopBarVisible,
+            modifier = Modifier.align(Alignment.TopStart)
         )
 
         FullPlayerSheets(
@@ -1992,171 +2042,50 @@ private fun FullPlayerScreenContent(
         val commentSuccess = commentsState as? CommentsState.Success
         val isKugouComment = commentSuccess?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
         val currentCommentUserId = if (isKugouComment) kugouAccount?.uid else userProfile?.uid
-        val requireCommentLogin = {
-            val homeStrings = AppI18n.current.home
-            ToastManager.showToast(if (isKugouComment) homeStrings.toastLoginKugouFirst else homeStrings.toastLoginAccountFirst)
-        }
-
-        AnimatedVisibility(
-            visible = showCommentsSheet,
-            enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
-            exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .backDismissPreview(commentsBackDismissState, TransformOrigin(0.5f, 1f))
-            ) {
-                CommentFullScreen(
-                    commentsState = commentsState,
-                    currentUserId = currentCommentUserId,
-                    composerState = composerState,
-                    onBack = { showCommentsSheet = false },
-                    onSortChange = viewModel::changeCommentSort,
-                    onLikeComment = viewModel::likeComment,
-                    onUserClick = { uid ->
-                        showCommentsSheet = false
-                        onNavigateToProfile(uid)
-                    },
-                    onExpandFloor = { comment ->
-                        showCommentFloor = true
-                        viewModel.openCommentFloor(comment)
-                    },
-                    onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
-                    onSubmitComment = { content, target ->
-                        if (target != null) {
-                            viewModel.submitCommentReply(target.commentId, content)
-                        } else {
-                            viewModel.submitComment(content)
-                        }
-                    },
-                    onRequireLogin = requireCommentLogin,
-                    onLoadMore = viewModel::loadMoreComments,
-                    onRetry = { viewModel.retryComments() }
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showCommentFloor,
-            enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
-            exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .backDismissPreview(commentFloorBackDismissState, TransformOrigin(0.5f, 1f))
-            ) {
-                CommentFloorScreen(
-                    floorState = floorState,
-                    currentUserId = currentCommentUserId,
-                    composerState = composerState,
-                    onBack = { showCommentFloor = false },
-                    onLoadMore = viewModel::loadMoreCommentFloor,
-                    onSubmitReply = { parentCommentId, content ->
-                        viewModel.submitCommentReply(parentCommentId, content)
-                    },
-                    onRequireLogin = requireCommentLogin,
-                    onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
-                    onLikeClick = { comment -> viewModel.likeComment(comment) },
-                    onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
-                    onUserClick = onNavigateToProfile,
-                    isLikeClickable = commentSuccess?.canLike ?: true
-                )
-            }
-        }
-
-        if (showDownloadQualitySheet) {
-            DownloadQualityPickerSheet(
-                songId = currentTrack.mediaId.toLongOrNull(),
-                maxDownloadLevel = songDetail?.privilege?.dlLevel,
-                onQualitySelected = { level ->
-                    val songId = currentTrack.mediaId.toLongOrNull() ?: 0L
-                    val artistNames = if (podcast.isPodcast) {
-                        artist
-                    } else {
-                        songDetail?.ar?.joinToString("/") { it.name }?.takeIf { it.isNotBlank() } ?: artist
-                    }
-                    val albumName = if (podcast.isPodcast) podcast.radioName else (songDetail?.al?.name ?: "")
-                    val albumYear = com.lin0721.linmusic.core.download.yearFromEpochMillis(songDetail?.publishTime ?: 0)
-                    viewModel.downloadCurrentSong(
-                        songId = songId,
-                        songName = title,
-                        artistName = artistNames,
-                        albumName = albumName,
-                        coverUrl = coverUrl,
-                        albumYear = albumYear,
-                        level = level,
-                        isPodcast = podcast.isPodcast,
-                        radioId = podcast.radioId
-                    )
-                    showDownloadQualitySheet = false
-                },
-                onDismiss = { showDownloadQualitySheet = false },
-                headline = title,
-                supportingText = artist
-            )
-        }
-
-        if (showCardEditorSheet) {
-            FullPlayerCardEditorSheet(
-                layout = cardEntries,
-                onLayoutChange = { entries -> coroutineScope.launch { pluginCards?.source?.save(entries) } },
-                onDismiss = { showCardEditorSheet = false }
-            )
-        }
-
-        if (showLyricsSettingsSheet) {
-            FullScreenLyricsSettingsSheet(
-                fontSize = fullScreenLyricTextSize,
-                onFontSizeChange = { size ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricTextSize(size) }
-                },
-                lineSpacing = fullScreenLyricLineSpacing,
-                onLineSpacingChange = { spacing ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricLineSpacing(spacing) }
-                },
-                secondarySpacing = fullScreenLyricSecondarySpacing,
-                onSecondarySpacingChange = { spacing ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricSecondarySpacing(spacing) }
-                },
-                alignment = fullScreenLyricAlignment,
-                onAlignmentChange = { align ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricAlignment(align) }
-                },
-                secondaryMode = fullScreenLyricSecondaryMode,
-                onSecondaryModeChange = { mode ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricSecondaryMode(mode) }
-                },
-                hasTranslation = hasTranslation,
-                hasRoma = hasRoma,
-                advancedKaraokeEffect = fullScreenKaraokeAdvancedEffect,
-                onAdvancedKaraokeEffectChange = { enabled ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenKaraokeAdvancedEffect(enabled) }
-                },
-                springScroll = fullScreenLyricSpringScroll,
-                onSpringScrollChange = { enabled ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricSpringScroll(enabled) }
-                },
-                neteaseLyricsEnabled = neteaseLyricsEnabled,
-                onNeteaseLyricsEnabledChange = { enabled ->
-                    coroutineScope.launch { settingsPreferences.saveNeteaseLyricsEnabled(enabled) }
-                },
-                qqLyricsEnabled = qqLyricsEnabled,
-                onQqLyricsEnabledChange = { enabled ->
-                    coroutineScope.launch { settingsPreferences.saveQqLyricsEnabled(enabled) }
-                },
-                amllLyricsEnabled = amllLyricsEnabled,
-                onAmllLyricsEnabledChange = { enabled ->
-                    coroutineScope.launch { settingsPreferences.saveAmllLyricsEnabled(enabled) }
-                },
-                keepScreenOn = fullScreenLyricKeepScreenOn,
-                onKeepScreenOnChange = { enabled ->
-                    coroutineScope.launch { settingsPreferences.saveFullScreenLyricKeepScreenOn(enabled) }
-                },
-                onDismiss = { showLyricsSettingsSheet = false }
-            )
-        }
+        FullPlayerTrailingSheets(
+            viewModel = viewModel,
+            commentsState = commentsState,
+            currentCommentUserId = currentCommentUserId,
+            showCommentsSheet = showCommentsSheet,
+            onDismissComments = { showCommentsSheet = false },
+            commentsBackDismissState = commentsBackDismissState,
+            composerState = composerState,
+            showCommentFloor = showCommentFloor,
+            onSetCommentFloor = { showCommentFloor = it },
+            onDismissCommentFloor = { showCommentFloor = false },
+            commentFloorBackDismissState = commentFloorBackDismissState,
+            floorState = floorState,
+            onNavigateToProfile = onNavigateToProfile,
+            showDownloadQualitySheet = showDownloadQualitySheet,
+            onDismissDownloadQualitySheet = { showDownloadQualitySheet = false },
+            currentTrack = currentTrack,
+            title = title,
+            artist = artist,
+            coverUrl = coverUrl,
+            songDetail = songDetail,
+            podcast = podcast,
+            showCardEditorSheet = showCardEditorSheet,
+            cardEntries = cardEntries,
+            onSaveCardEntries = { entries -> coroutineScope.launch { pluginCards?.source?.save(entries) } },
+            onDismissCardEditor = { showCardEditorSheet = false },
+            showLyricsSettingsSheet = showLyricsSettingsSheet,
+            onDismissLyricsSettings = { showLyricsSettingsSheet = false },
+            settingsPreferences = settingsPreferences,
+            coroutineScope = coroutineScope,
+            fullScreenLyricTextSize = fullScreenLyricTextSize,
+            fullScreenLyricLineSpacing = fullScreenLyricLineSpacing,
+            fullScreenLyricSecondarySpacing = fullScreenLyricSecondarySpacing,
+            fullScreenLyricAlignment = fullScreenLyricAlignment,
+            fullScreenLyricSecondaryMode = fullScreenLyricSecondaryMode,
+            hasTranslation = hasTranslation,
+            hasRoma = hasRoma,
+            fullScreenKaraokeAdvancedEffect = fullScreenKaraokeAdvancedEffect,
+            fullScreenLyricSpringScroll = fullScreenLyricSpringScroll,
+            neteaseLyricsEnabled = neteaseLyricsEnabled,
+            qqLyricsEnabled = qqLyricsEnabled,
+            amllLyricsEnabled = amllLyricsEnabled,
+            fullScreenLyricKeepScreenOn = fullScreenLyricKeepScreenOn
+        )
     }
 }
 
@@ -2263,6 +2192,132 @@ private fun FullPlayerShareAndPickerOverlays(
 }
 
 @Composable
+private fun FullPlayerQueueFormHost(
+    viewModel: PlayerViewModel,
+    queueFormVisible: Boolean,
+    queueTopBarVisible: Boolean,
+    useSharedPlayerTopControls: Boolean,
+    hasLegacyLyricsOverlay: Boolean,
+    isLyricsFullScreen: Boolean,
+    queue: List<QueueItem>,
+    currentQueueIndex: Int,
+    isPlaying: Boolean,
+    playMode: PlayMode,
+    lyrics: List<LyricLine>,
+    currentLyricIndex: Int,
+    isLyricsLoading: Boolean,
+    fullLyrics: List<LyricLine>,
+    isFullLyricsLoading: Boolean,
+    title: String,
+    artist: String,
+    coverUrl: String,
+    currentPositionProvider: () -> Long,
+    lyricPositionProvider: () -> Long,
+    colors: PlayerBackdropPalette,
+    onTogglePlay: () -> Unit,
+    controlsOnRight: Boolean,
+    onControlsSideChange: (Boolean) -> Unit,
+    onToggleSidebarFullscreen: (() -> Unit)?,
+    isSidebarFullscreen: Boolean,
+    onClosePlayer: () -> Unit,
+    onSetLyricsFullScreen: (Boolean) -> Unit,
+    onUpdateQueuePage: (Boolean) -> Unit,
+    onOpenQueuePage: () -> Unit,
+    onQueueTopBarVisibleChange: (Boolean) -> Unit,
+    queueControlsVisible: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    FullPlayerQueueOverlay(
+        viewModel = viewModel,
+        visible = queueFormVisible,
+        queue = queue,
+        currentIndex = currentQueueIndex,
+        isPlaying = isPlaying,
+        playMode = playMode,
+        lyrics = lyrics,
+        currentLyricIndex = currentLyricIndex,
+        isLyricsLoading = isLyricsLoading,
+        fullLyrics = fullLyrics,
+        isFullLyricsLoading = isFullLyricsLoading,
+        lyricsMode = isLyricsFullScreen && !hasLegacyLyricsOverlay,
+        onToggleLyricsMode = { targetLyrics ->
+            if (hasLegacyLyricsOverlay) {
+                onUpdateQueuePage(false)
+                onSetLyricsFullScreen(targetLyrics)
+            } else {
+                onSetLyricsFullScreen(targetLyrics)
+                onUpdateQueuePage(true)
+            }
+        },
+        title = title,
+        artist = artist,
+        coverUrl = coverUrl,
+        currentPositionProvider = currentPositionProvider,
+        lyricPositionProvider = lyricPositionProvider,
+        colors = colors,
+        onTogglePlayPause = onTogglePlay,
+        controlsOnRight = controlsOnRight,
+        onControlsSideChange = onControlsSideChange,
+        onDismiss = {
+            onSetLyricsFullScreen(false)
+            onUpdateQueuePage(false)
+        },
+        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        isSidebarFullscreen = isSidebarFullscreen,
+        onTopBarVisibleChange = onQueueTopBarVisibleChange,
+        barVisible = queueControlsVisible,
+        onBarVisibleChange = onQueueTopBarVisibleChange
+    )
+    FullPlayerSharedTopBar(
+        visible = if (queueFormVisible) {
+            queueTopBarVisible
+        } else {
+            useSharedPlayerTopControls && !(hasLegacyLyricsOverlay && isLyricsFullScreen)
+        },
+        queueFormVisible = queueFormVisible,
+        onClosePlayer = onClosePlayer,
+        onDismissQueue = {
+            onSetLyricsFullScreen(false)
+            onUpdateQueuePage(false)
+        },
+        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        isSidebarFullscreen = isSidebarFullscreen,
+        onOpenQueuePage = onOpenQueuePage,
+        modifier = modifier
+    )
+}
+
+// 与播放页同级常驻的共用左上角按钮：位置按停靠页实际落点（状态栏 inset + 16dp，左侧 4dp gutter + 24dp）
+@Composable
+private fun FullPlayerSharedTopBar(
+    visible: Boolean,
+    queueFormVisible: Boolean,
+    onClosePlayer: () -> Unit,
+    onDismissQueue: () -> Unit,
+    onToggleSidebarFullscreen: (() -> Unit)?,
+    isSidebarFullscreen: Boolean,
+    onOpenQueuePage: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val motion = LocalUiMotion.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = motion.tween(durationMillis = 160)),
+        exit = fadeOut(animationSpec = motion.tween(durationMillis = 200)),
+        modifier = modifier
+            .padding(top = melodiaStatusBarTopPadding() + FullPlayerTopBarTopInset)
+            .padding(start = FullPlayerTopBarHorizontalInset + PlayerColumnMetrics.ColumnOuterGutter)
+    ) {
+        FullPlayerCollapseButtons(
+            onClose = if (queueFormVisible) onDismissQueue else onClosePlayer,
+            onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+            isSidebarFullscreen = isSidebarFullscreen,
+            onOpenQueue = if (queueFormVisible) null else onOpenQueuePage
+        )
+    }
+}
+
+@Composable
 private fun FullPlayerQueueOverlay(
     viewModel: PlayerViewModel,
     visible: Boolean,
@@ -2288,7 +2343,10 @@ private fun FullPlayerQueueOverlay(
     onControlsSideChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
-    isSidebarFullscreen: Boolean
+    isSidebarFullscreen: Boolean,
+    onTopBarVisibleChange: (Boolean) -> Unit = {},
+    barVisible: Boolean? = null,
+    onBarVisibleChange: (Boolean) -> Unit = {}
 ) {
     val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
     val lyricColors = rememberPluginLyricColors(coverColors)
@@ -2324,6 +2382,224 @@ private fun FullPlayerQueueOverlay(
         controlsOnRight = controlsOnRight,
         onControlsSideChange = onControlsSideChange,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
-        isSidebarFullscreen = isSidebarFullscreen
+        isSidebarFullscreen = isSidebarFullscreen,
+        onTopBarVisibleChange = onTopBarVisibleChange,
+        barVisible = barVisible,
+        onBarVisibleChange = onBarVisibleChange
     )
+}
+
+// 播放页尾部覆盖层（评论/楼层/下载选择/卡片编辑/歌词设置），从 FullPlayerScreenContent 拆出以控制单方法字节码体积
+@Composable
+private fun FullPlayerTrailingSheets(
+    viewModel: PlayerViewModel,
+    commentsState: CommentsState,
+    currentCommentUserId: Long?,
+    showCommentsSheet: Boolean,
+    onDismissComments: () -> Unit,
+    commentsBackDismissState: com.lin0721.linmusic.core.ui.back.BackDismissState,
+    composerState: com.lin0721.linmusic.core.comment.domain.CommentComposerState,
+    showCommentFloor: Boolean,
+    onSetCommentFloor: (Boolean) -> Unit,
+    onDismissCommentFloor: () -> Unit,
+    commentFloorBackDismissState: com.lin0721.linmusic.core.ui.back.BackDismissState,
+    floorState: com.lin0721.linmusic.core.comment.domain.CommentFloorState,
+    onNavigateToProfile: (Long) -> Unit,
+    showDownloadQualitySheet: Boolean,
+    onDismissDownloadQualitySheet: () -> Unit,
+    currentTrack: NowPlaying,
+    title: String,
+    artist: String,
+    coverUrl: String,
+    songDetail: com.lin0721.linmusic.core.model.Track?,
+    podcast: com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerState,
+    showCardEditorSheet: Boolean,
+    cardEntries: List<com.lin0721.linmusic.core.preferences.PlayerCardEntry>,
+    onSaveCardEntries: (List<com.lin0721.linmusic.core.preferences.PlayerCardEntry>) -> Unit,
+    onDismissCardEditor: () -> Unit,
+    showLyricsSettingsSheet: Boolean,
+    onDismissLyricsSettings: () -> Unit,
+    settingsPreferences: SettingsPreferences,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    fullScreenLyricTextSize: Int,
+    fullScreenLyricLineSpacing: Int,
+    fullScreenLyricSecondarySpacing: Int,
+    fullScreenLyricAlignment: String,
+    fullScreenLyricSecondaryMode: String,
+    hasTranslation: Boolean,
+    hasRoma: Boolean,
+    fullScreenKaraokeAdvancedEffect: Boolean,
+    fullScreenLyricSpringScroll: Boolean,
+    neteaseLyricsEnabled: Boolean,
+    qqLyricsEnabled: Boolean,
+    amllLyricsEnabled: Boolean,
+    fullScreenLyricKeepScreenOn: Boolean
+) {
+    val commentSuccess = commentsState as? CommentsState.Success
+    val isKugouComment = commentSuccess?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+    val requireCommentLogin = {
+        val homeStrings = AppI18n.current.home
+        ToastManager.showToast(if (isKugouComment) homeStrings.toastLoginKugouFirst else homeStrings.toastLoginAccountFirst)
+    }
+
+    AnimatedVisibility(
+        visible = showCommentsSheet,
+        enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
+        exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .backDismissPreview(commentsBackDismissState, TransformOrigin(0.5f, 1f))
+        ) {
+            CommentFullScreen(
+                commentsState = commentsState,
+                currentUserId = currentCommentUserId,
+                composerState = composerState,
+                onBack = onDismissComments,
+                onSortChange = viewModel::changeCommentSort,
+                onLikeComment = viewModel::likeComment,
+                onUserClick = { uid ->
+                    onDismissComments()
+                    onNavigateToProfile(uid)
+                },
+                onExpandFloor = { comment ->
+                    onSetCommentFloor(true)
+                    viewModel.openCommentFloor(comment)
+                },
+                onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
+                onSubmitComment = { content, target ->
+                    if (target != null) {
+                        viewModel.submitCommentReply(target.commentId, content)
+                    } else {
+                        viewModel.submitComment(content)
+                    }
+                },
+                onRequireLogin = requireCommentLogin,
+                onLoadMore = viewModel::loadMoreComments,
+                onRetry = { viewModel.retryComments() }
+            )
+        }
+    }
+
+    AnimatedVisibility(
+        visible = showCommentFloor,
+        enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
+        exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .backDismissPreview(commentFloorBackDismissState, TransformOrigin(0.5f, 1f))
+        ) {
+            CommentFloorScreen(
+                floorState = floorState,
+                currentUserId = currentCommentUserId,
+                composerState = composerState,
+                onBack = onDismissCommentFloor,
+                onLoadMore = viewModel::loadMoreCommentFloor,
+                onSubmitReply = { parentCommentId, content ->
+                    viewModel.submitCommentReply(parentCommentId, content)
+                },
+                onRequireLogin = requireCommentLogin,
+                onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
+                onLikeClick = { comment -> viewModel.likeComment(comment) },
+                onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
+                onUserClick = onNavigateToProfile,
+                isLikeClickable = commentSuccess?.canLike ?: true
+            )
+        }
+    }
+
+    if (showDownloadQualitySheet) {
+        DownloadQualityPickerSheet(
+            songId = currentTrack.mediaId.toLongOrNull(),
+            maxDownloadLevel = songDetail?.privilege?.dlLevel,
+            onQualitySelected = { level ->
+                val songId = currentTrack.mediaId.toLongOrNull() ?: 0L
+                val artistNames = if (podcast.isPodcast) {
+                    artist
+                } else {
+                    songDetail?.ar?.joinToString("/") { it.name }?.takeIf { it.isNotBlank() } ?: artist
+                }
+                val albumName = if (podcast.isPodcast) podcast.radioName else (songDetail?.al?.name ?: "")
+                val albumYear = com.lin0721.linmusic.core.download.yearFromEpochMillis(songDetail?.publishTime ?: 0)
+                viewModel.downloadCurrentSong(
+                    songId = songId,
+                    songName = title,
+                    artistName = artistNames,
+                    albumName = albumName,
+                    coverUrl = coverUrl,
+                    albumYear = albumYear,
+                    level = level,
+                    isPodcast = podcast.isPodcast,
+                    radioId = podcast.radioId
+                )
+                onDismissDownloadQualitySheet()
+            },
+            onDismiss = onDismissDownloadQualitySheet,
+            headline = title,
+            supportingText = artist
+        )
+    }
+
+    if (showCardEditorSheet) {
+        FullPlayerCardEditorSheet(
+            layout = cardEntries,
+            onLayoutChange = onSaveCardEntries,
+            onDismiss = onDismissCardEditor
+        )
+    }
+
+    if (showLyricsSettingsSheet) {
+        FullScreenLyricsSettingsSheet(
+            fontSize = fullScreenLyricTextSize,
+            onFontSizeChange = { size ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricTextSize(size) }
+            },
+            lineSpacing = fullScreenLyricLineSpacing,
+            onLineSpacingChange = { spacing ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricLineSpacing(spacing) }
+            },
+            secondarySpacing = fullScreenLyricSecondarySpacing,
+            onSecondarySpacingChange = { spacing ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricSecondarySpacing(spacing) }
+            },
+            alignment = fullScreenLyricAlignment,
+            onAlignmentChange = { align ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricAlignment(align) }
+            },
+            secondaryMode = fullScreenLyricSecondaryMode,
+            onSecondaryModeChange = { mode ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricSecondaryMode(mode) }
+            },
+            hasTranslation = hasTranslation,
+            hasRoma = hasRoma,
+            advancedKaraokeEffect = fullScreenKaraokeAdvancedEffect,
+            onAdvancedKaraokeEffectChange = { enabled ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenKaraokeAdvancedEffect(enabled) }
+            },
+            springScroll = fullScreenLyricSpringScroll,
+            onSpringScrollChange = { enabled ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricSpringScroll(enabled) }
+            },
+            neteaseLyricsEnabled = neteaseLyricsEnabled,
+            onNeteaseLyricsEnabledChange = { enabled ->
+                coroutineScope.launch { settingsPreferences.saveNeteaseLyricsEnabled(enabled) }
+            },
+            qqLyricsEnabled = qqLyricsEnabled,
+            onQqLyricsEnabledChange = { enabled ->
+                coroutineScope.launch { settingsPreferences.saveQqLyricsEnabled(enabled) }
+            },
+            amllLyricsEnabled = amllLyricsEnabled,
+            onAmllLyricsEnabledChange = { enabled ->
+                coroutineScope.launch { settingsPreferences.saveAmllLyricsEnabled(enabled) }
+            },
+            keepScreenOn = fullScreenLyricKeepScreenOn,
+            onKeepScreenOnChange = { enabled ->
+                coroutineScope.launch { settingsPreferences.saveFullScreenLyricKeepScreenOn(enabled) }
+            },
+            onDismiss = onDismissLyricsSettings
+        )
+    }
 }

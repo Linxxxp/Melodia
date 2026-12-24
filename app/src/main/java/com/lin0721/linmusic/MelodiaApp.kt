@@ -502,6 +502,8 @@ fun MelodiaApp() {
     val panelFullscreen = remember { Animatable(if (isPanelFullscreen) 1f else 0f) }
     var isLyricsFullScreen by rememberSaveable { mutableStateOf(false) }
     var isLyricsControlsVisible by rememberSaveable { mutableStateOf(true) }
+    // 唱片架/纯歌词页顶栏与底栏按钮显隐：由页面级保存状态持有，跨断点、密度变化迁移承载树时不重置
+    var queuePageControlsVisible by rememberSaveable { mutableStateOf(true) }
 
     var riseBackPhase by remember { mutableStateOf(PanelBackPhase.Idle) }
     var riseBackProgress by remember { mutableFloatStateOf(0f) }
@@ -1419,7 +1421,10 @@ fun MelodiaApp() {
                             sidePlayerShelfOpen = open
                             scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
                         },
-                        onLyricsFullScreenChange = { isLyricsFullScreen = it }
+                        onLyricsFullScreenChange = { isLyricsFullScreen = it },
+                        lyricsFullScreen = isLyricsFullScreen,
+                        queueControlsVisible = queuePageControlsVisible,
+                        onQueueControlsVisibleChange = { queuePageControlsVisible = it }
                     )
                 }
             }
@@ -1503,6 +1508,14 @@ fun MelodiaApp() {
                 if (!it) isLyricsControlsVisible = true
             },
             onLyricsControlsVisibilityChange = { isLyricsControlsVisible = it },
+            lyricsFullScreen = isLyricsFullScreen,
+            queuePageOpen = sidePlayerShelfOpen,
+            onQueuePageOpenChange = { open ->
+                sidePlayerShelfOpen = open
+                scope.launch { settingsPreferences.saveSidePlayerShelfOpen(open) }
+            },
+            queueControlsVisible = queuePageControlsVisible,
+            onQueueControlsVisibleChange = { queuePageControlsVisible = it },
             modifier = Modifier.zIndex(1f)
         )
 

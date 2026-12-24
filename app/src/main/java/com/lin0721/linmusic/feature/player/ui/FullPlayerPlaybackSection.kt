@@ -55,6 +55,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
     queueTarget: SwipeQueueTarget? = null,
     // 封面额外水平内缩，面板模式下由 FullPlayerScreen 按可用高度算出
     coverExtraInset: Dp = 0.dp,
+    showTopLeftControls: Boolean = true,
     onToggleSidebarFullscreen: (() -> Unit)? = null,
     isSidebarFullscreen: Boolean = false,
     title: String,
@@ -77,6 +78,8 @@ fun LazyListScope.fullPlayerPlaybackSection(
     onArtistClick: () -> Unit,
     onAlbumClick: (() -> Unit)? = null,
     onPlaylistClick: (() -> Unit)? = null,
+    // 左上角按钮的唱片架入口（与底部列表按钮分开：停靠态底部仍走队列弹窗，左上角始终开唱片架整页）
+    onOpenQueue: (() -> Unit)? = null,
     onMiniLyricClick: (() -> Unit)? = null,
     onSeek: (Long) -> Unit,
     onTogglePlay: () -> Unit,
@@ -167,8 +170,9 @@ fun LazyListScope.fullPlayerPlaybackSection(
                 coverExtraInset = coverExtraInset,
                 onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                 isSidebarFullscreen = isSidebarFullscreen,
-                onOpenQueue = onQueueClick,
+                onOpenQueue = onOpenQueue ?: onQueueClick,
                 onPlaylistClick = onPlaylistClick,
+                showTopLeftControls = showTopLeftControls,
                 onCancelSwipe = onCancelSwipe,
                 onCoverLongClick = onCoverLongClick,
                 onCoverClick = onCoverClick,

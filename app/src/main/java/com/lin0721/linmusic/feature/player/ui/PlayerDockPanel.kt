@@ -53,6 +53,9 @@ fun PlayerDockPanel(
     queuePageOpen: Boolean = false,
     onQueuePageOpenChange: (Boolean) -> Unit = {},
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
+    lyricsFullScreen: Boolean? = null,
+    queueControlsVisible: Boolean = true,
+    onQueueControlsVisibleChange: (Boolean) -> Unit = {},
     onNavigateToPrivateChat: (Long) -> Unit = {}
 ) {
     if (currentTrack == null) return
@@ -110,7 +113,10 @@ fun PlayerDockPanel(
                 fullscreenContentWidth = fullscreenWidth,
                 queuePageOpen = queuePageOpen,
                 onQueuePageOpenChange = onQueuePageOpenChange,
-                onLyricsFullScreenChange = onLyricsFullScreenChange
+                onLyricsFullScreenChange = onLyricsFullScreenChange,
+                lyricsFullScreen = lyricsFullScreen,
+                queueControlsVisible = queueControlsVisible,
+                onQueueControlsVisibleChange = onQueueControlsVisibleChange
             )
         }
     }

@@ -692,9 +692,6 @@ fun FullScreenControls(
     playMode: PlayMode,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
-    onCyclePlayMode: () -> Unit = onToggleShuffle,
-    controlsOnRight: Boolean = false,
-    onOpenQueuePage: () -> Unit = {},
     secondaryMode: String,
     hasTranslation: Boolean,
     hasRoma: Boolean,
@@ -712,24 +709,275 @@ fun FullScreenControls(
     sleepTimerActive: Boolean = false,
     onSleepTimerClick: () -> Unit = {},
     onDislikeNotSupported: () -> Unit = {},
-    floatingBarVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    PlayerFloatingControlBar(
-        isQueueActive = false,
-        isPlaying = isPlaying,
-        playMode = playMode,
-        controlsOnRight = controlsOnRight,
-        onToggleView = onOpenQueuePage,
-        onPlayPrevious = onPlayPrevious,
-        onTogglePlayPause = onTogglePlay,
-        onPlayNext = onPlayNext,
-        onCyclePlayMode = onCyclePlayMode,
-        visible = floatingBarVisible,
+    val motion = LocalUiMotion.current
+    var isSeeking by remember { mutableStateOf(false) }
+    var seekPosition by remember { mutableFloatStateOf(0f) }
+    val currentOnSeek by rememberUpdatedState(onSeek)
+
+    val currentPosition = currentPositionProvider()
+    val progress = if (duration > 0) {
+        if (isSeeking) seekPosition else currentPosition.toFloat() / duration
+    } else 0f
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = MelodiaSpacing.lg)
-            .padding(bottom = 20.dp)
-    )
+            .padding(bottom = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
+        ) {
+            // 1. 顶部插入操作工具栏（翻译/罗马音多态切换、分享、歌词设置）
+        FullScreenLyricsToolbar(
+            secondaryMode = secondaryMode,
+            hasTranslation = hasTranslation,
+            hasRoma = hasRoma,
+            onToggleSecondaryMode = onToggleSecondaryMode,
+            onShareClick = onShareLyrics,
+            onSettingsClick = onLyricsSettingsClick
+        )
+
+        Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
+
+        // 2. 进度条
+        var trackWidthPx by remember { mutableFloatStateOf(0f) }
+        val density = LocalDensity.current
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat() }
+                .pointerInput(duration) {
+                    // 点按与拖动合成一套手势并消费全部事件，避免外层滚动中途接手
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (trackWidthPx <= 0f || duration <= 0L) return@awaitEachGesture
+                        down.consume()
+                        isSeeking = true
+                        seekPosition = (down.position.x / trackWidthPx).coerceIn(0f, 1f)
+                        var released = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    released = true
+                                    break
+                                }
+                                if (change.positionChanged()) {
+                                    seekPosition = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                                    change.consume()
+                                }
+                            }
+                        } finally {
+                            isSeeking = false
+                            if (released) currentOnSeek((seekPosition * duration).toLong())
+                        }
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // 背景底轨
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(MelodiaColors.Overlay.copy(alpha = 0.2f))
+            )
+            // 播放高亮条
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceIn(0f, 1f))
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(MelodiaColors.TextPrimary)
+            )
+            // 进度滑块 Thumb
+            val thumbSize = if (isSeeking) 14.dp else 8.dp
+            val thumbRadiusPx = with(density) { (thumbSize / 2).toPx() }
+            val thumbOffsetPx = (progress.coerceIn(0f, 1f) * trackWidthPx - thumbRadiusPx)
+                .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2).coerceAtLeast(0f))
+            val thumbOffsetDp = with(density) { thumbOffsetPx.toDp() }
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffsetDp)
+                    .size(thumbSize)
+                    .background(MelodiaColors.TextPrimary, CircleShape)
+            )
+        }
+
+        // 3. 当前播放时间与总时长（两端完全对齐进度条轨道与工具栏两端）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            val displayPosition = if (isSeeking) (seekPosition * duration).toLong() else currentPosition
+            Text(formatTime(displayPosition), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
+            Text(formatTime(duration), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
+        }
+
+        Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
+
+        // 4. 底部播放控制五键（两端严格对齐）
+        val resolvedButtons = remember(playerButtonLayout, isPersonalFm) {
+            PlayerButtonLayout.resolveControlButtons(
+                buttons = CONTROL_BUTTONS,
+                config = playerButtonLayout,
+                isPersonalFm = isPersonalFm,
+                isPodcast = false
+            )
+        }
+        val prevIdx = resolvedButtons.indexOf("previous")
+        val nextIdx = resolvedButtons.indexOf("next")
+        val leftKey = if (prevIdx > 0) resolvedButtons[0] else null
+        val rightKey = if (nextIdx >= 0 && nextIdx < resolvedButtons.lastIndex) resolvedButtons[nextIdx + 1] else null
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = MelodiaSpacing.xs),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leftKey != null) {
+                PlayerSlotButton(
+                    buttonKey = leftKey,
+                    playMode = playMode,
+                    onToggleShuffle = onToggleShuffle,
+                    onToggleRepeat = onToggleRepeat,
+                    isPersonalFm = isPersonalFm,
+                    onTrashFm = onTrashFm,
+                    isLiked = isLiked,
+                    onToggleLike = onToggleLike,
+                    isHeartModeActive = isIntelligencePreferred,
+                    isHeartModeAvailable = isHeartModeAvailable,
+                    onToggleIntelligence = onToggleIntelligence,
+                    onSeekBack = { onSeek((currentPositionProvider() - 15_000L).coerceAtLeast(0L)) },
+                    onSeekForward = { onSeek((currentPositionProvider() + 15_000L).coerceAtMost(duration.coerceAtLeast(0L))) },
+                    sleepTimerActive = sleepTimerActive,
+                    onSleepTimerClick = onSleepTimerClick,
+                    onDislikeNotSupported = onDislikeNotSupported,
+                    iconSize = 26.dp,
+                    activeTint = MaterialTheme.colorScheme.onSurface,
+                    inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp)
+                )
+            } else {
+                Spacer(modifier = Modifier.size(40.dp))
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MelodiaIconButton(
+                    onClick = onPlayPrevious,
+                    enabled = !isPersonalFm,
+                    style = MelodiaPress.Transport
+                ) {
+                    Icon(
+                        imageVector = MelodiaIcons.SkipPrevious,
+                        contentDescription = null,
+                        tint = if (isPersonalFm) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(46.dp)
+                    )
+                }
+
+                val playInteraction = remember { MutableInteractionSource() }
+                val isPressed by playInteraction.collectIsPressedAsState()
+                val buttonAlpha = remember { Animatable(1f) }
+                var clickTrigger by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(isPressed) {
+                    if (isPressed) {
+                        buttonAlpha.animateTo(0.70f, motion.tween(durationMillis = 80))
+                    } else if (clickTrigger == 0) {
+                        buttonAlpha.animateTo(1f, motion.tween(durationMillis = 200, easing = FastOutSlowInEasing))
+                    }
+                }
+
+                LaunchedEffect(clickTrigger) {
+                    if (clickTrigger > 0) {
+                        buttonAlpha.snapTo(0.70f)
+                        buttonAlpha.animateTo(1f, motion.tween(durationMillis = 220, easing = FastOutSlowInEasing))
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .graphicsLayer {
+                            alpha = buttonAlpha.value
+                        }
+                        .background(MelodiaColors.TextPrimary, CircleShape)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                            onClick = {
+                                clickTrigger++
+                                onTogglePlay()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayPauseIcon(isPlaying, MelodiaColors.InverseText, size = 42.dp)
+                }
+
+                MelodiaIconButton(onClick = onPlayNext, style = MelodiaPress.Transport) {
+                    Icon(
+                        imageVector = MelodiaIcons.SkipNext,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(46.dp)
+                    )
+                }
+            }
+
+            if (rightKey != null) {
+                PlayerSlotButton(
+                    buttonKey = rightKey,
+                    playMode = playMode,
+                    onToggleShuffle = onToggleShuffle,
+                    onToggleRepeat = onToggleRepeat,
+                    isPersonalFm = isPersonalFm,
+                    onTrashFm = onTrashFm,
+                    isLiked = isLiked,
+                    onToggleLike = onToggleLike,
+                    isHeartModeActive = isIntelligencePreferred,
+                    isHeartModeAvailable = isHeartModeAvailable,
+                    onToggleIntelligence = onToggleIntelligence,
+                    onSeekBack = { onSeek((currentPositionProvider() - 15_000L).coerceAtLeast(0L)) },
+                    onSeekForward = { onSeek((currentPositionProvider() + 15_000L).coerceAtMost(duration.coerceAtLeast(0L))) },
+                    sleepTimerActive = sleepTimerActive,
+                    onSleepTimerClick = onSleepTimerClick,
+                    onDislikeNotSupported = onDislikeNotSupported,
+                    iconSize = 26.dp,
+                    activeTint = MaterialTheme.colorScheme.onSurface,
+                    inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp)
+                )
+            } else {
+                Spacer(modifier = Modifier.size(40.dp))
+            }
+        }
+    }
 }
+}
+

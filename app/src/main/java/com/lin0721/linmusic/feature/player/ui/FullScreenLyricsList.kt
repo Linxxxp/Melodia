@@ -406,7 +406,6 @@ fun FullScreenLyricsList(
                     )
                     val isCenterTarget = index == centerLineIndex && isUserScrolling && showSeekGuide
                     val distance = kotlin.math.abs(index - currentIndex).coerceAtMost(5)
-                    val lineDurationMs = lyricLinePlayDurationMs(line, lyrics.getOrNull(index + 1))
                     val springOffsetProvider = remember(index, springEngine) {
                         {
                             @Suppress("UNUSED_VARIABLE")
@@ -428,7 +427,6 @@ fun FullScreenLyricsList(
                         translationColor = translationColor,
                         romanizationColor = romanizationColor,
                         currentPositionProvider = currentPositionProvider,
-                        lineDurationMs = lineDurationMs,
                         fontSize = fontSize,
                         alignment = alignment,
                         activeScale = lyricsStyle?.activeScale,
@@ -713,18 +711,6 @@ private suspend fun LazyListState.springScrollToCentreClassic(
         return
     }
     this.animateScrollToItem(index = targetIndex, scrollOffset = fallbackScrollOffsetPx)
-}
-
-// 一行歌词的整句演唱时长：显式时长与下一行起点的间隔取较短者，缺失时退回 0 由调用方兜底
-private fun lyricLinePlayDurationMs(line: LyricLine, next: LyricLine?): Long {
-    val explicit = line.durationMs.takeIf { it > 0L }
-    val untilNext = next?.let { it.timeMs - line.timeMs }?.takeIf { it > 0L }
-    return when {
-        explicit != null && untilNext != null -> minOf(explicit, untilNext)
-        explicit != null -> explicit
-        untilNext != null -> untilNext
-        else -> 0L
-    }
 }
 
 // 默认歌词视口边缘羽化高度

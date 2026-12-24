@@ -386,6 +386,11 @@ fun MelodiaFullPlayerOverlay(
     onNavigateToPrivateChat: (Long) -> Unit = {},
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
+    lyricsFullScreen: Boolean? = null,
+    queuePageOpen: Boolean? = null,
+    onQueuePageOpenChange: ((Boolean) -> Unit)? = null,
+    queueControlsVisible: Boolean = true,
+    onQueueControlsVisibleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // 仅在播放器打开或动画进行中时渲染，避免关闭后 nestedScroll 拦截触摸事件
@@ -440,7 +445,12 @@ fun MelodiaFullPlayerOverlay(
                 onNavigateToPrivateChat = onNavigateToPrivateChat,
                 fitCoverAboveNavigationBar = true,
                 onLyricsFullScreenChange = onLyricsFullScreenChange,
-                onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange
+                onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange,
+                lyricsFullScreen = lyricsFullScreen,
+                queuePageOpen = queuePageOpen,
+                onQueuePageOpenChange = onQueuePageOpenChange,
+                queueControlsVisible = queueControlsVisible,
+                onQueueControlsVisibleChange = onQueueControlsVisibleChange
             )
         }
     }

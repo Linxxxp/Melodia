@@ -2,6 +2,7 @@ package com.lin0721.linmusic.feature.player.ui
 
 import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
@@ -55,8 +56,6 @@ fun FullScreenLyricsRow(
     distance: Int,
     highlightColor: Color,
     currentPositionProvider: () -> Long,
-    // 当前句的整句时长，用于流光遮罩按整句线性推进
-    lineDurationMs: Long = 0L,
     fontSize: Int = 22,
     alignment: String = "left",
     // 当前行放大比例；为空用默认值
@@ -218,41 +217,44 @@ fun FullScreenLyricsRow(
                 },
             horizontalAlignment = horizontalAlignment
         ) {
-            val hasRuby = remember(line) { line.words.any { it.ruby.isNotEmpty() } }
-            if (hasRuby) {
-                // 带注音的行保留注音排版，但不再跑逐字进度：当前句整体高亮，非当前句保持弱化
+            if (line.words.isNotEmpty()) {
+                // 保留逐字组件和排版缓存，换句只切换高亮层，避免重建时闪烁。
+                // 逐字高亮行拿不到排版结果，命中范围退化为整行
                 textBounds?.mainLayout = null
-                val staticColor = if (isCurrent) sungColor ?: MelodiaColors.TextPrimary else highlightColor
+                // 当前行压低未唱底字透明度拉开对比，且不二次压暗插件传入的半透明色
+                val targetKaraokeInactiveColor = if (isCurrent) {
+                    highlightColor.copy(alpha = minOf(highlightColor.alpha, 0.45f))
+                } else {
+                    highlightColor
+                }
+                val karaokeInactiveColor by animateColorAsState(
+                    targetValue = targetKaraokeInactiveColor,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
+                    label = "fs_lyric_karaoke_inactive_$index"
+                )
                 Box(modifier = reportMainBounds) {
                     KaraokeLyricRow(
                         line = line,
                         currentPositionProvider = currentPositionProvider,
-                        inactiveColor = staticColor,
-                        activeColor = staticColor,
+                        inactiveColor = karaokeInactiveColor,
+                        activeColor = sungColor ?: MelodiaColors.TextPrimary,
                         fontSize = mainFontSize,
                         lineHeight = mainLineHeight,
                         textAlign = textAlign,
-                        advancedEffect = false,
+                        advancedEffect = advancedKaraokeEffect,
                         isPlaying = isPlaying,
-                        isActive = false
+                        isActive = isCurrent
                     )
                 }
             } else {
-                LyricShineText(
+                Text(
                     text = line.text,
-                    isCurrent = isCurrent,
-                    lineStartMs = line.timeMs,
-                    lineDurationMs = lineDurationMs,
-                    activeColor = sungColor ?: MelodiaColors.TextPrimary,
-                    inactiveColor = highlightColor,
-                    shineColor = MelodiaColors.OnCoverAccent,
-                    currentPositionProvider = currentPositionProvider,
                     fontSize = mainFontSize,
                     lineHeight = mainLineHeight,
-                    textAlign = textAlign,
+                    color = if (isCurrent) sungColor ?: MelodiaColors.TextPrimary else highlightColor,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = LocalMelodiaFonts.current.lyrics,
-                    isPlaying = isPlaying,
+                    textAlign = textAlign,
                     onTextLayout = { textBounds?.mainLayout = it },
                     modifier = Modifier
                         .fillMaxWidth()
