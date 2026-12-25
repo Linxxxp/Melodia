@@ -84,8 +84,8 @@ class PlayerPresentationStateTest {
         assertTrue(docked.lyricsFullScreen)
         assertEquals(PlayerQueueMode.IMMERSIVE, fullscreen.queueMode)
 
-        // 侧边沉浸退出必须回到侧边唱片架（不是全屏、不是普通播放页）
-        docked = docked.exitImmersive(sideDocked = true)
+        // 侧边沉浸收起回到侧边唱片架（同模式上一级，不是全屏、不是普通播放页）
+        docked = docked.exitImmersive()
         assertTrue(docked.queuePageOpen)
         assertEquals(PlayerQueueMode.SHELF, docked.queueMode)
         assertFalse(docked.lyricsFullScreen)
@@ -100,23 +100,63 @@ class PlayerPresentationStateTest {
     }
 
     @Test
-    fun `fullscreen immersive collapse stays in fullscreen player state`() {
+    fun `fullscreen immersive collapse walks down one level within the same mode`() {
         var fullscreen = PlayerLayerState().enterShelf().enterImmersive()
-        fullscreen = fullscreen.exitImmersive(sideDocked = false)
-        assertFalse(fullscreen.queuePageOpen)
+        // 沉浸先收起到全屏唱片架（不跳普通页、也不切侧边层）
+        fullscreen = fullscreen.exitImmersive()
+        assertTrue(fullscreen.queuePageOpen)
+        assertEquals(PlayerQueueMode.SHELF, fullscreen.queueMode)
         assertFalse(fullscreen.immersiveLyricsMode || fullscreen.lyricsFullScreen)
+        assertEquals("shelf", fullscreen.persistedMode)
+
+        // 唱片架再收起才回全屏普通页
+        fullscreen = fullscreen.exitQueuePage()
+        assertFalse(fullscreen.queuePageOpen)
         assertEquals("player", fullscreen.persistedMode)
 
         // 插件歌词覆盖层收起同样回播放页
         val legacy = PlayerLayerState(queuePageOpen = false, legacyLyricsFullScreen = true)
-        val closed = legacy.exitImmersive(sideDocked = false)
+        val closed = legacy.exitImmersive()
         assertFalse(closed.queuePageOpen)
         assertFalse(closed.legacyLyricsFullScreen)
         assertFalse(closed.lyricsFullScreen)
     }
 
     @Test
-    fun `floating control bar placement follows layer semantics`() {
+    fun `explicit fullscreen toggle mirrors content level and never drops to player`() {
+        // 全屏唱片架 → 侧边必须还是唱片架，不能掉成侧边普通
+        val fullscreenShelf = PlayerLayerState().enterShelf()
+        val dockedAfter = PlayerLayerState().withContentLevelOf(fullscreenShelf)
+        assertTrue(dockedAfter.queuePageOpen)
+        assertEquals(PlayerQueueMode.SHELF, dockedAfter.queueMode)
+        assertEquals("shelf", dockedAfter.persistedMode)
+
+        // 侧边沉浸 → 全屏也保持沉浸，不能掉成全屏普通
+        val sideImmersive = PlayerLayerState().enterShelf().enterImmersive()
+        val fullscreenAfter = PlayerLayerState().withContentLevelOf(sideImmersive)
+        assertTrue(fullscreenAfter.immersiveLyricsMode)
+        assertEquals("immersive", fullscreenAfter.persistedMode)
+    }
+
+    @Test
+    fun `side immersive keeps docked container width while fullscreen immersive is edge to edge`() {
+        val sideImmersive = PlayerLayerState().enterShelf().enterImmersive()
+        assertFalse(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = false, sideImmersive))
+        // 侧边沉浸宽度进度恒为 0，只使用停靠宽度，绝不借用全屏宽度
+        assertEquals(0f, panelContainerWidthProgress(false, 0.8f, false), 0f)
+        assertEquals(0f, panelContainerWidthProgress(false, 1f, false), 0f)
+
+        val fullImmersive = sideImmersive
+        assertTrue(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = true, fullImmersive))
+        assertEquals(1f, panelContainerWidthProgress(true, 0.3f, true), 0f)
+        // 全屏唱片架仍跟随全屏切换动画
+        val fullShelf = PlayerLayerState().enterShelf()
+        assertFalse(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = true, fullShelf))
+        assertEquals(0.3f, panelContainerWidthProgress(true, 0.3f, false), 0f)
+    }
+
+    @Test
+    fun `floating control bar shares one margin for left right and bottom`() {
         assertEquals(0.dp, floatingControlBarOffset(maxOffset = 120.dp, controlsOnRight = false))
         assertEquals(120.dp, floatingControlBarOffset(maxOffset = 120.dp, controlsOnRight = true))
         // 可用宽度不足时仍夹在 0，不产生负偏移
@@ -124,11 +164,8 @@ class PlayerPresentationStateTest {
         // 侧边停靠层直接居中
         assertEquals(60.dp, floatingControlBarCenteredOffset(maxOffset = 120.dp))
         assertEquals(0.dp, floatingControlBarCenteredOffset(maxOffset = (-8).dp))
-        // 只有全屏层沉浸且封面宽度足够才铺满封面左右边界；侧边层/窄屏/非沉浸不铺
-        assertTrue(shouldSpreadControlBarToImmersiveCover(sideDocked = false, immersive = true, coverWidth = 280.dp))
-        assertTrue(shouldSpreadControlBarToImmersiveCover(sideDocked = false, immersive = true, coverWidth = 162.dp))
-        assertFalse(shouldSpreadControlBarToImmersiveCover(sideDocked = true, immersive = true, coverWidth = 280.dp))
-        assertFalse(shouldSpreadControlBarToImmersiveCover(sideDocked = false, immersive = false, coverWidth = 280.dp))
-        assertFalse(shouldSpreadControlBarToImmersiveCover(sideDocked = false, immersive = true, coverWidth = 120.dp))
+        // 左、右、底边距同一来源：宽屏 68dp / 窄屏 52dp
+        assertEquals(68.dp, queueControlBarMargin(wide = true))
+        assertEquals(52.dp, queueControlBarMargin(wide = false))
     }
 }

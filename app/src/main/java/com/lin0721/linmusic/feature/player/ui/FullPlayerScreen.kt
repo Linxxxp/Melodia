@@ -1,6 +1,8 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import android.util.Log
 import android.widget.Toast
+import com.lin0721.linmusic.BuildConfig
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.localmusic.ui.rememberLocalLikeTarget
 import kotlinx.coroutines.flow.flowOf
@@ -393,12 +395,17 @@ private fun FullPlayerScreenContent(
             } else {
                 localPresentation = next
             }
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    "MelodiaPresentation",
+                    "state written: $current -> $next (isPanelFullscreen=$isSidebarFullscreen sideDocked=${onToggleSidebarFullscreen != null && !isSidebarFullscreen})"
+                )
+            }
         }
     }
     val showImmersiveLyrics = layerState.immersiveLyricsMode
     val showQueuePage = layerState.queuePageOpen
     val isLyricsFullScreen = layerState.lyricsFullScreen
-    // 当前承载树是侧边停靠层还是全屏层：只用于形态退出语义，不改写宿主层标记
     val sideDockedLayer = onToggleSidebarFullscreen != null && !isSidebarFullscreen
     val updateQueuePage: (Boolean) -> Unit = { open ->
         updateLayerState { current ->
@@ -406,7 +413,7 @@ private fun FullPlayerScreenContent(
         }
     }
     val closeLyricsFullScreen: () -> Unit = {
-        updateLayerState { current -> current.exitImmersive(sideDockedLayer) }
+        updateLayerState { current -> current.exitImmersive() }
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
@@ -885,6 +892,12 @@ private fun FullPlayerScreenContent(
     val openQueue: () -> Unit = { showQueueSheet = true }
     // 普通播放页的小歌词点击：与唱片架/沉浸共用同一套形态切换状态，直接进入沉浸（纯歌词）
     val openImmersiveLyrics: () -> Unit = {
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                "MelodiaPresentation",
+                "enterImmersive entry(openImmersiveLyrics): isPanelFullscreen=$isSidebarFullscreen sideDocked=$sideDockedLayer queuePageOpen=${layerState.queuePageOpen} queueMode=${layerState.queueMode}"
+            )
+        }
         onQueueControlsVisibleChange(true)
         queueFormResetKey++
         val legacy = pluginLyricsLayout != null && !pluginLyricsLayout.hostContent
@@ -1128,9 +1141,9 @@ private fun FullPlayerScreenContent(
     // 避免收起后状态栏/面板满屏/动效开关仍停留在沉浸态
     val exitImmersive: () -> Unit = {
         updateLayerState { current ->
-            // 侧边沉浸退出回本层唱片架；全屏沉浸收起回同层普通播放页；侧边唱片架/普通页仍回播放页
-            if (current.queuePageOpen && current.queueMode == PlayerQueueMode.IMMERSIVE) {
-                current.exitImmersive(sideDockedLayer)
+            // 收起严格同模式逐级上收：沉浸 → 唱片架 → 普通播放页，不改写侧边/全屏模式
+            if (current.immersiveLyricsMode || current.legacyLyricsFullScreen) {
+                current.exitImmersive()
             } else {
                 current.exitQueuePage()
             }
@@ -1905,6 +1918,12 @@ private fun FullPlayerScreenContent(
             isLyricsFullScreen = isLyricsFullScreen,
             lyricsMode = showImmersiveLyrics && !hasLegacyLyricsOverlay,
             onToggleLyricsMode = { targetLyrics ->
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        "MelodiaPresentation",
+                        "enterImmersive entry(hit/toggle): targetLyrics=$targetLyrics isPanelFullscreen=$isSidebarFullscreen sideDocked=$sideDockedLayer queuePageOpen=${layerState.queuePageOpen} queueMode=${layerState.queueMode}"
+                    )
+                }
                 if (hasLegacyLyricsOverlay) {
                     updateLayerState { current ->
                         current.copy(
@@ -2324,15 +2343,6 @@ private fun FullPlayerQueueFormHost(
     val closeQueueForm = {
         onExitImmersive()
     }
-    // 全屏沉浸态下左上角「收起」优先收起沉浸回到同层全屏普通页，不直接跨层掉进侧边层；
-    // 回到全屏普通页后再次点击同一个按钮才执行全屏 ↔ 侧栏切换
-    val queueTopBarFullscreenToggle: (() -> Unit)? = onToggleSidebarFullscreen?.let { toggle ->
-        if (queueFormVisible && isSidebarFullscreen && lyricsMode) {
-            { onExitImmersive() }
-        } else {
-            toggle
-        }
-    }
     FullPlayerSharedTopBar(
         visible = if (queueFormVisible) {
             queueTopBarVisible
@@ -2342,12 +2352,12 @@ private fun FullPlayerQueueFormHost(
         queueFormVisible = queueFormVisible,
         onClosePlayer = onClosePlayer,
         onExitImmersive = closeQueueForm,
-        // 全屏/退出全屏按钮在所有形态下都只切换宿主层的面板全屏状态：
-        // 侧边↔全屏迁移必须由用户主动点击触发，且切换播放页/唱片架/沉浸不会改变层归属
-        onToggleSidebarFullscreen = queueTopBarFullscreenToggle,
+        // 收起（左上角主按钮/返回/下滑）始终走同模式逐级上收；
+        // 侧边 ↔ 全屏模式只由这个显式全屏切换按钮改变，切换时目标层对齐当前内容层级
+        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
         isImmersiveFullscreen = isSidebarFullscreen,
-        onToggleImmersiveFullscreen = queueTopBarFullscreenToggle ?: {},
+        onToggleImmersiveFullscreen = onToggleSidebarFullscreen ?: {},
         onOpenQueuePage = onOpenQueuePage,
         modifier = modifier
     )

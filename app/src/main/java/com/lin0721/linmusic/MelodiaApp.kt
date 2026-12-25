@@ -1,5 +1,6 @@
 package com.lin0721.linmusic
 
+import android.util.Log
 import com.lin0721.linmusic.feature.localmusic.ui.rememberLocalLikeTarget
 import com.lin0721.linmusic.core.plugin.PluginContent
 import androidx.compose.animation.AnimatedVisibility
@@ -162,6 +163,9 @@ import com.lin0721.linmusic.core.player.SleepTimerRequests
 import com.lin0721.linmusic.feature.player.ui.OutputDeviceSheet
 import com.lin0721.linmusic.feature.player.ui.PlayerLayerState
 import com.lin0721.linmusic.feature.player.ui.PlayerLayerStateSaver
+import com.lin0721.linmusic.feature.player.ui.panelContainerWidthProgress
+import com.lin0721.linmusic.feature.player.ui.panelUsesFullscreenEdgeToEdge
+import com.lin0721.linmusic.feature.player.ui.withContentLevelOf
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaWindowSizeClass
@@ -522,8 +526,17 @@ fun MelodiaApp() {
     var isPanelFullscreen by rememberSaveable { mutableStateOf(false) }
     val panelFullscreen = remember { Animatable(if (isPanelFullscreen) 1f else 0f) }
     val panelPresentation = if (isPanelFullscreen) fullscreenPresentation else dockedPresentation
-    val panelLyricsFullScreen = panelPresentation.lyricsFullScreen
+    // 只有「全屏层 + 沉浸歌词」才铺满宽度/去系统栏 inset；侧边沉浸必须保持停靠面板尺寸
+    val panelFullscreenLyrics = panelUsesFullscreenEdgeToEdge(isPanelFullscreen, panelPresentation)
     val fullscreenLyricsFullScreen = fullscreenPresentation.lyricsFullScreen
+    LaunchedEffect(isPanelFullscreen, dockedPresentation, fullscreenPresentation, panelFullscreenLyrics) {
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                "MelodiaPresentation",
+                "host container: isPanelFullscreen=$isPanelFullscreen docked=$dockedPresentation fullscreen=$fullscreenPresentation panelFullscreenLyrics=$panelFullscreenLyrics"
+            )
+        }
+    }
     var isLyricsControlsVisible by rememberSaveable { mutableStateOf(true) }
     // 唱片架/纯歌词页顶栏与底栏按钮显隐：由页面级保存状态持有，跨断点、密度变化迁移承载树时不重置
     var queuePageControlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -534,7 +547,7 @@ fun MelodiaApp() {
     var fullscreenBackProgress by remember { mutableFloatStateOf(0f) }
 
     val latestUsePanel by rememberUpdatedState(usePanel)
-    val latestLyricsFullscreen by rememberUpdatedState(panelLyricsFullScreen)
+    val latestLyricsFullscreen by rememberUpdatedState(panelFullscreenLyrics)
     val latestSidePlayerPinned by rememberUpdatedState(sidePlayerPinned)
     val latestSidebarOpen by rememberUpdatedState(sidebar.isOpen)
     val latestMotion by rememberUpdatedState(motion)
@@ -684,7 +697,7 @@ fun MelodiaApp() {
 
     val isTabletImmersive = windowSizeClass == MelodiaWindowSizeClass.Expanded && tabletImmersiveMode
     val shouldHideSystemBars = isTabletImmersive || if (usePanel) {
-        panelLyricsFullScreen
+        panelFullscreenLyrics
     } else {
         fullscreenLyricsFullScreen && !isLyricsControlsVisible
     }
@@ -975,40 +988,8 @@ fun MelodiaApp() {
         }
     )
 
-    val fullscreenBackSession = remember { object { var state = PanelBackSession.Undecided } }
-    // 全屏态下返回键先收回侧栏；注册在上面的通用返回处理之后，优先级更高。
-    // 全屏沉浸/歌词全屏时由 FullPlayerScreen 自己处理返回（收起沉浸留在全屏层），
-    // 这里必须停用，否则会把 isPanelFullscreen 写回 false 导致跨层掉进侧边普通页
-    MelodiaBackHandler(
-        enabled = isPanelFullscreen && !panelLyricsFullScreen && !panelPresentation.queuePageOpen,
-        onProgress = { event ->
-            if (fullscreenBackSession.state == PanelBackSession.Undecided) {
-                if (isPanelFullscreen && !panelLyricsFullScreen) {
-                    fullscreenBackSession.state = PanelBackSession.Active
-                    fullscreenBackProgress = event.progress
-                    fullscreenBackPhase = PanelBackPhase.Seeking
-                } else {
-                    fullscreenBackSession.state = PanelBackSession.Ignored
-                }
-            } else if (fullscreenBackSession.state == PanelBackSession.Active && isPanelFullscreen && !panelLyricsFullScreen) {
-                fullscreenBackProgress = event.progress
-            }
-        },
-        onCancel = {
-            val wasActive = fullscreenBackSession.state == PanelBackSession.Active
-            fullscreenBackSession.state = PanelBackSession.Undecided
-            if (wasActive && isPanelFullscreen && !panelLyricsFullScreen && fullscreenBackPhase == PanelBackPhase.Seeking) {
-                fullscreenBackPhase = PanelBackPhase.Canceling
-            }
-        },
-        onBack = {
-            fullscreenBackSession.state = PanelBackSession.Undecided
-            fullscreenBackPhase = PanelBackPhase.Idle
-            fullscreenBackProgress = 0f
-            isPanelFullscreen = false
-        }
-    )
-
+    // 侧边 ↔ 全屏模式只能由用户显式点击全屏切换按钮改变；
+    // 返回/收起只在当前模式内逐级上收（沉浸→唱片架→普通页），不再写 isPanelFullscreen。
     val riseBackSession = remember { object { var state = PanelBackSession.Undecided } }
     // 侧栏未钉住时返回直接收起面板（含全屏态）；侧边栏等全局浮层先处理
     MelodiaBackHandler(
@@ -1343,23 +1324,39 @@ fun MelodiaApp() {
                         // 首次展开后保留组合，收起时不测量也不摆放（不绘制、不接收触摸），再次展开无需重建整个播放器
                         .then(if (isPanelShown) Modifier else Modifier.layout { _, _ -> layout(0, 0) {} })
                         .padding(
-                            top = if (panelLyricsFullScreen) 0.dp else statusBarTop,
-                            bottom = if (panelLyricsFullScreen || panelEdgeToEdge) 0.dp else navigationBarBottom
+                            top = if (panelFullscreenLyrics) 0.dp else statusBarTop,
+                            bottom = if (panelFullscreenLyrics || panelEdgeToEdge) 0.dp else navigationBarBottom
                         )
-                        .layout { measurable, constraints ->
-                            val sidebarWidthPx = panelWidth.roundToPx()
-                            val dockedWidthPx = sidebarWidthPx + MelodiaSpacing.sm.roundToPx()
-                            val fullscreenWidthPx = constraints.maxWidth
-                            val progress = if (panelLyricsFullScreen) 1f else panelFullscreen.value.coerceIn(0f, 1f)
-                            val width = (dockedWidthPx + (fullscreenWidthPx - dockedWidthPx) * progress)
-                                .roundToInt()
-                                .coerceAtMost(constraints.maxWidth)
-                            val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
-                            layout(width, constraints.maxHeight) { placeable.place(0, 0) }
-                        }
+                        // 侧边层与全屏层彻底分开成两条布局分支：
+                        // 侧边层永远固定停靠宽度，进入侧边沉浸只切内容排版，绝不借用全屏宽度/进度
+                        .then(
+                            if (isPanelFullscreen) {
+                                Modifier.layout { measurable, constraints ->
+                                    val dockedWidthPx = panelWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()
+                                    val fullscreenWidthPx = constraints.maxWidth
+                                    val progress = panelContainerWidthProgress(
+                                        isPanelFullscreen = true,
+                                        panelFullscreenProgress = panelFullscreen.value,
+                                        fullscreenEdgeToEdgeLyrics = panelFullscreenLyrics
+                                    )
+                                    val width = (dockedWidthPx + (fullscreenWidthPx - dockedWidthPx) * progress)
+                                        .roundToInt()
+                                        .coerceAtMost(constraints.maxWidth)
+                                    val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
+                                    layout(width, constraints.maxHeight) { placeable.place(0, 0) }
+                                }
+                            } else {
+                                Modifier.layout { measurable, constraints ->
+                                    val dockedWidthPx = panelWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()
+                                    val width = dockedWidthPx.coerceAtMost(constraints.maxWidth)
+                                    val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
+                                    layout(width, constraints.maxHeight) { placeable.place(0, 0) }
+                                }
+                            }
+                        )
                         .fillMaxHeight()
                         .graphicsLayer {
-                            if (panelLyricsFullScreen) {
+                            if (panelFullscreenLyrics) {
                                 clip = false
                                 alpha = 1f
                             } else {
@@ -1435,7 +1432,27 @@ fun MelodiaApp() {
                             navigation.openPrivateChat(uid)
                         },
                         isFullscreen = isPanelFullscreen,
-                        onToggleFullscreen = { isPanelFullscreen = !isPanelFullscreen },
+                        onToggleFullscreen = {
+                            val nextFullscreen = !isPanelFullscreen
+                            // 只有显式全屏切换按钮改模式；切换时把当前内容层级同步到目标层，
+                            // 禁止「全屏唱片架 → 侧边普通」这类跨模式下落
+                            if (nextFullscreen) {
+                                updateFullscreenPresentation(
+                                    fullscreenPresentation.withContentLevelOf(dockedPresentation)
+                                )
+                            } else {
+                                updateDockedPresentation(
+                                    dockedPresentation.withContentLevelOf(fullscreenPresentation)
+                                )
+                            }
+                            isPanelFullscreen = nextFullscreen
+                            if (BuildConfig.DEBUG) {
+                                Log.d(
+                                    "MelodiaPresentation",
+                                    "toggle fullscreen: nextFullscreen=$nextFullscreen source=$panelPresentation"
+                                )
+                            }
+                        },
                         fullscreenProgress = { panelFullscreen.value },
                         // 与上面铺开宽度的计算一致：全屏时铺满内容区
                         fullscreenWidth = contentLayerWidth,

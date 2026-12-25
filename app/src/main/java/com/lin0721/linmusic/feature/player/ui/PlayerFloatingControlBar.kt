@@ -57,13 +57,8 @@ internal fun floatingControlBarOffset(maxOffset: Dp, controlsOnRight: Boolean): 
 internal fun floatingControlBarCenteredOffset(maxOffset: Dp): Dp =
     maxOffset.coerceAtLeast(0.dp) / 2
 
-// 仅全屏层沉浸形态且封面宽到能容纳整组按钮时，控制栏铺满封面左右边界；
-// 手机窄屏/侧边层不强行压缩按钮，退回居中或安全边距跟随
-internal fun shouldSpreadControlBarToImmersiveCover(
-    sideDocked: Boolean,
-    immersive: Boolean,
-    coverWidth: Dp
-): Boolean = !sideDocked && immersive && coverWidth >= 150.dp
+// 三种状态共用同一套底栏边距：左 = 右 = 底 = 封面外侧安全边距（宽屏 68dp / 窄屏 52dp）
+internal fun queueControlBarMargin(wide: Boolean): Dp = if (wide) 68.dp else 52.dp
 
 // 唱片架 / 全屏歌词页底部的浮动控制条：五枚小巧的圆形半透明按钮横向排开，
 // 按最后一次触摸的横向位置靠左下或靠右下，切换位置时先淡出再在另一侧淡入
@@ -82,8 +77,6 @@ internal fun PlayerFloatingControlBar(
     visible: Boolean = true,
     // 侧边停靠层：直接水平居中，不随触摸左右跑
     centered: Boolean = false,
-    // 全屏沉浸层：父容器已按封面左右边界给出宽度，按钮组铺满容器让左右边缘严格对齐封面
-    spread: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -96,14 +89,12 @@ internal fun PlayerFloatingControlBar(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val spacing = 8.dp
-        // 窄面板/小屏按可用宽度收缩，保证整组横向排得下且不出安全边距；
-        // spread 模式容器宽度就是沉浸封面宽度，最小允许 26dp 以适配 600dp 宽竖屏的窄封面列
-        val minButton = if (spread) 26.dp else 34.dp
-        val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(minButton, 40.dp)
+        // 窄面板/小屏按可用宽度收缩，保证整组横向排得下且不出安全边距
+        val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(34.dp, 40.dp)
         val barWidth = buttonSize * 5 + spacing * 4
         val maxOffset = (maxWidth - barWidth).coerceAtLeast(0.dp)
-        // 仅触摸跟随模式才需要左右切换；居中/铺满封面模式位置固定
-        val targetOnRight = !centered && !spread && controlsOnRight
+        // 仅触摸跟随模式才需要左右切换；侧边居中模式位置固定
+        val targetOnRight = !centered && controlsOnRight
         var shownOnRight by remember { mutableStateOf(targetOnRight) }
         val barAlpha = remember { Animatable(1f) }
         LaunchedEffect(targetOnRight) {
@@ -113,10 +104,10 @@ internal fun PlayerFloatingControlBar(
                 barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
             }
         }
-        val barOffset = when {
-            spread -> 0.dp
-            centered -> floatingControlBarCenteredOffset(maxOffset)
-            else -> floatingControlBarOffset(maxOffset, shownOnRight)
+        val barOffset = if (centered) {
+            floatingControlBarCenteredOffset(maxOffset)
+        } else {
+            floatingControlBarOffset(maxOffset, shownOnRight)
         }
         Box(modifier = Modifier.fillMaxWidth().height(buttonSize)) {
             AnimatedVisibility(
@@ -129,12 +120,8 @@ internal fun PlayerFloatingControlBar(
                     modifier = Modifier
                         .offset(x = barOffset)
                         .alpha(barAlpha.value)
-                        .then(if (spread) Modifier.fillMaxWidth() else Modifier.width(barWidth)),
-                    horizontalArrangement = if (spread) {
-                        Arrangement.SpaceBetween
-                    } else {
-                        Arrangement.spacedBy(spacing)
-                    },
+                        .width(barWidth),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ControlCircle(

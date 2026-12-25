@@ -44,8 +44,7 @@ data class PlayerLayerState(
 }
 
 // 层内形态迁移唯一入口：所有入口/收起都只改当前层的 PlayerLayerState，绝不写宿主层标记。
-// sideDocked 只决定「沉浸退出」语义：侧边层回到本层唱片架（不跨层、不回普通页），
-// 全屏层与手机全屏页回到同层普通播放页（保持全屏，不落回侧边层）。
+// 收起语义固定为同模式逐级上收：沉浸 → 唱片架 → 普通播放页，任何收起路径都不改变侧边/全屏模式。
 internal fun PlayerLayerState.enterShelf(): PlayerLayerState =
     copy(queuePageOpen = true, queueMode = PlayerQueueMode.SHELF, legacyLyricsFullScreen = false)
 
@@ -59,24 +58,44 @@ internal fun PlayerLayerState.exitQueuePage(): PlayerLayerState =
         legacyLyricsFullScreen = false
     )
 
-internal fun PlayerLayerState.exitImmersive(sideDocked: Boolean): PlayerLayerState = when {
+internal fun PlayerLayerState.exitImmersive(): PlayerLayerState = when {
     // 插件自定义歌词覆盖层：收起后回到同层普通播放页
     legacyLyricsFullScreen -> copy(
         queuePageOpen = false,
         queueMode = PlayerQueueMode.SHELF,
         legacyLyricsFullScreen = false
     )
-    // 侧边沉浸：退出回到本层唱片架，保留 queuePageOpen，不切全屏也不掉到普通播放页
-    sideDocked && immersiveLyricsMode -> copy(
-        queueMode = PlayerQueueMode.SHELF,
-        legacyLyricsFullScreen = false
-    )
-    // 全屏/手机全屏沉浸：收起沉浸页回到同层普通播放页
+    // 标准沉浸层：无论侧边还是全屏，先退回本模式唱片架（不改变侧边/全屏模式）
     else -> copy(
-        queuePageOpen = false,
+        queuePageOpen = true,
         queueMode = PlayerQueueMode.SHELF,
         legacyLyricsFullScreen = false
     )
+}
+
+// 显式切换侧边/全屏模式时，把当前内容层级对齐到目标层，禁止「全屏唱片架 → 侧边普通」这类跨模式下落
+internal fun PlayerLayerState.withContentLevelOf(source: PlayerLayerState): PlayerLayerState =
+    copy(
+        queuePageOpen = source.queuePageOpen,
+        queueMode = source.queueMode,
+        legacyLyricsFullScreen = source.legacyLyricsFullScreen
+    )
+
+// 只有全屏层的沉浸才允许面板铺满宽度并去系统栏 inset；侧边沉浸必须保持停靠面板尺寸
+internal fun panelUsesFullscreenEdgeToEdge(
+    isPanelFullscreen: Boolean,
+    presentation: PlayerLayerState
+): Boolean = isPanelFullscreen && presentation.lyricsFullScreen
+
+// 面板容器宽度进度：侧边层恒为 0（固定停靠宽度）；全屏沉浸直接 1，其余跟随全屏切换动画
+internal fun panelContainerWidthProgress(
+    isPanelFullscreen: Boolean,
+    panelFullscreenProgress: Float,
+    fullscreenEdgeToEdgeLyrics: Boolean
+): Float = when {
+    !isPanelFullscreen -> 0f
+    fullscreenEdgeToEdgeLyrics -> 1f
+    else -> panelFullscreenProgress.coerceIn(0f, 1f)
 }
 
 internal val PlayerLayerStateSaver = listSaver<PlayerLayerState, Any>(
