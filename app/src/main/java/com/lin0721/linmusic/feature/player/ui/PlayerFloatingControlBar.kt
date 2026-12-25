@@ -58,6 +58,14 @@ internal fun floatingControlBarOffset(maxOffset: Dp, controlsOnRight: Boolean): 
 internal fun floatingControlBarCenteredOffset(maxOffset: Dp): Dp =
     maxOffset.coerceAtLeast(0.dp) / 2
 
+// 沉浸歌词盒水平中心：盒左边界 + 半宽（侧边停靠等于屏幕中心，全屏随封面/歌词镜像侧移动）
+internal fun immersiveControlBarAnchorX(boxLeft: Dp, boxWidth: Dp): Dp =
+    boxLeft + boxWidth.coerceAtLeast(0.dp) / 2
+
+// 中心对中心：控制栏水平中心落在 anchorX（控制栏容器内坐标），夹在 [0, maxOffset]
+internal fun floatingControlBarAnchorOffset(maxOffset: Dp, barWidth: Dp, anchorX: Dp): Dp =
+    (anchorX - barWidth / 2).coerceIn(0.dp, maxOffset.coerceAtLeast(0.dp))
+
 // 三种状态共用同一套底栏边距：左 = 右 = 底 = 封面外侧安全边距（宽屏 68dp / 窄屏 52dp）
 internal fun queueControlBarMargin(wide: Boolean): Dp =
     queueControlBarMargin(if (wide) 1f else 0f)
@@ -96,6 +104,9 @@ internal fun PlayerFloatingControlBar(
     centered: Boolean = false,
     // 侧边↔全屏统一层进度（0 侧边居中 / 1 全屏目标位）；传入时控制栏按同一进度连续移动，避免瞬间换位
     layerDockProgress: Float? = null,
+    // 沉浸态中心锚点（控制栏容器内坐标）：传入时控制栏水平中心始终对准该锚点，
+    // 不再贴左/贴右；只改变水平位置，不改变左右手/镜像的哪一侧逻辑
+    centerAnchorX: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -112,8 +123,11 @@ internal fun PlayerFloatingControlBar(
         val buttonSize = ((maxWidth - spacing * 4) / 5).coerceIn(34.dp, 40.dp)
         val barWidth = buttonSize * 5 + spacing * 4
         val maxOffset = (maxWidth - barWidth).coerceAtLeast(0.dp)
-        // 仅触摸跟随模式才需要左右切换；侧边居中模式位置固定
-        val targetOnRight = !centered && controlsOnRight
+        val anchoredOffset = centerAnchorX?.let {
+            floatingControlBarAnchorOffset(maxOffset, barWidth, it)
+        }
+        // 仅触摸跟随模式才需要左右切换；侧边居中/沉浸中心对齐模式位置固定
+        val targetOnRight = !centered && anchoredOffset == null && controlsOnRight
         var shownOnRight by remember { mutableStateOf(targetOnRight) }
         val barAlpha = remember { Animatable(1f) }
         LaunchedEffect(targetOnRight) {
@@ -128,12 +142,12 @@ internal fun PlayerFloatingControlBar(
                 }
             }
         }
-        val sideOffset = floatingControlBarCenteredOffset(maxOffset)
+        val sideOffset = anchoredOffset ?: floatingControlBarCenteredOffset(maxOffset)
         val settledOnRight = when {
             layerDockProgress != null && layerDockProgress < 0.999f -> controlsOnRight
             else -> shownOnRight
         }
-        val fullOffset = floatingControlBarOffset(maxOffset, settledOnRight)
+        val fullOffset = anchoredOffset ?: floatingControlBarOffset(maxOffset, settledOnRight)
         val barOffset = if (layerDockProgress != null) {
             val t = layerDockProgress.coerceIn(0f, 1f)
             sideOffset + (fullOffset - sideOffset) * t

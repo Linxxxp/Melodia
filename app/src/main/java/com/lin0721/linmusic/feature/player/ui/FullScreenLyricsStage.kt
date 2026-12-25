@@ -942,8 +942,8 @@ internal fun computeLyricLayoutMetrics(
     val settingScale = (fontSizeSetting / 22f) * fontScale
     val widthCap = contentWidth.value * LyricShortLineMaxWidthFraction * settingScale
     val heightCap = visibleHeight.value * LyricShortLineMaxHeightFraction * settingScale
-    // 沉浸歌词可读性下限 30sp；唱片架迷你歌词走 fixedMainFontSp 固定字号
-    val minFontSp = if (lineLimit > 1) maxOf(LyricMinFontSp, 30f) else LyricMinFontSp
+    // 沉浸歌词可读性下限 20sp；唱片架迷你歌词走 fixedMainFontSp 固定字号
+    val minFontSp = if (lineLimit > 1) maxOf(LyricMinFontSp, ImmersiveLyricMinFontSp) else LyricMinFontSp
     val shortCapSp = minOf(widthCap, heightCap).coerceAtLeast(minFontSp)
     var size = fitSp.coerceAtMost(shortCapSp).coerceAtLeast(minFontSp)
     if (lineLimit <= 1) {
@@ -1041,6 +1041,9 @@ private const val LyricFitLineWidthFraction = 0.78f
 private const val LyricShortLineMaxWidthFraction = 0.17f
 private const val LyricShortLineMaxHeightFraction = 0.105f
 private const val LyricMinFontSp = 12f
+
+// 全屏沉浸歌词最小字号
+internal const val ImmersiveLyricMinFontSp = 20f
 // 字号基准参考样本长度（仅用于估算字号上限，不限制实际每行字数/折行宽度）
 private const val NaturalWrapReferenceChars = 8
 private const val NextFontScale = 0.72f

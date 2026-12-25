@@ -790,6 +790,17 @@ internal fun FullPlayerQueuePage(
                                 controlsOnRight = barFullTargetOnRight,
                                 centered = !hasDockToggle && hostSideDocked,
                                 layerDockProgress = if (hasDockToggle) dockT else null,
+                                // 全屏/侧边沉浸统一中心对中心：控制栏水平中心对准沉浸歌词盒中心；
+                                // 唱片架保持原有左右手定位，不受影响
+                                centerAnchorX = if (lyricsMode) {
+                                    val lyricsCenter = immersiveControlBarAnchorX(
+                                        boxLeft = lyricsBoxStart,
+                                        boxWidth = lyricsColumnWidth + horizontalPadding * 2
+                                    )
+                                    (lyricsCenter - barMargin).coerceAtLeast(0.dp)
+                                } else {
+                                    null
+                                },
                                 onToggleView = { onToggleLyricsMode(!lyricsMode) },
                                 onPlayPrevious = onPlayPrevious,
                                 onTogglePlayPause = onTogglePlayPause,

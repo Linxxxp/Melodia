@@ -213,6 +213,21 @@ class PlayerPresentationStateTest {
     }
 
     @Test
+    fun `immersive control bar centers on lyric box center in both mirror layouts`() {
+        // 侧边停靠：歌词盒占满可用宽，中心 = 屏幕中心
+        assertEquals(360.dp, immersiveControlBarAnchorX(boxLeft = 16.dp, boxWidth = 688.dp))
+        // 全屏镜像：封面在左/歌词在右 与 封面在右/歌词在左，中心随歌词盒水平位置移动
+        assertEquals(588.dp, immersiveControlBarAnchorX(boxLeft = 376.dp, boxWidth = 424.dp))
+        assertEquals(172.dp, immersiveControlBarAnchorX(boxLeft = 16.dp, boxWidth = 312.dp))
+        // 中心对中心：控制栏中心落在锚点上（anchor=600, bar=200 → offset=500）
+        assertEquals(500.dp, floatingControlBarAnchorOffset(maxOffset = 1000.dp, barWidth = 200.dp, anchorX = 600.dp))
+        // 贴边时夹在 0，不产生负偏移
+        assertEquals(0.dp, floatingControlBarAnchorOffset(maxOffset = 1000.dp, barWidth = 200.dp, anchorX = 50.dp))
+        // 全屏沉浸歌词最小字号下限为 20sp
+        assertEquals(20f, ImmersiveLyricMinFontSp)
+    }
+
+    @Test
     fun `side control bar always visible while fullscreen forms follow five second idle hide`() {
         // 侧边状态（侧边唱片架/侧边沉浸共用）：无论播放或静置都必须始终显示
         assertTrue(queueControlBarVisible(sideDocked = true, floatingBarVisible = false, isPlaying = true))
