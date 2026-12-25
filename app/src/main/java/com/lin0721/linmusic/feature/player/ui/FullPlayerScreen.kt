@@ -409,8 +409,13 @@ private fun FullPlayerScreenContent(
     val sideDockedLayer = onToggleSidebarFullscreen != null && !isSidebarFullscreen
     val updateQueuePage: (Boolean) -> Unit = { open ->
         updateLayerState { current ->
-            if (open) current.enterShelf() else current.exitQueuePage()
+            // 进入队列页回到上次停留的唱片架/沉浸形态；收起保留记忆
+            if (open) current.enterRememberedQueueForm() else current.exitQueuePage()
         }
+    }
+    // 左上角主按钮二元切换：唱片架/沉浸 → 普通播放页（直接返回，不再先退回唱片架三态循环）
+    val exitQueueForm: () -> Unit = {
+        updateLayerState { current -> current.exitQueuePage() }
     }
     val closeLyricsFullScreen: () -> Unit = {
         updateLayerState { current -> current.exitImmersive() }
@@ -724,6 +729,13 @@ private fun FullPlayerScreenContent(
             PaletteMemoryCache.get(currentTrack.mediaId) ?: FallbackBackdropPalette
         )
     }
+    // 当前 colorPalette 对应的曲目 id：异步取色完成前不匹配新曲 mediaId，背景层据此冻结等待
+    var colorPaletteTrackId by remember {
+        mutableStateOf(
+            currentTrack.mediaId.takeIf { PaletteMemoryCache.get(it) != null }
+        )
+    }
+    val latestTrackId by rememberUpdatedState(currentTrack.mediaId)
     val colors = rememberFullPlayerColors(colorPalette)
     val lyricsCoverColors = LayoutCoverColors(colorPalette.base, colorPalette.textHighlight, colorPalette.palette)
 
@@ -756,17 +768,25 @@ private fun FullPlayerScreenContent(
         normalizeFullPlayerCoverUrl(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri))
     }
 
-    // 取色跟封面显示解码完全脱钩，单独发一次固定尺寸的请求；放在宿主里，竖排与宽屏两栏排版共用一份结果
+    // 取色跟封面显示解码完全脱钩，单独发一次固定尺寸的请求；放在宿主里，竖排与宽屏两栏排版共用一份结果。
+    // 切歌期间保留旧色板不动，等新曲色板真正就绪后再连同 colorPaletteTrackId 一起提交，
+    // 背景层据此冻结可见混合色并从快照单向淡入新色，避免「新→旧→新」三段跳。
     LaunchedEffect(currentTrack.mediaId, coverUrl) {
-        val cached = PaletteMemoryCache.get(currentTrack.mediaId)
+        val trackId = currentTrack.mediaId
+        val cached = PaletteMemoryCache.get(trackId)
         if (cached != null) {
             colorPalette = cached
+            colorPaletteTrackId = trackId
         } else if (coverUrl.isNotEmpty()) {
             val palette = extractBackdropPaletteFromUrl(context, coverUrl)
-            colorPalette = palette
-            PaletteMemoryCache.put(currentTrack.mediaId, palette)
+            if (latestTrackId == trackId) {
+                colorPalette = palette
+                colorPaletteTrackId = trackId
+                PaletteMemoryCache.put(trackId, palette)
+            }
         } else {
             colorPalette = FallbackBackdropPalette
+            colorPaletteTrackId = trackId
         }
     }
 
@@ -1965,7 +1985,11 @@ private fun FullPlayerScreenContent(
             onToggleImmersiveFullscreen = onToggleSidebarFullscreen ?: {},
             onClosePlayer = onClose,
             onExitImmersive = exitImmersive,
+            onExitQueueForm = exitQueueForm,
             onOpenQueuePage = openQueuePage,
+            layerFullscreenProgress = sidebarFullscreenProgress,
+            trackKey = currentTrack.mediaId,
+            paletteTrackKey = colorPaletteTrackId,
             onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
             queueControlsVisible = queueTopBarVisible,
             queueResetKey = queueFormResetKey,
@@ -2300,7 +2324,11 @@ private fun FullPlayerQueueFormHost(
     onToggleImmersiveFullscreen: () -> Unit,
     onClosePlayer: () -> Unit,
     onExitImmersive: () -> Unit,
+    onExitQueueForm: () -> Unit,
     onOpenQueuePage: () -> Unit,
+    layerFullscreenProgress: (() -> Float)? = null,
+    trackKey: Any? = null,
+    paletteTrackKey: Any? = null,
     onQueueTopBarVisibleChange: (Boolean) -> Unit,
     queueControlsVisible: Boolean = true,
     queueResetKey: Int = 0,
@@ -2335,13 +2363,16 @@ private fun FullPlayerQueueFormHost(
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
         isImmersiveFullscreen = isImmersiveFullscreen,
+        layerFullscreenProgress = layerFullscreenProgress,
+        trackKey = trackKey,
+        paletteTrackKey = paletteTrackKey,
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
         barVisible = queueControlsVisible,
         onBarVisibleChange = onQueueTopBarVisibleChange,
         visibilityResetKey = queueResetKey
     )
     val closeQueueForm = {
-        onExitImmersive()
+        onExitQueueForm()
     }
     FullPlayerSharedTopBar(
         visible = if (queueFormVisible) {
@@ -2435,6 +2466,9 @@ private fun FullPlayerQueueOverlay(
     onToggleSidebarFullscreen: (() -> Unit)?,
     isSidebarFullscreen: Boolean,
     isImmersiveFullscreen: Boolean,
+    layerFullscreenProgress: (() -> Float)? = null,
+    trackKey: Any? = null,
+    paletteTrackKey: Any? = null,
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
@@ -2478,6 +2512,9 @@ private fun FullPlayerQueueOverlay(
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
         isSidebarFullscreen = isSidebarFullscreen,
         isImmersiveFullscreen = isImmersiveFullscreen,
+        layerFullscreenProgress = layerFullscreenProgress,
+        trackKey = trackKey,
+        paletteTrackKey = paletteTrackKey,
         onTopBarVisibleChange = onTopBarVisibleChange,
         barVisible = barVisible,
         onBarVisibleChange = onBarVisibleChange,

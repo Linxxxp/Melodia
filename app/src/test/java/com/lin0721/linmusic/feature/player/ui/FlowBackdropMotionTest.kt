@@ -227,6 +227,99 @@ class FlowBackdropMotionTest {
     }
 
     @Test
+    fun `dual layer track crossfade frame order is strictly old to new`() {
+        val old = listOf(
+            androidx.compose.ui.graphics.Color(0xFF884422),
+            androidx.compose.ui.graphics.Color(0xFF225588),
+            androidx.compose.ui.graphics.Color(0xFF448822)
+        )
+        val newColors = listOf(
+            androidx.compose.ui.graphics.Color(0xFF2266AA),
+            androidx.compose.ui.graphics.Color(0xFFAA3355),
+            androidx.compose.ui.graphics.Color(0xFF55AA88)
+        )
+        // 新色板到达前先快照当前可见层作为不透明底层，上层从 alpha=0 开始叠加
+        val (bottom, top) = beginNextFlowCrossfade(old, old, 1f, newColors)
+        assertEquals(old, bottom)
+        assertEquals(newColors, top)
+
+        fun distance(a: List<androidx.compose.ui.graphics.Color>, b: List<androidx.compose.ui.graphics.Color>): Float =
+            a.indices.sumOf { i ->
+                val c1 = a[i]
+                val c2 = b[i]
+                (kotlin.math.abs(c1.red - c2.red) +
+                    kotlin.math.abs(c1.green - c2.green) +
+                    kotlin.math.abs(c1.blue - c2.blue)).toDouble()
+            }.toFloat()
+
+        val frames = (0..20).map { step ->
+            val progress = FlowBackdropMotion.crossfadeProgress(
+                0L,
+                FlowBackdropMotion.CROSSFADE_MS * step / 20L
+            )
+            snapshotVisibleFlowColors(bottom, top, progress)
+        }
+        // 第一帧≈旧色、末帧≈新色
+        assertTrue(distance(frames.first(), old) < 1e-4f)
+        assertTrue(distance(frames.last(), newColors) < 1e-4f)
+        // 中间逐帧只允许单向远离旧色、靠近新色：任何一帧都不能比上一帧更接近旧色（杜绝新→旧→新三段跳）
+        var previousToOld = distance(frames.first(), old)
+        var previousToNew = distance(frames.first(), newColors)
+        for ((index, frame) in frames.withIndex().drop(1)) {
+            val toOld = distance(frame, old)
+            val toNew = distance(frame, newColors)
+            assertTrue(
+                "step=$index toOld=$toOld previous=$previousToOld frame=$frame",
+                toOld >= previousToOld - 1e-5f
+            )
+            assertTrue(
+                "step=$index toNew=$toNew previous=$previousToNew frame=$frame",
+                toNew <= previousToNew + 1e-5f
+            )
+            previousToOld = toOld
+            previousToNew = toNew
+        }
+        val mid = frames[frames.size / 2]
+        assertNotEquals(old, mid)
+        assertNotEquals(newColors, mid)
+    }
+
+    @Test
+    fun `consecutive track changes start from current visible composite without jump`() {
+        val a = listOf(
+            androidx.compose.ui.graphics.Color(0xFF884422),
+            androidx.compose.ui.graphics.Color(0xFF225588),
+            androidx.compose.ui.graphics.Color(0xFF448822)
+        )
+        val b = listOf(
+            androidx.compose.ui.graphics.Color(0xFF2266AA),
+            androidx.compose.ui.graphics.Color(0xFFAA3355),
+            androidx.compose.ui.graphics.Color(0xFF55AA88)
+        )
+        val c = listOf(
+            androidx.compose.ui.graphics.Color(0xFFFFAA22),
+            androidx.compose.ui.graphics.Color(0xFF22AA88),
+            androidx.compose.ui.graphics.Color(0xFF8822CC)
+        )
+        // 第一首 A → B 进行到 40% 时又连切到 C
+        val first = beginNextFlowCrossfade(a, a, 1f, b)
+        val visibleBeforeSecondCut = snapshotVisibleFlowColors(first.first, first.second, 0.4f)
+        val second = beginNextFlowCrossfade(first.first, first.second, 0.4f, c)
+
+        // 第二次切歌的底层必须是当前屏幕可见的混合色，上层 C 从 alpha=0 起步
+        assertEquals(visibleBeforeSecondCut, second.first)
+        assertEquals(c, second.second)
+        assertEquals(visibleBeforeSecondCut, snapshotVisibleFlowColors(second.first, second.second, 0f))
+        assertNotEquals(a, second.first)
+        assertNotEquals(b, second.first)
+        // 切歌第一帧与切歌前最后一帧完全一致，没有闪色窗口
+        assertEquals(
+            snapshotVisibleFlowColors(first.first, first.second, 0.4f),
+            snapshotVisibleFlowColors(second.first, second.second, 0f)
+        )
+    }
+
+    @Test
     fun `crossfade progress is bounded and monotonic`() {
         val start = 1_000L
         assertEquals(0f, FlowBackdropMotion.crossfadeProgress(start, start), 0f)

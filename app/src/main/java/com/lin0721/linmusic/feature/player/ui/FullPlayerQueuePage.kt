@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.BuildConfig
 import com.lin0721.linmusic.core.i18n.S
@@ -115,7 +116,7 @@ internal val QueueTopBarStartInset = 40.dp
 private val QueueBottomBarReserve = 108.dp
 private val QueueLyricBlockCenter = 93.dp
 // 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
-private const val QueuePageIdleHideMs = 5_000L
+private const val QueuePageIdleHideMs = QueueControlBarIdleHideMs
 // 迷你歌词点击命中：只覆盖当前句文字本身的排版矩形，两侧与上下留白不响应
 // 宽度按实测文字左右各加 40dp，高度按整行 52dp（不铺满屏宽）
 private val MiniLyricClickToleranceX = 40.dp
@@ -169,6 +170,11 @@ internal fun FullPlayerQueuePage(
     isSidebarFullscreen: Boolean = false,
     // 沉浸态自己的侧边/全屏状态：不写回普通播放页的面板标志，避免「在沉浸点过展开/收起后回普通页开关失效」
     isImmersiveFullscreen: Boolean = false,
+    // 宿主面板的全屏进度（0 侧边 / 1 全屏）：侧边↔全屏过渡时与容器宽度、普通页排版共用同一来源
+    layerFullscreenProgress: (() -> Float)? = null,
+    // 当前曲目 key 与色板所属曲目 key：异步取色未完成时背景保持当前混合色静止，取到后单向淡入
+    trackKey: Any? = null,
+    paletteTrackKey: Any? = null,
     // 容器级共用左上角按钮的显隐（跟随页面静置淡出，切形态时不重建按钮）
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     // 顶栏/底栏显隐由宿主持有，跨断点迁移承载树时沿用
@@ -206,10 +212,12 @@ internal fun FullPlayerQueuePage(
         if (barVisible != null) onBarVisibleChange(show) else localFloatingBarVisible = show
     }
     var lastResetKey by remember { mutableIntStateOf(visibilityResetKey) }
-    // 暂停时左上角按钮组与底栏控制组保持可见，不参与自动隐藏计时；恢复播放后重新开始计时
-    LaunchedEffect(visible, isPlaying, visibilityResetKey) {
+    // 侧边停靠层（侧边唱片架/侧边沉浸）控制栏始终显示；只有全屏两种形态参与 5 秒静置隐藏
+    val panelSideDocked = onToggleSidebarFullscreen != null && !isSidebarFullscreen
+    // 暂停或侧边停靠时左上角按钮组与底栏控制组保持可见，不参与自动隐藏计时；恢复播放/进入全屏后重新开始计时
+    LaunchedEffect(visible, isPlaying, visibilityResetKey, panelSideDocked) {
         if (!visible) return@LaunchedEffect
-        if (!isPlaying) {
+        if (panelSideDocked || !isPlaying) {
             setFloatingBarVisible(true)
             return@LaunchedEffect
         }
@@ -226,13 +234,6 @@ internal fun FullPlayerQueuePage(
             setFloatingBarVisible(true)
         }
     }
-    // 暂停态按钮组常显，不依赖计时状态
-    val showFloatingBar = floatingBarVisible || !isPlaying
-    val topBarVisibleCallback by rememberUpdatedState(onTopBarVisibleChange)
-    LaunchedEffect(visible, showFloatingBar) {
-        topBarVisibleCallback(visible && showFloatingBar)
-    }
-
     // 形态切换进度：0 = 唱片架，1 = 沉浸歌词。只由这里驱动，绘制期读取，不逐帧重组
     val morph = remember { Animatable(if (lyricsMode) 1f else 0f) }
     var lyricsLayerComposed by remember { mutableStateOf(lyricsMode) }
@@ -240,6 +241,19 @@ internal fun FullPlayerQueuePage(
     var initializedMode by remember { mutableStateOf(lyricsMode) }
     // Stage 布局态：进入沉浸时立即切到沉浸排版；退回唱片架时保持到 morph 落回 0 再切回固定 22sp 单行
     var stageImmersive by remember { mutableStateOf(lyricsMode) }
+    // 侧边状态常显；全屏唱片架与全屏沉浸都遵循 5 秒静置隐藏（暂停时保持可见）
+    val showFloatingBar = queueControlBarVisible(
+        sideDocked = panelSideDocked,
+        floatingBarVisible = floatingBarVisible,
+        isPlaying = isPlaying
+    )
+    val topBarVisibleCallback by rememberUpdatedState(onTopBarVisibleChange)
+    LaunchedEffect(visible, showFloatingBar) {
+        topBarVisibleCallback(visible && showFloatingBar)
+    }
+    LaunchedEffect(lyricsMode) {
+        if (lyricsMode) setFloatingBarVisible(true)
+    }
     // 居中封面真实外接框查询器；过渡起点在切换瞬间取一次快照，不再随每个绘制帧变化
     val coverCenterBounds = remember { CoverFlowCenterBounds() }
     // 共享歌词元素过渡矩形：只在 onGloballyPositioned 时读取已附着节点的 boundsInRoot 快照。
@@ -351,6 +365,8 @@ internal fun FullPlayerQueuePage(
                         baseColor = backdropBaseColor,
                         paletteColors = backdropPalette,
                         playing = isPlaying && visible,
+                        trackKey = trackKey,
+                        paletteTrackKey = paletteTrackKey,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -391,35 +407,31 @@ internal fun FullPlayerQueuePage(
                     ) {
                         val maxW = maxWidth
                         val maxH = maxHeight
-                        val wide = maxW >= 600.dp
-                        // 六形态分层：侧边停靠层（面板存在且非全屏）与全屏层各自维护几何；
-                        // 播放页/唱片架/沉浸歌词之间的切换不改变层归属，只有用户主动点全屏/退出全屏才切换层
+                        // 六形态分层：侧边停靠层（面板存在且非全屏）与全屏层各自维护状态，
+                        // 但侧边↔全屏过渡使用宿主同一条全屏进度，避免容器宽度与内容各自跑一套弹簧导致抖动/跳变
                         val hasDockToggle = onToggleSidebarFullscreen != null
-                        val hostSideDocked = hasDockToggle && !isSidebarFullscreen
-                        val layerDockTarget = if (hostSideDocked) 0f else 1f
-                        val dockProgress = remember { Animatable(layerDockTarget) }
-                        LaunchedEffect(layerDockTarget) {
-                            if (motion.enabled) {
-                                dockProgress.animateTo(
-                                    targetValue = layerDockTarget,
-                                    animationSpec = motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f))
-                                )
-                            } else {
-                                dockProgress.snapTo(layerDockTarget)
-                            }
+                        val hostSideDocked = panelSideDocked
+                        val hostFullscreenProgress = layerFullscreenProgress?.invoke()?.coerceIn(0f, 1f)
+                        // dockT = 0 侧边停靠层（封面在上、歌词在下）→ 1 全屏层（封面在侧、歌词在另一侧）。
+                        // 侧边沉浸稳定时宿主进度恒为 0，因此只走停靠几何，绝不会被全屏尺寸撑开。
+                        val dockT = when {
+                            hostFullscreenProgress != null -> hostFullscreenProgress
+                            hostSideDocked -> 0f
+                            else -> 1f
                         }
-                        // dockT = 0 侧边停靠层（封面在上、歌词在下）→ 1 全屏层（封面在侧、歌词在另一侧）
-                        val dockT = if (motion.enabled) dockProgress.value.coerceIn(0f, 1f) else layerDockTarget
+                        // 宽度相关度量全部连续插值，避免过渡经过 600dp 阈值时几何来源瞬间切换造成跳变
+                        val wideProgress = ((maxW - 560.dp) / 80.dp).coerceIn(0f, 1f)
                         val panelAtStart = LocalMelodiaPlayerPanelAtStart.current
-                        val sidePadding = if (wide) 16.dp else 10.dp
-                        val coverGap = if (wide) 28.dp else 18.dp
-                        val coverLeftInset = if (wide) 68.dp else 52.dp
+                        val sidePadding = lerpDp(10.dp, 16.dp, wideProgress)
+                        val coverGap = lerpDp(18.dp, 28.dp, wideProgress)
+                        val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgress)
                         // 全屏层：封面在面板停靠侧（左/右），歌词在另一侧
-                        val fullCoverSize = if (wide) {
-                            minOf(maxW * 0.27f, maxH * 0.52f, 280.dp)
-                        } else {
-                            minOf(maxW * 0.26f, maxH * 0.40f).coerceIn(90.dp, 172.dp)
-                        }
+                        val fullCoverCap = lerpDp(172.dp, 280.dp, wideProgress)
+                        val fullCoverSize = minOf(
+                            maxW * (0.26f + 0.01f * wideProgress),
+                            maxH * (0.40f + 0.12f * wideProgress),
+                            fullCoverCap
+                        ).coerceIn(90.dp, fullCoverCap)
                         val fullCoverLeft = if (panelAtStart) {
                             coverLeftInset
                         } else {
@@ -445,31 +457,19 @@ internal fun FullPlayerQueuePage(
                         val dockLyricsHeight = (maxH - dockLyricsTop - QueueBottomBarReserve)
                             .coerceAtLeast(80.dp)
                         val dockLyricsWidth = (maxW - sidePadding * 2).coerceAtLeast(1.dp)
-                        val horizontalPadding = if (wide) 12.dp else 6.dp
-                        // 侧边停靠层与全屏层几何彻底分离：侧边层（含侧边沉浸）永远只用停靠几何，
-                        // 不读取全屏尺寸/全屏进度；全屏层才走全屏几何与层间切换插值
-                        val geometry: QueueLayerGeometry = if (hostSideDocked) {
-                            QueueLayerGeometry(
-                                coverSize = dockCoverSize,
-                                coverTargetLeft = (maxW - dockCoverSize) / 2,
-                                coverTargetTop = dockCoverTop,
-                                lyricsBoxTop = dockLyricsTop,
-                                lyricsBoxHeight = dockLyricsHeight,
-                                lyricsBoxStart = sidePadding,
-                                lyricsColumnWidth = dockLyricsWidth - horizontalPadding * 2
-                            )
-                        } else {
-                            QueueLayerGeometry(
-                                coverSize = lerpDp(dockCoverSize, fullCoverSize, dockT),
-                                coverTargetLeft = lerpDp((maxW - dockCoverSize) / 2, fullCoverLeft, dockT),
-                                coverTargetTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT),
-                                lyricsBoxTop = lerpDp(dockLyricsTop, 0.dp, dockT),
-                                lyricsBoxHeight = lerpDp(dockLyricsHeight, maxH, dockT),
-                                lyricsBoxStart = lerpDp(sidePadding, fullLyricsStart, dockT),
-                                lyricsColumnWidth = lerpDp(dockLyricsWidth, fullLyricsWidth, dockT) -
-                                    horizontalPadding * 2
-                            )
-                        }
+                        val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
+                        // 统一元素位置插值：封面、歌词、控制栏全部读取同一份 dockT 与连续宽度度量，
+                        // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为纯停靠几何
+                        val geometry: QueueLayerGeometry = QueueLayerGeometry(
+                            coverSize = lerpDp(dockCoverSize, fullCoverSize, dockT),
+                            coverTargetLeft = lerpDp((maxW - dockCoverSize) / 2, fullCoverLeft, dockT),
+                            coverTargetTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT),
+                            lyricsBoxTop = lerpDp(dockLyricsTop, 0.dp, dockT),
+                            lyricsBoxHeight = lerpDp(dockLyricsHeight, maxH, dockT),
+                            lyricsBoxStart = lerpDp(sidePadding, fullLyricsStart, dockT),
+                            lyricsColumnWidth = lerpDp(dockLyricsWidth, fullLyricsWidth, dockT) -
+                                horizontalPadding * 2
+                        )
                         val coverSize = geometry.coverSize
                         val coverTargetLeft = geometry.coverTargetLeft
                         val coverTargetTop = geometry.coverTargetTop
@@ -794,17 +794,14 @@ internal fun FullPlayerQueuePage(
 
                         // 底栏：覆盖在内容之上，不参与内容列高；圆形中性按钮组。
                         // 三种状态共用同一套间距：左 = 右 = 底 = 封面外侧安全边距（宽 68dp / 窄 52dp）。
-                        // 侧边层始终直接居中；全屏沉浸贴封面所在侧（文字边界与封面外侧边界对齐）；全屏唱片架随触摸侧。
-                        val barMargin = queueControlBarMargin(wide)
-                        val barControlsOnRight = when {
-                            hostSideDocked -> false
-                            stageImmersive -> !panelAtStart
-                            else -> controlsOnRight
-                        }
+                        // 侧边层居中；全屏沉浸贴封面所在侧；全屏唱片架随触摸侧；层间切换按 dockT 连续位移。
+                        val barMargin = queueControlBarMargin(wideProgress)
+                        val barFullTargetOnRight = if (stageImmersive) !panelAtStart else controlsOnRight
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
+                                .zIndex(3f)
                                 .graphicsLayer { alpha = presence.value.coerceIn(0f, 1f) }
                                 .padding(
                                     start = barMargin,
@@ -817,8 +814,9 @@ internal fun FullPlayerQueuePage(
                                 isQueueActive = !lyricsMode,
                                 isPlaying = isPlaying,
                                 playMode = playMode,
-                                controlsOnRight = barControlsOnRight,
-                                centered = hostSideDocked,
+                                controlsOnRight = barFullTargetOnRight,
+                                centered = !hasDockToggle && hostSideDocked,
+                                layerDockProgress = if (hasDockToggle) dockT else null,
                                 onToggleView = { onToggleLyricsMode(!lyricsMode) },
                                 onPlayPrevious = onPlayPrevious,
                                 onTogglePlayPause = onTogglePlayPause,
@@ -836,7 +834,7 @@ internal fun FullPlayerQueuePage(
                     visible = showFloatingBar,
                     enter = fadeIn(uiTween(150)) + slideInVertically(uiTween(150)) { -it / 4 },
                     exit = fadeOut(uiTween(180)) + slideOutVertically(uiTween(180)) { -it / 4 },
-                    modifier = Modifier.align(Alignment.TopStart)
+                    modifier = Modifier.align(Alignment.TopStart).zIndex(3f)
                 ) {
                     Box(modifier = Modifier.graphicsLayer { alpha = presence.value.coerceIn(0f, 1f) }) {
                         QueuePageTopBar(

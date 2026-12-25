@@ -58,7 +58,23 @@ internal fun floatingControlBarCenteredOffset(maxOffset: Dp): Dp =
     maxOffset.coerceAtLeast(0.dp) / 2
 
 // 三种状态共用同一套底栏边距：左 = 右 = 底 = 封面外侧安全边距（宽屏 68dp / 窄屏 52dp）
-internal fun queueControlBarMargin(wide: Boolean): Dp = if (wide) 68.dp else 52.dp
+internal fun queueControlBarMargin(wide: Boolean): Dp =
+    queueControlBarMargin(if (wide) 1f else 0f)
+
+// 连续宽度进度版本：侧边↔全屏过渡经过宽度阈值时边距平滑插值，不瞬间跳 16dp
+internal fun queueControlBarMargin(wideProgress: Float): Dp =
+    (52f + 16f * wideProgress.coerceIn(0f, 1f)).dp
+
+// 全屏两种形态（唱片架/沉浸）控制栏无操作静置 5 秒后自动隐藏
+internal const val QueueControlBarIdleHideMs = 5_000L
+
+// 侧边状态（侧边唱片架、侧边沉浸）控制栏始终显示；
+// 全屏状态（全屏唱片架、全屏沉浸）遵循 5 秒静置自动隐藏，触摸/操作后重新计时显示，暂停时保持可见
+internal fun queueControlBarVisible(
+    sideDocked: Boolean,
+    floatingBarVisible: Boolean,
+    isPlaying: Boolean
+): Boolean = sideDocked || floatingBarVisible || !isPlaying
 
 // 唱片架 / 全屏歌词页底部的浮动控制条：五枚小巧的圆形半透明按钮横向排开，
 // 按最后一次触摸的横向位置靠左下或靠右下，切换位置时先淡出再在另一侧淡入
@@ -77,6 +93,8 @@ internal fun PlayerFloatingControlBar(
     visible: Boolean = true,
     // 侧边停靠层：直接水平居中，不随触摸左右跑
     centered: Boolean = false,
+    // 侧边↔全屏统一层进度（0 侧边居中 / 1 全屏目标位）；传入时控制栏按同一进度连续移动，避免瞬间换位
+    layerDockProgress: Float? = null,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -99,15 +117,29 @@ internal fun PlayerFloatingControlBar(
         val barAlpha = remember { Animatable(1f) }
         LaunchedEffect(targetOnRight) {
             if (targetOnRight != shownOnRight) {
-                barAlpha.animateTo(0f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
-                shownOnRight = targetOnRight
-                barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
+                val inLayerTransition = layerDockProgress != null && layerDockProgress < 0.999f
+                if (inLayerTransition) {
+                    shownOnRight = targetOnRight
+                } else {
+                    barAlpha.animateTo(0f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
+                    shownOnRight = targetOnRight
+                    barAlpha.animateTo(1f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
+                }
             }
         }
-        val barOffset = if (centered) {
-            floatingControlBarCenteredOffset(maxOffset)
+        val sideOffset = floatingControlBarCenteredOffset(maxOffset)
+        val settledOnRight = when {
+            layerDockProgress != null && layerDockProgress < 0.999f -> controlsOnRight
+            else -> shownOnRight
+        }
+        val fullOffset = floatingControlBarOffset(maxOffset, settledOnRight)
+        val barOffset = if (layerDockProgress != null) {
+            val t = layerDockProgress.coerceIn(0f, 1f)
+            sideOffset + (fullOffset - sideOffset) * t
+        } else if (centered) {
+            sideOffset
         } else {
-            floatingControlBarOffset(maxOffset, shownOnRight)
+            fullOffset
         }
         Box(modifier = Modifier.fillMaxWidth().height(buttonSize)) {
             AnimatedVisibility(

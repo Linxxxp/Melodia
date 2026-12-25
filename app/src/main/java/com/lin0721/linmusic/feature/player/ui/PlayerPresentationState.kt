@@ -22,22 +22,29 @@ data class PlayerLayerState(
     val lyricsFullScreen: Boolean
         get() = immersiveLyricsMode || legacyLyricsFullScreen
 
-    // 持久化只保存当前层停留在 播放页 / 唱片架 / 沉浸歌词 三态中的哪一态
+    // 持久化同时保存「当前是否停在普通页」和「上次使用的队列形态」：
+    // 普通页也会把上次的唱片架/沉浸记忆写进存储，下次从普通页进入时直接回到那一态
     val persistedMode: String
         get() = when {
-            !queuePageOpen -> MODE_PLAYER
-            queueMode == PlayerQueueMode.IMMERSIVE -> MODE_IMMERSIVE
-            else -> MODE_SHELF
+            queuePageOpen && queueMode == PlayerQueueMode.IMMERSIVE -> MODE_IMMERSIVE
+            queuePageOpen -> MODE_SHELF
+            queueMode == PlayerQueueMode.IMMERSIVE -> MODE_PLAYER_IMMERSIVE
+            else -> MODE_PLAYER
         }
 
     companion object {
         const val MODE_PLAYER = "player"
+        const val MODE_PLAYER_IMMERSIVE = "player:immersive"
         const val MODE_SHELF = "shelf"
         const val MODE_IMMERSIVE = "immersive"
 
         fun fromPersisted(mode: String): PlayerLayerState = when (mode) {
             MODE_SHELF -> PlayerLayerState(queuePageOpen = true, queueMode = PlayerQueueMode.SHELF)
             MODE_IMMERSIVE -> PlayerLayerState(queuePageOpen = true, queueMode = PlayerQueueMode.IMMERSIVE)
+            MODE_PLAYER_IMMERSIVE -> PlayerLayerState(
+                queuePageOpen = false,
+                queueMode = PlayerQueueMode.IMMERSIVE
+            )
             else -> PlayerLayerState()
         }
     }
@@ -51,10 +58,14 @@ internal fun PlayerLayerState.enterShelf(): PlayerLayerState =
 internal fun PlayerLayerState.enterImmersive(): PlayerLayerState =
     copy(queuePageOpen = true, queueMode = PlayerQueueMode.IMMERSIVE, legacyLyricsFullScreen = false)
 
+// 左上角按钮二元切换：普通页 → 回到上次使用的唱片架/沉浸形态
+internal fun PlayerLayerState.enterRememberedQueueForm(): PlayerLayerState =
+    if (queueMode == PlayerQueueMode.IMMERSIVE) enterImmersive() else enterShelf()
+
+// 左上角主按钮「返回普通播放页」：保留 queueMode 作为下次进入的记忆，但不再三态循环
 internal fun PlayerLayerState.exitQueuePage(): PlayerLayerState =
     copy(
         queuePageOpen = false,
-        queueMode = PlayerQueueMode.SHELF,
         legacyLyricsFullScreen = false
     )
 
@@ -87,14 +98,15 @@ internal fun panelUsesFullscreenEdgeToEdge(
     presentation: PlayerLayerState
 ): Boolean = isPanelFullscreen && presentation.lyricsFullScreen
 
-// 面板容器宽度进度：侧边层恒为 0（固定停靠宽度）；全屏沉浸直接 1，其余跟随全屏切换动画
+// 面板容器宽度进度：全屏沉浸直接 1，其余（含全屏↔侧边双向切换过程）统一跟随全屏切换动画。
+// 离开全屏的瞬间 isPanelFullscreen 会先变 false，但 panelFullscreenProgress 仍在从 1 回到 0，
+// 这里不能再按 !isPanelFullscreen 一刀切成 0，否则容器宽度会直接跳变，过渡动画消失。
 internal fun panelContainerWidthProgress(
     isPanelFullscreen: Boolean,
     panelFullscreenProgress: Float,
     fullscreenEdgeToEdgeLyrics: Boolean
 ): Float = when {
-    !isPanelFullscreen -> 0f
-    fullscreenEdgeToEdgeLyrics -> 1f
+    isPanelFullscreen && fullscreenEdgeToEdgeLyrics -> 1f
     else -> panelFullscreenProgress.coerceIn(0f, 1f)
 }
 

@@ -1327,31 +1327,23 @@ fun MelodiaApp() {
                             top = if (panelFullscreenLyrics) 0.dp else statusBarTop,
                             bottom = if (panelFullscreenLyrics || panelEdgeToEdge) 0.dp else navigationBarBottom
                         )
-                        // 侧边层与全屏层彻底分开成两条布局分支：
-                        // 侧边层永远固定停靠宽度，进入侧边沉浸只切内容排版，绝不借用全屏宽度/进度
+                        // 侧边层与全屏层使用同一条全屏进度驱动宽度：
+                        // 稳定侧边（含侧边沉浸）时进度恒为 0 → 固定停靠宽度；全屏↔侧边双向切换时
+                        // 容器宽度随 panelFullscreen 连续插值，不再离开全屏瞬间一刀跳回停靠宽度
                         .then(
-                            if (isPanelFullscreen) {
-                                Modifier.layout { measurable, constraints ->
-                                    val dockedWidthPx = panelWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()
-                                    val fullscreenWidthPx = constraints.maxWidth
-                                    val progress = panelContainerWidthProgress(
-                                        isPanelFullscreen = true,
-                                        panelFullscreenProgress = panelFullscreen.value,
-                                        fullscreenEdgeToEdgeLyrics = panelFullscreenLyrics
-                                    )
-                                    val width = (dockedWidthPx + (fullscreenWidthPx - dockedWidthPx) * progress)
-                                        .roundToInt()
-                                        .coerceAtMost(constraints.maxWidth)
-                                    val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
-                                    layout(width, constraints.maxHeight) { placeable.place(0, 0) }
-                                }
-                            } else {
-                                Modifier.layout { measurable, constraints ->
-                                    val dockedWidthPx = panelWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()
-                                    val width = dockedWidthPx.coerceAtMost(constraints.maxWidth)
-                                    val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
-                                    layout(width, constraints.maxHeight) { placeable.place(0, 0) }
-                                }
+                            Modifier.layout { measurable, constraints ->
+                                val dockedWidthPx = panelWidth.roundToPx() + MelodiaSpacing.sm.roundToPx()
+                                val fullscreenWidthPx = constraints.maxWidth
+                                val progress = panelContainerWidthProgress(
+                                    isPanelFullscreen = isPanelFullscreen,
+                                    panelFullscreenProgress = panelFullscreen.value,
+                                    fullscreenEdgeToEdgeLyrics = panelFullscreenLyrics
+                                )
+                                val width = (dockedWidthPx + (fullscreenWidthPx - dockedWidthPx) * progress)
+                                    .roundToInt()
+                                    .coerceAtMost(constraints.maxWidth)
+                                val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
+                                layout(width, constraints.maxHeight) { placeable.place(0, 0) }
                             }
                         )
                         .fillMaxHeight()

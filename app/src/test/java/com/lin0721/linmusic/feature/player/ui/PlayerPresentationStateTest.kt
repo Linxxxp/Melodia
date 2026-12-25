@@ -34,7 +34,7 @@ class PlayerPresentationStateTest {
 
     @Test
     fun `persisted state round trips without composing illegal flags`() {
-        for (mode in listOf("player", "shelf", "immersive")) {
+        for (mode in listOf("player", "player:immersive", "shelf", "immersive")) {
             val restored = PlayerLayerState.fromPersisted(mode)
             assertEquals(mode, restored.persistedMode)
             // 沉浸歌词必须同时是队列页打开且处于 IMMERSIVE，歌词全屏只在此时为真
@@ -43,6 +43,42 @@ class PlayerPresentationStateTest {
                 assertEquals(PlayerQueueMode.IMMERSIVE, restored.queueMode)
             }
         }
+        // 关闭态仍保留上次沉浸形态记忆，但不会伪装成歌词全屏
+        val closedImmersive = PlayerLayerState.fromPersisted("player:immersive")
+        assertFalse(closedImmersive.queuePageOpen)
+        assertFalse(closedImmersive.lyricsFullScreen)
+        assertEquals(PlayerQueueMode.IMMERSIVE, closedImmersive.queueMode)
+    }
+
+    @Test
+    fun `top left toggle remembers last shelf or immersive form across player page`() {
+        // 上次用沉浸：回普通页后仍记住沉浸，下次进入直接回到沉浸而不是唱片架
+        val rememberedImmersive = PlayerLayerState().enterRememberedQueueForm()
+            .enterImmersive()
+            .exitQueuePage()
+        assertFalse(rememberedImmersive.queuePageOpen)
+        assertEquals(PlayerQueueMode.IMMERSIVE, rememberedImmersive.queueMode)
+        assertEquals("player:immersive", rememberedImmersive.persistedMode)
+
+        val reenteredImmersive = rememberedImmersive.enterRememberedQueueForm()
+        assertTrue(reenteredImmersive.immersiveLyricsMode)
+        assertEquals(PlayerQueueMode.IMMERSIVE, reenteredImmersive.queueMode)
+
+        // 上次用唱片架：同样从普通页回到唱片架
+        val rememberedShelf = PlayerLayerState().enterRememberedQueueForm()
+            .enterShelf()
+            .exitQueuePage()
+        assertFalse(rememberedShelf.queuePageOpen)
+        assertEquals(PlayerQueueMode.SHELF, rememberedShelf.queueMode)
+        assertEquals("player", rememberedShelf.persistedMode)
+        val reenteredShelf = rememberedShelf.enterRememberedQueueForm()
+        assertTrue(reenteredShelf.queuePageOpen)
+        assertEquals(PlayerQueueMode.SHELF, reenteredShelf.queueMode)
+        assertFalse(reenteredShelf.immersiveLyricsMode)
+
+        // 持久化恢复后仍记住，且启动时停在普通页
+        val restored = PlayerLayerState.fromPersisted(rememberedImmersive.persistedMode)
+        assertTrue(restored.enterRememberedQueueForm().immersiveLyricsMode)
     }
 
     @Test
@@ -142,9 +178,12 @@ class PlayerPresentationStateTest {
     fun `side immersive keeps docked container width while fullscreen immersive is edge to edge`() {
         val sideImmersive = PlayerLayerState().enterShelf().enterImmersive()
         assertFalse(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = false, sideImmersive))
-        // 侧边沉浸宽度进度恒为 0，只使用停靠宽度，绝不借用全屏宽度
-        assertEquals(0f, panelContainerWidthProgress(false, 0.8f, false), 0f)
-        assertEquals(0f, panelContainerWidthProgress(false, 1f, false), 0f)
+        // 稳定侧边沉浸的宿主全屏进度恒为 0，只使用停靠宽度，绝不借用全屏宽度
+        assertEquals(0f, panelContainerWidthProgress(false, 0f, false), 0f)
+        // 离开全屏瞬间 isPanelFullscreen 已为 false，但进度仍在 1→0 动画中，必须继续跟随进度，
+        // 否则容器宽度会直接跳回停靠宽度、全屏↔侧边过渡动画消失
+        assertEquals(0.8f, panelContainerWidthProgress(false, 0.8f, false), 0f)
+        assertEquals(0f, panelContainerWidthProgress(false, 0f, false), 0f)
 
         val fullImmersive = sideImmersive
         assertTrue(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = true, fullImmersive))
@@ -167,5 +206,23 @@ class PlayerPresentationStateTest {
         // 左、右、底边距同一来源：宽屏 68dp / 窄屏 52dp
         assertEquals(68.dp, queueControlBarMargin(wide = true))
         assertEquals(52.dp, queueControlBarMargin(wide = false))
+        // 宽度过渡时连续插值，不瞬间跳 16dp
+        assertEquals(52.dp, queueControlBarMargin(wideProgress = 0f))
+        assertEquals(60.dp, queueControlBarMargin(wideProgress = 0.5f))
+        assertEquals(68.dp, queueControlBarMargin(wideProgress = 1f))
+    }
+
+    @Test
+    fun `side control bar always visible while fullscreen forms follow five second idle hide`() {
+        // 侧边状态（侧边唱片架/侧边沉浸共用）：无论播放或静置都必须始终显示
+        assertTrue(queueControlBarVisible(sideDocked = true, floatingBarVisible = false, isPlaying = true))
+        assertTrue(queueControlBarVisible(sideDocked = true, floatingBarVisible = false, isPlaying = false))
+        // 全屏状态（全屏唱片架/全屏沉浸共用同一条规则）：5 秒无操作后隐藏
+        assertEquals(5_000L, QueueControlBarIdleHideMs)
+        assertFalse(queueControlBarVisible(sideDocked = false, floatingBarVisible = false, isPlaying = true))
+        // 任意触摸/操作重置计时后立即重新显示
+        assertTrue(queueControlBarVisible(sideDocked = false, floatingBarVisible = true, isPlaying = true))
+        // 暂停时保持可见
+        assertTrue(queueControlBarVisible(sideDocked = false, floatingBarVisible = false, isPlaying = false))
     }
 }
