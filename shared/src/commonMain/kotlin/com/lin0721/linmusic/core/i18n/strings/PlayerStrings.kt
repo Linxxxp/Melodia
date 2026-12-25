@@ -21,6 +21,7 @@ interface PlayerStrings {
 @Immutable
 interface PlayerCoreStrings {
     val playModeListLoop: String
+    val playModeIntelligence: String
     val playModeSingleLoop: String
     val playModeShuffle: String
     val shuffleDesc: String

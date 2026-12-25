@@ -65,6 +65,7 @@ interface SystemStrings {
     val notificationDislike: String
     val notificationPlayMode: String
     val notificationModeListLoop: String
+    val notificationModeIntelligence: String
     val notificationModeSingleLoop: String
     val notificationModeShuffle: String
     val notificationDesktopLrc: String

@@ -270,7 +270,7 @@ class PlaybackQueue {
                 playItems = shufflePreservingCurrent(originalItems, origIdx)
                 _currentIndex.value = 0
             }
-            PlayMode.LIST_LOOP -> {
+            PlayMode.LIST_LOOP, PlayMode.INTELLIGENCE -> {
                 playItems = originalItems
                 _currentIndex.value = originalItems.indexOfFirst { it.songId == currentItem.songId }.coerceAtLeast(0)
             }

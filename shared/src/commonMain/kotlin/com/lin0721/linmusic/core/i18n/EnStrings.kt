@@ -620,6 +620,7 @@ object EnStrings : MelodiaStrings {
         override val notificationDislike = "Dislike"
         override val notificationPlayMode = "Play Mode"
         override val notificationModeListLoop = "Repeat All"
+        override val notificationModeIntelligence = "Heart Mode"
         override val notificationModeSingleLoop = "Repeat One"
         override val notificationModeShuffle = "Shuffle"
         override val notificationDesktopLrc = "Floating Lyrics"

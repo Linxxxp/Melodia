@@ -17,6 +17,7 @@ internal val ZhCnPlayerStrings: PlayerStrings = object : PlayerStrings {
 
     override val core: PlayerCoreStrings = object : PlayerCoreStrings {
         override val playModeListLoop = "列表循环"
+        override val playModeIntelligence = "心动模式"
         override val playModeSingleLoop = "单曲循环"
         override val playModeShuffle = "随机播放"
         override val shuffleDesc = "随机播放"
@@ -141,6 +142,7 @@ internal val ZhCnPlayerStrings: PlayerStrings = object : PlayerStrings {
 
         override fun playModeLabel(mode: PlayMode) = when (mode) {
             PlayMode.LIST_LOOP -> playModeListLoop
+            PlayMode.INTELLIGENCE -> playModeIntelligence
             PlayMode.SINGLE_LOOP -> playModeSingleLoop
             PlayMode.SHUFFLE -> playModeShuffle
         }

@@ -426,7 +426,6 @@ fun MelodiaFullPlayerOverlay(
         ) {
             FullPlayerScreen(
                 currentTrack = currentTrack,
-                isPlaying = isPlaying,
                 currentPositionProvider = currentPositionProvider,
                 duration = duration,
                 onTogglePlay = onTogglePlay,

@@ -17,6 +17,7 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
 
     override val core: PlayerCoreStrings = object : PlayerCoreStrings {
         override val playModeListLoop = "Repeat All"
+        override val playModeIntelligence = "Heart Mode"
         override val playModeSingleLoop = "Repeat One"
         override val playModeShuffle = "Shuffle"
         override val shuffleDesc = "Shuffle"
@@ -141,6 +142,7 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
 
         override fun playModeLabel(mode: PlayMode) = when (mode) {
             PlayMode.LIST_LOOP -> playModeListLoop
+            PlayMode.INTELLIGENCE -> playModeIntelligence
             PlayMode.SINGLE_LOOP -> playModeSingleLoop
             PlayMode.SHUFFLE -> playModeShuffle
         }

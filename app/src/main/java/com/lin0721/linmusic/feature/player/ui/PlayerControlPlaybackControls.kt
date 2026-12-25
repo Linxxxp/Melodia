@@ -116,7 +116,7 @@ fun PlaybackControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leftKey != null) {
-                if (!isPersonalFm && leftKey == PlayerButton.SHUFFLE.key && (isRoaming || isIntelligence)) {
+                if (!isPersonalFm && leftKey == PlayerButton.SHUFFLE.key && (isRoaming || isIntelligence || playMode.isHeartMode)) {
                     MelodiaIconButton(
                         onClick = {
                             if (isRoaming) onDisableRoaming() else onDisableIntelligence()
@@ -142,7 +142,7 @@ fun PlaybackControls(
                         onTrashFm = onTrashFm,
                         isLiked = isLiked,
                         onToggleLike = onToggleLike,
-                        isHeartModeActive = isIntelligencePreferred || isIntelligence,
+                        isHeartModeActive = isIntelligencePreferred || isIntelligence || playMode.isHeartMode,
                         isHeartModeAvailable = isHeartModeAvailable,
                         onToggleIntelligence = onToggleIntelligence,
                         onSeekBack = onSeekBack,
@@ -265,17 +265,23 @@ internal fun PlayerSlotButton(
             )
         }
         PlayerButton.PLAY_MODE.key -> MelodiaIconButton(
-            onClick = if (playMode == PlayMode.LIST_LOOP) onToggleRepeat else onToggleShuffle,
+            // 四态循环：顺序 → 心动 → 随机 → 单曲 → 顺序（复用同一组回调用同一个 playMode 状态）
+            onClick = when (playMode) {
+                PlayMode.LIST_LOOP -> onToggleIntelligence
+                PlayMode.INTELLIGENCE -> onToggleShuffle
+                PlayMode.SHUFFLE, PlayMode.SINGLE_LOOP -> onToggleRepeat
+            },
             modifier = modifier
         ) {
             Icon(
                 when (playMode) {
                     PlayMode.LIST_LOOP -> MelodiaIcons.Repeat
+                    PlayMode.INTELLIGENCE -> MelodiaIcons.Sparkle
                     PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne
                     PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
                 },
                 contentDescription = coreStrings.playModeLabel(playMode),
-                tint = activeTint,
+                tint = if (playMode.isHeartMode) MaterialTheme.colorScheme.primary else activeTint,
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -488,7 +494,7 @@ fun PlaybackControlRow(
                     onTrashFm = onTrashFm,
                     isLiked = isLiked,
                     onToggleLike = onToggleLike,
-                    isHeartModeActive = isIntelligencePreferred,
+                    isHeartModeActive = isIntelligencePreferred || playMode.isHeartMode,
                     isHeartModeAvailable = isHeartModeAvailable,
                     onToggleIntelligence = onToggleIntelligence,
                     onSeekBack = onSeekBack,

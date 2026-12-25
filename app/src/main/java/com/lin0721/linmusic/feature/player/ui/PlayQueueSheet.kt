@@ -103,6 +103,7 @@ fun PlayQueueSheet(
     onMoveItem: (from: Int, to: Int) -> Unit,
     onReverseQueue: (() -> Unit)? = null,
     onToggleShuffle: () -> Unit,
+    onCyclePlayMode: () -> Unit = {},
     onClearQueue: () -> Unit,
     onDisableRoaming: () -> Unit,
     onDisableIntelligence: () -> Unit,
@@ -375,6 +376,7 @@ fun PlayQueueSheet(
                 personalFmMode = personalFmMode,
                 compact = isShortScreen,
                 onToggleShuffle = onToggleShuffle,
+                onCyclePlayMode = onCyclePlayMode,
                 onDisableRoaming = onDisableRoaming,
                 onDisableIntelligence = onDisableIntelligence,
                 onPersonalFmModeClick = {
@@ -727,6 +729,7 @@ private fun PlayModeInfoRow(
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
     compact: Boolean,
     onToggleShuffle: () -> Unit,
+    onCyclePlayMode: () -> Unit = {},
     onDisableRoaming: () -> Unit,
     onDisableIntelligence: () -> Unit,
     onPersonalFmModeClick: () -> Unit = {}
@@ -746,6 +749,7 @@ private fun PlayModeInfoRow(
             isPersonalFm -> MelodiaIcons.Radio to queueStrings.queueModePersonalFm(queueStrings.fmModeName(personalFmMode))
             isRoaming -> MelodiaIcons.Infinity to queueStrings.queueModeRoaming
             isIntelligence -> MelodiaIcons.Sparkle to queueStrings.queueModeHeart
+            playMode.isHeartMode -> MelodiaIcons.Sparkle to coreStrings.playModeLabel(playMode)
             playMode == PlayMode.LIST_LOOP -> MelodiaIcons.Repeat to coreStrings.playModeListLoop
             playMode == PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne to coreStrings.playModeSingleLoop
             else -> MelodiaIcons.Shuffle to coreStrings.playModeShuffle
@@ -759,7 +763,7 @@ private fun PlayModeInfoRow(
                         isPersonalFm -> onPersonalFmModeClick()
                         isRoaming -> onDisableRoaming()
                         isIntelligence -> onDisableIntelligence()
-                        else -> onToggleShuffle()
+                        else -> onCyclePlayMode()
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -840,14 +844,15 @@ private fun BottomActionRow(
         val isRoaming = playContext == "similar_roaming"
         val isIntelligence = playContext == "intelligence"
         val isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM
-        val shuffleActive = isRoaming || isIntelligence || isPersonalFm || playMode == PlayMode.SHUFFLE
+        val heartActive = isIntelligence || playMode.isHeartMode
+        val shuffleActive = isRoaming || heartActive || isPersonalFm || playMode == PlayMode.SHUFFLE
         val shuffleContent = if (shuffleActive) MelodiaColors.OnAccent else MelodiaColors.TextPrimary
         MelodiaButton(
             onClick = {
                 when {
                     isPersonalFm -> onDisablePersonalFm()
                     isRoaming -> onDisableRoaming()
-                    isIntelligence -> onDisableIntelligence()
+                    heartActive -> onDisableIntelligence()
                     else -> onToggleShuffle()
                 }
             },
@@ -863,7 +868,7 @@ private fun BottomActionRow(
                 imageVector = when {
                     isPersonalFm -> MelodiaIcons.Radio
                     isRoaming -> MelodiaIcons.Infinity
-                    isIntelligence -> MelodiaIcons.Sparkle
+                    heartActive -> MelodiaIcons.Sparkle
                     else -> MelodiaIcons.Shuffle
                 },
                 contentDescription = null,
@@ -877,7 +882,7 @@ private fun BottomActionRow(
                 when {
                     isPersonalFm -> queueStrings.exitPersonalFm
                     isRoaming -> queueStrings.exitRoaming
-                    isIntelligence -> queueStrings.exitHeartMode
+                    heartActive -> queueStrings.exitHeartMode
                     else -> coreStrings.playModeShuffle
                 },
                 color = shuffleContent,

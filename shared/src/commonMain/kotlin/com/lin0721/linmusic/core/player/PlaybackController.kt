@@ -24,6 +24,12 @@ private val NO_PLAYBACK_QUALITY: StateFlow<PlaybackQuality?> = MutableStateFlow(
 private val NO_PLAYBACK_SOURCE: StateFlow<PlaybackSourceInfo?> = MutableStateFlow(null)
 private val DEFAULT_PLAYBACK_SPEED: StateFlow<Float> = MutableStateFlow(PodcastSpeedPolicy.DEFAULT_SPEED)
 private val NO_INTELLIGENCE_PREFERRED: StateFlow<Boolean> = MutableStateFlow(false)
+private val NO_PLAYBACK_TERMINAL_STATE: StateFlow<PlaybackTerminalState> =
+    MutableStateFlow(PlaybackTerminalState.NONE)
+
+// 播放终态：自然播完且无可续播（ENDED）或播放出错（ERROR）。
+// 这两种情况下 playWhenReady 可能仍为 true 但实际已停止，需要显式区分，不能混进用户暂停判定
+enum class PlaybackTerminalState { NONE, ENDED, ERROR }
 
 // 播放门面的跨平台契约，各平台以各自播放引擎实现
 interface PlaybackController {
@@ -38,6 +44,7 @@ interface PlaybackController {
 
     // 播放意图：点了播放即为真，弱网缓冲期间 isPlaying 仍为 false
     val playWhenReady: StateFlow<Boolean>
+    val playbackTerminalState: StateFlow<PlaybackTerminalState> get() = NO_PLAYBACK_TERMINAL_STATE
     val nowPlaying: StateFlow<NowPlaying?>
 
     // 当前曲目的实际音质，未获取到（本地、缓存、换源）时为空；默认不提供

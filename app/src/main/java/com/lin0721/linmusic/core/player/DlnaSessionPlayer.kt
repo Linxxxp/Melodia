@@ -163,7 +163,7 @@ class DlnaSessionPlayer(
         val (repeatMode, shuffleEnabled) = when (playMode) {
             PlayMode.SINGLE_LOOP -> Player.REPEAT_MODE_ONE to false
             PlayMode.SHUFFLE -> Player.REPEAT_MODE_ALL to true
-            PlayMode.LIST_LOOP -> Player.REPEAT_MODE_ALL to false
+            PlayMode.LIST_LOOP, PlayMode.INTELLIGENCE -> Player.REPEAT_MODE_ALL to false
         }
 
         val commandsBuilder = Player.Commands.Builder().addAll(

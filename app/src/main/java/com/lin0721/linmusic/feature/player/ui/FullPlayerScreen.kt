@@ -150,7 +150,6 @@ private const val PortraitFullscreenColumnFraction = 0.62f
 @Composable
 fun FullPlayerScreen(
     currentTrack: NowPlaying?,
-    isPlaying: Boolean,
     currentPositionProvider: () -> Long,
     duration: Long,
     onTogglePlay: () -> Unit,
@@ -223,7 +222,6 @@ fun FullPlayerScreen(
         ) {
         FullPlayerScreenContent(
             currentTrack = currentTrack,
-            isPlaying = isPlaying,
             currentPositionProvider = currentPositionProvider,
             duration = duration,
             onTogglePlay = onTogglePlay,
@@ -285,7 +283,6 @@ private fun PlayerTintScope(
 @Composable
 private fun FullPlayerScreenContent(
     currentTrack: NowPlaying?,
-    isPlaying: Boolean,
     currentPositionProvider: () -> Long,
     duration: Long,
     onTogglePlay: () -> Unit,
@@ -350,15 +347,15 @@ private fun FullPlayerScreenContent(
     }
     val songDetailState by viewModel.songDetailState.collectAsStateWithLifecycle()
     val songDetail = songDetailState.songDetail
-    // 大播放按钮专用：弱网缓冲期间也要立刻显示"暂停中"图标，不能等音频真正流出的 isPlaying；
-    // 歌词区/顶栏/队列等其他地方仍按严格的 isPlaying 判断，不受影响
+    // 播放意图：点了播放即为真，切歌/缓冲/换源间隙保持不变；用户暂停/媒体键当帧置 false
     val playWhenReady by viewModel.playerManager.playWhenReady.collectAsStateWithLifecycle()
-    // 所有暂停相关视觉统一消费「稳定播放态」：切歌/缓冲/换源间隙不算暂停，真实暂停需稳定 600ms
-    val stablePlaying = rememberStablePlaying(
-        isPlaying = isPlaying,
-        playIntentActive = playWhenReady,
-        trackKey = currentTrack.mediaId
+    val playbackTerminalState by viewModel.playerManager.playbackTerminalState.collectAsStateWithLifecycle()
+    // 所有暂停相关视觉统一消费这一份判定：意图为准零延迟，显式终态单独归类
+    val playbackVisualState = resolvePlaybackVisualState(
+        playWhenReady = playWhenReady,
+        terminalState = playbackTerminalState
     )
+    val visualPlaying = playbackVisualState.isPlayingVisual
     val currentLyricIndex by viewModel.currentLyricIndex.collectAsStateWithLifecycle()
     val activeLyricIndices by viewModel.activeLyricIndices.collectAsStateWithLifecycle()
     val playContext by viewModel.playerManager.playContext.collectAsStateWithLifecycle()
@@ -375,7 +372,8 @@ private fun FullPlayerScreenContent(
     val collectState by viewModel.collectState.collectAsStateWithLifecycle()
     val playMode by viewModel.playerManager.playMode.collectAsStateWithLifecycle()
     val playerButtonLayout by viewModel.playerButtonLayout.collectAsStateWithLifecycle()
-    val intelligencePreferred by viewModel.playerManager.intelligencePreferred.collectAsStateWithLifecycle()
+    // 心动激活态与播放顺序四态共用同一个 playMode 状态，不再读独立 flag
+    val intelligencePreferred = playMode.isHeartMode
     val queue by viewModel.playerManager.queue.collectAsStateWithLifecycle()
     val currentQueueIndex by viewModel.playerManager.currentIndex.collectAsStateWithLifecycle()
     val currentQueueItem by viewModel.playerManager.currentQueueItem.collectAsStateWithLifecycle()
@@ -712,13 +710,13 @@ private fun FullPlayerScreenContent(
             keepScreenOnEnabled = fullScreenLyricKeepScreenOn,
             isPlayerVisible = isPlayerVisible && !showCommentsSheet && !showCommentFloor && !showShareCard,
             isLyricsScreenVisible = isLyricsFullScreen || isWideLyricsVisible,
-            isPlaying = stablePlaying
+            isPlaying = visualPlaying
         )
     )
 
     // 全屏歌词与宽屏歌词区的逐字滚动都需要更密的进度回调
-    DisposableEffect(isLyricsFullScreen || isWideLyricsVisible, stablePlaying) {
-        if ((isLyricsFullScreen || isWideLyricsVisible) && stablePlaying) {
+    DisposableEffect(isLyricsFullScreen || isWideLyricsVisible, visualPlaying) {
+        if ((isLyricsFullScreen || isWideLyricsVisible) && visualPlaying) {
             viewModel.playerManager.setPositionUpdateInterval(50L)
         } else {
             viewModel.playerManager.setPositionUpdateInterval(1000L)
@@ -1099,12 +1097,12 @@ private fun FullPlayerScreenContent(
             nextKey = nextQueueItem?.songId?.toString(),
             queueTarget = swipeQueueTarget,
             currentLyricIndex = currentLyricIndex,
-            isPlaying = stablePlaying,
-            playWhenReady = playWhenReady,
+            isPlaying = visualPlaying,
+            playWhenReady = visualPlaying,
             currentPositionProvider = currentPositionProvider,
             duration = duration,
             playMode = playMode,
-            animateLyricsMesh = stablePlaying && !isLyricsFullScreen,
+            animateLyricsMesh = visualPlaying && !isLyricsFullScreen,
             connectedDevice = connectedDevice,
             remoteDeviceName = remoteDeviceName,
             qualityLabel = qualityLabel,
@@ -1226,7 +1224,7 @@ private fun FullPlayerScreenContent(
             CoverBlurBackdrop(
                 coverUrl = coverUrl,
                 style = coverBackdrop,
-                playing = stablePlaying && !isLyricsFullScreen,
+                playing = visualPlaying && !isLyricsFullScreen,
                 modifier = Modifier.matchParentSize()
             )
         }
@@ -1236,14 +1234,14 @@ private fun FullPlayerScreenContent(
                 durationMs = if (duration > 0L) duration else (songDetail?.dt ?: 0L),
                 coverUrl = coverUrl,
                 palette = colorPalette.palette,
-                isPlaying = stablePlaying,
+                isPlaying = visualPlaying,
                 positionProvider = lyricPositionProvider
             )
             CompositionLocalProvider(LocalPluginCanvasInfo provides canvasInfo) {
                 PluginCanvasBackdrop(
                     script = canvasScript,
                     base = if (pluginFullLayout.frame.canvasColors.isEmpty()) colors.base else colorPalette.base,
-                    playing = stablePlaying && !isLyricsFullScreen,
+                    playing = visualPlaying && !isLyricsFullScreen,
                     modifier = Modifier.matchParentSize(),
                     colors = pluginFullLayout.frame.canvasColors,
                     extended = pluginFullLayout.extendedApi,
@@ -1262,7 +1260,7 @@ private fun FullPlayerScreenContent(
             DynamicCoverBackground(
                 videoUrl = mvUrl,
                 cacheKey = mvCacheKey,
-                shouldPlay = stablePlaying && !isLyricsFullScreen && isPlayerVisible,
+                shouldPlay = visualPlaying && !isLyricsFullScreen && isPlayerVisible,
                 onVideoReadyChanged = { isMvReady = it },
                 onPlaybackFailed = viewModel::onMvPlaybackFailed,
                 alphaProvider = { dynamicCoverProgress.value },
@@ -1316,7 +1314,7 @@ private fun FullPlayerScreenContent(
                     highlightColor = if (MelodiaColors.IsDark) colors.textHighlight else MelodiaColors.TextTertiary,
                     lyricColors = rememberPluginLyricColors(lyricsCoverColors),
                     currentPositionProvider = lyricPositionProvider,
-                    isPlaying = stablePlaying,
+                    isPlaying = visualPlaying,
                     onLyricClick = { line -> viewModel.seekToTime(line.timeMs) },
                     onSeek = viewModel::seekToTime,
                     onLyricsVisibleChange = { isWideLyricsVisible = it },
@@ -1506,8 +1504,8 @@ private fun FullPlayerScreenContent(
                         playbackSpeed = playbackSpeed,
                         onSpeedClick = openSpeedPicker,
                         currentLyricIndex = currentLyricIndex,
-                        isPlaying = stablePlaying,
-                        playWhenReady = playWhenReady,
+                        isPlaying = visualPlaying,
+                        playWhenReady = visualPlaying,
                         currentPositionProvider = currentPositionProvider,
                         duration = duration,
                         playMode = playMode,
@@ -1562,7 +1560,7 @@ private fun FullPlayerScreenContent(
                         dynamicCoverEnabled = dynamicCoverEnabled && !hasMvBackground && !keepMvBackground,
                         dynamicCoverUrl = dynamicCoverUrl,
                         dynamicCoverCacheKey = dynamicCoverCacheKey,
-                        isDynamicCoverPlaying = stablePlaying && !isLyricsFullScreen && isPlayerVisible && !hasMvBackground && !keepMvBackground,
+                        isDynamicCoverPlaying = visualPlaying && !isLyricsFullScreen && isPlayerVisible && !hasMvBackground && !keepMvBackground,
                         onDynamicCoverPlaybackFailed = viewModel::onDynamicCoverPlaybackFailed,
                         onSourceBarHeightChanged = { sourceBarHeightPx = it },
                         onSongInfoHeightChanged = { songInfoHeightPx = it },
@@ -1579,7 +1577,7 @@ private fun FullPlayerScreenContent(
                         commentsState = commentsState,
                         currentLyricIndex = currentLyricIndex,
                         // 全屏歌词盖住播放页时歌词卡不可见，光斑无需游走
-                        animateLyricsMesh = stablePlaying && !isLyricsFullScreen,
+                        animateLyricsMesh = visualPlaying && !isLyricsFullScreen,
                         // 插件布局已放了歌词卡时，下方列表不再重复
                         cardLayout = if (pluginFullLayout?.contains(LayoutNodeType.LYRICS_CARD) == true) {
                             cardLayout.filter { it.card != FullPlayerCard.LYRICS }
@@ -1603,7 +1601,7 @@ private fun FullPlayerScreenContent(
                     title = title,
                     artist = artist,
                     showTitle = scrollMetrics.showTitleInBar && showInfoCards,
-                    isPlaying = stablePlaying,
+                    isPlaying = visualPlaying,
                     onTogglePlay = onTogglePlay,
                     isLiked = if (podcast.isPodcast) podcast.subscribed else effectiveSongDetailState.isLiked,
                     isPodcast = podcast.isPodcast,
@@ -1734,7 +1732,7 @@ private fun FullPlayerScreenContent(
                         MiniLyricLine(
                             lyrics = songDetailState.miniLyricLines,
                             currentLyricIndex = currentLyricIndex,
-                            isPlaying = stablePlaying,
+                            isPlaying = visualPlaying,
                             isLoading = songDetailState.isMiniLyricLoading,
                             marquee = true
                         )
@@ -1748,7 +1746,7 @@ private fun FullPlayerScreenContent(
                     )
                     Spacer(modifier = Modifier.height(blockGap))
                     PlaybackControls(
-                        isPlaying = playWhenReady,
+                        isPlaying = visualPlaying,
                         onTogglePlay = onTogglePlay,
                         onPlayNext = viewModel.playerManager::playNext,
                         onPlayPrevious = viewModel.playerManager::playPrevious,
@@ -1813,7 +1811,7 @@ private fun FullPlayerScreenContent(
                 highlightColor = if (MelodiaColors.IsDark) colors.textHighlight else MelodiaColors.TextTertiary,
                 lyricColors = rememberPluginLyricColors(lyricsCoverColors),
                 currentPositionProvider = lyricPositionProvider,
-                isPlaying = stablePlaying,
+                isPlaying = visualPlaying,
                 onLyricClick = { line -> viewModel.seekToTime(line.timeMs) },
                 onSeek = viewModel::seekToTime,
                 onLyricsVisibleChange = { isWideLyricsVisible = it },
@@ -1881,7 +1879,7 @@ private fun FullPlayerScreenContent(
             songLink = songLink,
             songId = shareSongId,
             hazeState = hazeState,
-            isPlaying = stablePlaying,
+            isPlaying = visualPlaying,
             currentPositionProvider = currentPositionProvider,
             lyricPositionProvider = lyricPositionProvider,
             duration = duration,
@@ -1896,6 +1894,8 @@ private fun FullPlayerScreenContent(
             onPlayPrevious = viewModel.playerManager::playPrevious,
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
             onToggleRepeat = viewModel.playerManager::toggleRepeat,
+            onToggleIntelligence = viewModel.playerManager::toggleIntelligence,
+            isHeartModeAvailable = isHeartModeAvailable,
             onMoreClick = { showMoreOptionsSheet = true },
             isPersonalFm = isPersonalFm,
             onTrashFm = viewModel::trashCurrentFmSong,
@@ -1966,7 +1966,7 @@ private fun FullPlayerScreenContent(
             },
             queue = queue,
             currentQueueIndex = currentQueueIndex,
-            isPlaying = stablePlaying,
+            isPlaying = visualPlaying,
             playMode = playMode,
             lyrics = songDetailState.miniLyricLines,
             currentLyricIndex = currentLyricIndex,
@@ -2019,7 +2019,7 @@ private fun FullPlayerScreenContent(
             playContext = playContext,
             playSource = playSource,
             onSourceClick = openPlaylistSource,
-            isPlaying = stablePlaying,
+            isPlaying = visualPlaying,
             title = title,
             artist = artist,
             coverUrl = coverUrl,
@@ -2060,6 +2060,7 @@ private fun FullPlayerScreenContent(
             onMoveQueueItem = { from, to -> viewModel.playerManager.moveInQueue(from, to) },
             onReverseQueue = { viewModel.playerManager.reverseQueue() },
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
+            onCyclePlayMode = viewModel.playerManager::rotatePlayMode,
             onClearQueue = {
                 viewModel.clearQueue()
                 showQueueSheet = false
@@ -2422,7 +2423,7 @@ private fun FullPlayerSharedTopBar(
         enter = fadeIn(animationSpec = motion.tween(durationMillis = 160)),
         exit = fadeOut(animationSpec = motion.tween(durationMillis = 200)),
         modifier = modifier
-            .padding(top = melodiaStatusBarTopPadding() + FullPlayerTopBarTopInset)
+            .padding(top = fullPlayerTopBarAnchorTop(melodiaStatusBarTopPadding()))
             // 三种形态共用同一锚点与状态栏 inset，不再按形态分别算起始位置
             .padding(
                 start = FullPlayerTopBarVisualStart + FullPlayerCollapseButtonOffset

@@ -74,6 +74,14 @@ internal val FullPlayerCollapseButtonsWidth = FullPlayerTopBarButtonSize * 2 + F
 internal fun fullPlayerCollapseButtonsLayoutWidth(hasSidebarToggle: Boolean): Dp =
     if (hasSidebarToggle) FullPlayerCollapseButtonsWidth else FullPlayerTopBarButtonSize
 
+// 普通页左上角（容器级共用顶栏）与右上角更多按钮共用的锚点高度：
+// 按钮顶边 = 状态栏 inset + 顶部 16dp，视觉中心 = 顶边 + 40dp/2
+internal fun fullPlayerTopBarAnchorTop(statusBarTop: Dp): Dp =
+    statusBarTop + FullPlayerTopBarTopInset
+
+internal fun fullPlayerTopBarButtonCenterY(statusBarTop: Dp): Dp =
+    fullPlayerTopBarAnchorTop(statusBarTop) + FullPlayerTopBarButtonSize / 2
+
 data class MvTargetBounds(
     val widthPx: Float,
     val heightPx: Float,
@@ -325,7 +333,8 @@ fun FullPlayerSourceBar(
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        // 按钮统一顶对齐：顶边落在状态栏 inset + 16dp 锚点上，来源文案两行变高时也不会把右侧按钮压下去
+        verticalAlignment = Alignment.Top
     ) {
         if (showCollapseButtons) {
             FullPlayerCollapseButtons(onClose, onToggleSidebarFullscreen, isSidebarFullscreen, onOpenQueue = onOpenQueue)
@@ -337,16 +346,21 @@ fun FullPlayerSourceBar(
             playContext = playContext,
             podcastRadioName = podcastRadioName,
             onPlaylistClick = onPlaylistClick,
-            // 左右各让出一点内边距：播放来源文案不与两角的按钮贴边/压字
+            // 左右各让出一点内边距：播放来源文案不与两角的按钮贴边/压字；文案在整行高度内垂直居中
             modifier = Modifier
                 .weight(1f)
+                .align(Alignment.CenterVertically)
                 .padding(horizontal = MelodiaSpacing.sm)
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            // 固定为 40dp 命中高度并顶对齐，与左上角按钮同一视觉中心高度
+            modifier = Modifier.height(FullPlayerTopBarButtonSize)
+        ) {
             if (onFullscreenLyricsClick != null) {
                 MelodiaIconButton(
                     onClick = onFullscreenLyricsClick,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(FullPlayerTopBarButtonSize)
                 ) {
                     Icon(
                         MelodiaIcons.Fullscreen,

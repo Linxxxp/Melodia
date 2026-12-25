@@ -27,7 +27,6 @@ import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 @Composable
 fun PlayerDockPanel(
     currentTrack: NowPlaying?,
-    isPlaying: Boolean,
     currentPositionProvider: () -> Long,
     duration: Long,
     onTogglePlay: () -> Unit,
@@ -84,7 +83,6 @@ fun PlayerDockPanel(
         ) {
             FullPlayerScreen(
                 currentTrack = currentTrack,
-                isPlaying = isPlaying,
                 currentPositionProvider = currentPositionProvider,
                 duration = duration,
                 onTogglePlay = onTogglePlay,

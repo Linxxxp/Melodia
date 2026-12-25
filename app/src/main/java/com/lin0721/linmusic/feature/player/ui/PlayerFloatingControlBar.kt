@@ -44,6 +44,7 @@ import com.lin0721.linmusic.core.ui.icons.RepeatOne
 import com.lin0721.linmusic.core.ui.icons.Shuffle
 import com.lin0721.linmusic.core.ui.icons.SkipNext
 import com.lin0721.linmusic.core.ui.icons.SkipPrevious
+import com.lin0721.linmusic.core.ui.icons.Sparkle
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -223,6 +224,7 @@ internal fun PlayerFloatingControlBar(
                         Icon(
                             imageVector = when (playMode) {
                                 PlayMode.LIST_LOOP -> MelodiaIcons.Repeat
+                                PlayMode.INTELLIGENCE -> MelodiaIcons.Sparkle
                                 PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne
                                 PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
                             },

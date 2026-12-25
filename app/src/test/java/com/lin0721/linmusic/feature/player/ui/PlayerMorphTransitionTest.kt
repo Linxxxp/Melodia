@@ -226,21 +226,6 @@ class PlayerMorphTransitionTest {
     }
 
     @Test
-    fun `stable playback visual state ignores track switch gaps and debounces pause`() {
-        assertEquals(600L, StablePlayingPauseDebounceMs)
-        assertTrue(StablePlayingSwitchWindowMs >= StablePlayingPauseDebounceMs)
-        // 真实出声 / 播放意图（缓冲换源）/ 切歌窗口任一成立都按播放态展示，不触发暂停视觉
-        assertTrue(shouldTreatAsPlaying(isPlaying = true, playIntentActive = false, inTrackSwitchWindow = false))
-        assertTrue(shouldTreatAsPlaying(isPlaying = false, playIntentActive = true, inTrackSwitchWindow = false))
-        assertTrue(shouldTreatAsPlaying(isPlaying = false, playIntentActive = false, inTrackSwitchWindow = true))
-        // 只有窗口外且无意图、无真实播放才算暂停
-        assertFalse(shouldTreatAsPlaying(isPlaying = false, playIntentActive = false, inTrackSwitchWindow = false))
-        // 暂停视觉需稳定持续 >= 600ms 才成立
-        assertFalse(pauseVisualDebounceSatisfied(StablePlayingPauseDebounceMs - 1))
-        assertTrue(pauseVisualDebounceSatisfied(StablePlayingPauseDebounceMs))
-    }
-
-    @Test
     fun `same lyric line font and line gap converge monotonically from immersive to shelf`() {
         val shelfFont = 22f
         val immersiveFont = 44f

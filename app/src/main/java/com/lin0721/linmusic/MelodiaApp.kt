@@ -1379,7 +1379,6 @@ fun MelodiaApp() {
                 ) {
                     PlayerDockPanel(
                         currentTrack = currentTrack,
-                        isPlaying = isPlaying,
                         currentPositionProvider = currentPositionProvider,
                         duration = duration,
                         onTogglePlay = { viewModel.togglePlayPause() },

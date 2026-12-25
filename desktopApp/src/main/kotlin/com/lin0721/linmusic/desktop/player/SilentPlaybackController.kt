@@ -223,7 +223,7 @@ class SilentPlaybackController : DesktopPlaybackController {
         _playMode.value = when (_playMode.value) {
             PlayMode.LIST_LOOP -> PlayMode.SINGLE_LOOP
             PlayMode.SINGLE_LOOP -> PlayMode.SHUFFLE
-            PlayMode.SHUFFLE -> PlayMode.LIST_LOOP
+            PlayMode.SHUFFLE, PlayMode.INTELLIGENCE -> PlayMode.LIST_LOOP
         }
     }
 

@@ -48,6 +48,7 @@ data class PlayerBindingState(
 private val PlayMode.bindingKey: String
     get() = when (this) {
         PlayMode.LIST_LOOP -> "listLoop"
+        PlayMode.INTELLIGENCE -> "heartMode"
         PlayMode.SINGLE_LOOP -> "singleLoop"
         PlayMode.SHUFFLE -> "shuffle"
     }

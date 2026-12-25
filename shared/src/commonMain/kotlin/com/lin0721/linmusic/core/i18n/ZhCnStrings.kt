@@ -613,6 +613,7 @@ object ZhCnStrings : MelodiaStrings {
         override val notificationDislike = "不喜欢"
         override val notificationPlayMode = "播放模式"
         override val notificationModeListLoop = "列表循环"
+        override val notificationModeIntelligence = "心动模式"
         override val notificationModeSingleLoop = "单曲循环"
         override val notificationModeShuffle = "随机播放"
         override val notificationDesktopLrc = "悬浮歌词开关"

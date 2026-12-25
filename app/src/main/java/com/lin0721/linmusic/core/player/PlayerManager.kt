@@ -156,6 +156,11 @@ class PlayerManager(
     private val _playWhenReady = MutableStateFlow(false)
     override val playWhenReady: StateFlow<Boolean> = _playWhenReady.asStateFlow()
 
+    // 播放终态：自然播完无可续播 / 播放出错，显式记录，避免 playWhenReady 仍为 true 时被当成播放中或用户暂停
+    private val _playbackTerminalState = MutableStateFlow(PlaybackTerminalState.NONE)
+    override val playbackTerminalState: StateFlow<PlaybackTerminalState> =
+        _playbackTerminalState.asStateFlow()
+
     // 播放器真实已加载的曲目，内部逻辑一律读它；对外的 currentTrack 在有待播曲目时优先显示待播曲目
     private val _currentTrack = MutableStateFlow<MediaItem?>(null)
     private val pendingTrack = PendingTrackState<MediaItem> { it.mediaId }
@@ -505,11 +510,19 @@ class PlayerManager(
         controllerHolder.onDisconnected = ::onControllerDisconnected
 
         scope.launch {
-            playbackPreferences.intelligencePreferred.collect { _intelligencePreferred.value = it }
-        }
-
-        scope.launch {
-            playbackQueue.setPlayMode(stateStore.loadPlayMode())
+            val savedMode = stateStore.loadPlayMode()
+            // 旧版本独立心动偏好迁移为四态里的 INTELLIGENCE，保证只有一个模式状态
+            val savedPreferred = runCatching { playbackPreferences.intelligencePreferred.first() }
+                .getOrDefault(false)
+            val effectiveMode = if (savedPreferred && savedMode == PlayMode.LIST_LOOP) {
+                PlayMode.INTELLIGENCE
+            } else {
+                savedMode
+            }
+            playbackQueue.setPlayMode(effectiveMode)
+            _intelligencePreferred.value = effectiveMode.isHeartMode
+            if (effectiveMode != savedMode) stateStore.savePlayMode(effectiveMode)
+            controllerHolder.setRepeatMode(effectiveMode)
             // 恢复队列
             try {
                 val qs = stateStore.loadQueueState()
@@ -882,6 +895,7 @@ class PlayerManager(
         unplayableAudioHandledMediaId = null
 
         externalInterruptionResumeController.onExplicitUserPlay()
+        _playbackTerminalState.value = PlaybackTerminalState.NONE
         val mediaItem = item.toMediaItem(url, playContext)
         if (isDlnaCasting) {
             scope.launch {
@@ -1059,39 +1073,53 @@ class PlayerManager(
 
     override fun toggleShuffle() {
         if (personalFm.isPersonalFm) return
-        val currentItem = playbackQueue.currentItem()
-        when (playbackQueue.playMode.value) {
-            PlayMode.SHUFFLE -> applyMode(PlayMode.LIST_LOOP, currentItem)
-            else -> applyMode(PlayMode.SHUFFLE, currentItem)
-        }
+        applyMode(PlayModePolicy.toggleShuffleTarget(playbackQueue.playMode.value), playbackQueue.currentItem())
     }
 
     override fun toggleRepeat() {
         if (personalFm.isPersonalFm) return
-        val currentItem = playbackQueue.currentItem()
-        when (playbackQueue.playMode.value) {
-            PlayMode.LIST_LOOP -> applyMode(PlayMode.SINGLE_LOOP, currentItem)
-            PlayMode.SINGLE_LOOP -> applyMode(PlayMode.LIST_LOOP, currentItem)
-            PlayMode.SHUFFLE -> applyMode(PlayMode.SINGLE_LOOP, currentItem)
-        }
+        applyMode(PlayModePolicy.toggleRepeatTarget(playbackQueue.playMode.value), playbackQueue.currentItem())
     }
 
+    // 播放顺序四态循环：顺序 → 心动 → 随机 → 单曲 → 顺序
     override fun rotatePlayMode() {
         if (personalFm.isPersonalFm) return
-        val currentItem = playbackQueue.currentItem()
-        val nextMode = when (playbackQueue.playMode.value) {
-            PlayMode.LIST_LOOP -> PlayMode.SHUFFLE
-            PlayMode.SHUFFLE -> PlayMode.SINGLE_LOOP
-            PlayMode.SINGLE_LOOP -> PlayMode.LIST_LOOP
-        }
-        applyMode(nextMode, currentItem)
+        val nextMode = PlayModePolicy.next(playbackQueue.playMode.value)
+        applyMode(nextMode, playbackQueue.currentItem())
     }
 
     private fun applyMode(newMode: PlayMode, currentItem: QueueItem?) {
-        playbackQueue.applyMode(newMode, currentItem)
+        // 进入心动走统一入口（校验账号/平台并拉取心动推荐），独立按钮与四态循环共用
+        if (newMode == PlayMode.INTELLIGENCE) {
+            enterIntelligenceMode()
+            return
+        }
+        val oldMode = playbackQueue.playMode.value
+        val leavingHeart = oldMode == PlayMode.INTELLIGENCE ||
+            playbackQueue.playContext.value == CONTEXT_INTELLIGENCE
+        if (leavingHeart) {
+            setIntelligencePreferred(false)
+            if (playbackQueue.playContext.value == CONTEXT_INTELLIGENCE) {
+                playbackQueue.exitSpecialContext()
+            }
+        }
+        val item = if (leavingHeart) playbackQueue.currentItem() else currentItem
+        playbackQueue.applyMode(newMode, item)
         controllerHolder.setRepeatMode(newMode)
         stateStore.savePlayMode(newMode)
         saveQueueState()
+    }
+
+    // 心动模式激活态直接镜像到播放顺序模式，UI/通知/循环全部消费同一个 playMode 状态
+    private fun setHeartModeState(active: Boolean) {
+        val newMode = if (active) PlayMode.INTELLIGENCE else PlayMode.LIST_LOOP
+        if (playbackQueue.playMode.value != newMode) {
+            playbackQueue.setPlayMode(newMode)
+            controllerHolder.setRepeatMode(newMode)
+            stateStore.savePlayMode(newMode)
+        }
+        _intelligencePreferred.value = active
+        scope.launch { playbackPreferences.saveIntelligencePreferred(active) }
     }
 
     override fun pause() {
@@ -1106,6 +1134,7 @@ class PlayerManager(
         }
         flushCurrentPodcastProgress(markFinished = false)
         _playWhenReady.value = false
+        _playbackTerminalState.value = PlaybackTerminalState.NONE
         externalInterruptionResumeController.onExplicitUserPause()
         val dlna = activeDlnaSession()
         if (dlna != null) {
@@ -1119,6 +1148,7 @@ class PlayerManager(
     override fun resume() {
         startupAutoPlayGate.markHandled()
         _playWhenReady.value = true
+        _playbackTerminalState.value = PlaybackTerminalState.NONE
         externalInterruptionResumeController.onExplicitUserPlay()
         val dlna = activeDlnaSession()
         if (dlna != null) {
@@ -1226,6 +1256,7 @@ class PlayerManager(
 
         if (currentTrackItem != null) {
             _isPlaying.value = false
+            _playbackTerminalState.value = PlaybackTerminalState.NONE
             progress.setPosition(0L)
 
             controllerHolder.pauseAndRewind()
@@ -1310,6 +1341,7 @@ class PlayerManager(
         setCurrentTrack(null)
         _isPlaying.value = false
         _playWhenReady.value = false
+        _playbackTerminalState.value = PlaybackTerminalState.NONE
         progress.setPosition(0L)
         progress.setDuration(0L)
         controllerHolder.stopAndClear()
@@ -1377,6 +1409,7 @@ class PlayerManager(
         lastRendererErrorMime = null
         unplayableAudioHandledMediaId = null
         pendingStartPosition = startPosition
+        _playbackTerminalState.value = PlaybackTerminalState.NONE
 
         val fromIndex = playbackQueue.currentIndex.value
         if (playWhenReady) {
@@ -2137,7 +2170,10 @@ class PlayerManager(
 
     // 歌曲自然播完时自动切下一首，优先使用预取缓存实现无缝衔接
     private fun playNextOnEnded() {
-        if (playbackQueue.isEmpty) return
+        if (playbackQueue.isEmpty) {
+            _playbackTerminalState.value = PlaybackTerminalState.ENDED
+            return
+        }
         flushCurrentPodcastProgress(markFinished = true)
         consecutiveErrors = 0
         val nextIndex = playbackQueue.nextIndex()
@@ -2596,6 +2632,10 @@ class PlayerManager(
 
     // 关闭心动模式并还原进入前备份的队列数据
     override fun disableIntelligence() {
+        if (playbackQueue.playMode.value == PlayMode.INTELLIGENCE) {
+            applyMode(PlayMode.LIST_LOOP, playbackQueue.currentItem())
+            return
+        }
         setIntelligencePreferred(false)
         if (playbackQueue.playContext.value != CONTEXT_INTELLIGENCE) return
         playbackQueue.exitSpecialContext()
@@ -2607,13 +2647,19 @@ class PlayerManager(
         scope.launch { playbackPreferences.saveIntelligencePreferred(enabled) }
     }
 
+    // 独立心动按钮：与四态循环共用同一个 playMode 状态
     override fun toggleIntelligence() {
-        // 旧版本遗留的心动队列没有偏好记录，同样视为开启
-        if (_intelligencePreferred.value || playbackQueue.playContext.value == CONTEXT_INTELLIGENCE) {
-            setIntelligencePreferred(false)
-            disableIntelligence()
-            return
+        val target = PlayModePolicy.toggleHeartTarget(playbackQueue.playMode.value)
+        if (target != PlayMode.INTELLIGENCE || playbackQueue.playContext.value == CONTEXT_INTELLIGENCE) {
+            applyMode(PlayMode.LIST_LOOP, playbackQueue.currentItem())
+        } else {
+            enterIntelligenceMode()
         }
+    }
+
+    // 进入心动模式的唯一入口：复用原有校验/拉取心推/替换队列逻辑，进入后把模式切为 INTELLIGENCE
+    private fun enterIntelligenceMode() {
+        if (playbackQueue.playMode.value == PlayMode.INTELLIGENCE) return
         val seq = ++intelligenceRequestSeq
         scope.launch {
             val isLoggedIn = userPreferences?.userProfile?.first()?.uid != null
@@ -2631,6 +2677,7 @@ class PlayerManager(
                 return@launch
             }
             setIntelligencePreferred(true)
+            setHeartModeState(true)
             val source = playbackQueue.playSource.value
             // 手动开启不限歌单，以当前歌为种子立即进入；playlistId 传 0 由仓库取红心歌单
             if (currentItem != null) {
@@ -2704,6 +2751,7 @@ class PlayerManager(
         if (isDlnaCasting) return
         if (playWhenReady) pausedForPendingPlay = false else if (pausedForPendingPlay) return
         _playWhenReady.value = playWhenReady
+        if (playWhenReady) _playbackTerminalState.value = PlaybackTerminalState.NONE
     }
 
     // 状态切换前后各采样一次：切换前结算旧状态进度，切换后确立新状态时钟基准
@@ -2718,6 +2766,7 @@ class PlayerManager(
         updatePlaybackStateAndSyncClock(isPlaying)
         if (isPlaying) {
             consecutiveErrors = 0
+            _playbackTerminalState.value = PlaybackTerminalState.NONE
             streamErrorRecoverySongId = null
             trackLastPauseElapsedMs?.let { trackPausedAccumMs += SystemClock.elapsedRealtime() - it }
             trackLastPauseElapsedMs = null
@@ -2830,6 +2879,7 @@ class PlayerManager(
 
     // 组件未装且格式可由 ffmpeg 解时暂停并弹窗引导下载，其余提示后跳下一首
     private fun handleDecodeFailure(errorCode: Int, failedMime: String?, currentMediaId: String?) {
+        _playbackTerminalState.value = PlaybackTerminalState.ERROR
         when (val action = classifyPlaybackErrorForFfmpeg(errorCode, failedMime, ffmpegComponentManager.isInstalled)) {
             is PlaybackErrorAction.PromptFfmpegInstall -> {
                 AppLogger.i(TAG, "检测到可由 ffmpeg 解码的格式，提示安装组件 mime=${action.mimeType}")

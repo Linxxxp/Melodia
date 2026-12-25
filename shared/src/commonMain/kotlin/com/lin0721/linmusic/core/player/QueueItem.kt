@@ -14,7 +14,39 @@ import com.lin0721.linmusic.core.source.MusicPlatform
 import kotlinx.serialization.Serializable
 import kotlin.math.absoluteValue
 
-enum class PlayMode { LIST_LOOP, SINGLE_LOOP, SHUFFLE }
+// 播放顺序四态：顺序 → 心动 → 随机 → 单曲 → 顺序
+enum class PlayMode {
+    LIST_LOOP,
+    INTELLIGENCE,
+    SHUFFLE,
+    SINGLE_LOOP;
+
+    fun next(): PlayMode = when (this) {
+        LIST_LOOP -> INTELLIGENCE
+        INTELLIGENCE -> SHUFFLE
+        SHUFFLE -> SINGLE_LOOP
+        SINGLE_LOOP -> LIST_LOOP
+    }
+
+    val isHeartMode: Boolean get() = this == INTELLIGENCE
+}
+
+// 播放顺序四态的统一状态策略：四态循环、独立心动按钮、随机/单曲快捷键都从这里取目标状态，
+// 保证所有入口同步到同一个 PlayMode
+object PlayModePolicy {
+    fun next(mode: PlayMode): PlayMode = mode.next()
+
+    fun heartActive(mode: PlayMode): Boolean = mode.isHeartMode
+
+    fun toggleHeartTarget(mode: PlayMode): PlayMode =
+        if (mode.isHeartMode) PlayMode.LIST_LOOP else PlayMode.INTELLIGENCE
+
+    fun toggleShuffleTarget(mode: PlayMode): PlayMode =
+        if (mode == PlayMode.SHUFFLE) PlayMode.LIST_LOOP else PlayMode.SHUFFLE
+
+    fun toggleRepeatTarget(mode: PlayMode): PlayMode =
+        if (mode == PlayMode.SINGLE_LOOP) PlayMode.LIST_LOOP else PlayMode.SINGLE_LOOP
+}
 
 @Serializable
 data class KugouQueueArtist(val id: String, val name: String)

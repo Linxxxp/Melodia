@@ -904,9 +904,9 @@ private class MiniPluginState(
 ) {
     fun seekTo(positionMs: Long) = viewModel.seekToTime(positionMs)
 
-    // 列表循环 → 单曲循环 → 随机 → 列表循环
+    // 四态循环：顺序 → 心动 → 随机 → 单曲 → 顺序
     fun cyclePlayMode() {
-        if (binding.playMode == PlayMode.LIST_LOOP) viewModel.playerManager.toggleRepeat() else viewModel.playerManager.toggleShuffle()
+        viewModel.playerManager.rotatePlayMode()
     }
 }
 

@@ -1021,6 +1021,7 @@ class MelodiaPlaybackService : MediaSessionService() {
         val system = AppI18n.current.system
         return when (currentPlayMode) {
             PlayMode.LIST_LOOP -> R.drawable.ic_repeat to system.notificationModeListLoop
+            PlayMode.INTELLIGENCE -> R.drawable.ic_heart_mode_filled to system.notificationModeIntelligence
             PlayMode.SINGLE_LOOP -> R.drawable.ic_repeat_one to system.notificationModeSingleLoop
             PlayMode.SHUFFLE -> R.drawable.ic_shuffle to system.notificationModeShuffle
         }
@@ -1086,7 +1087,7 @@ class MelodiaPlaybackService : MediaSessionService() {
                 .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD_15, Bundle()))
                 .setDisplayName(system.notificationSeekForward)
             NotificationButton.HEART_MODE -> {
-                val active = routingPlaybackController.intelligencePreferred.value
+                val active = currentPlayMode.isHeartMode
                 CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                     .setCustomIconResId(if (active) R.drawable.ic_heart_mode_filled else R.drawable.ic_heart_mode)
                     .setSessionCommand(SessionCommand(ACTION_TOGGLE_HEART_MODE, Bundle()))
@@ -1535,7 +1536,7 @@ class MelodiaPlaybackService : MediaSessionService() {
                         Bundle.EMPTY
                     )
                     NotificationButton.HEART_MODE -> {
-                        val active = routingPlaybackController.intelligencePreferred.value
+                        val active = currentPlayMode.isHeartMode
                         actionFactory.createCustomAction(
                             session,
                             IconCompat.createWithResource(
