@@ -41,8 +41,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // CI 打 tag 发布时通过 -PreleaseVersionCode/-PreleaseVersionName 覆盖，本地构建保持默认值
-        versionCode = (project.findProperty("releaseVersionCode") as String?)?.toIntOrNull() ?: 3000000
-        versionName = (project.findProperty("releaseVersionName") as String?) ?: "3.0.0"
+        versionCode = (project.findProperty("releaseVersionCode") as String?)?.toIntOrNull() ?: 3000001
+        versionName = (project.findProperty("releaseVersionName") as String?) ?: "3.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

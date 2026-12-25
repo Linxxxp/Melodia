@@ -976,9 +976,11 @@ fun MelodiaApp() {
     )
 
     val fullscreenBackSession = remember { object { var state = PanelBackSession.Undecided } }
-    // 全屏态下返回键先收回侧栏；注册在上面的通用返回处理之后，优先级更高
+    // 全屏态下返回键先收回侧栏；注册在上面的通用返回处理之后，优先级更高。
+    // 全屏沉浸/歌词全屏时由 FullPlayerScreen 自己处理返回（收起沉浸留在全屏层），
+    // 这里必须停用，否则会把 isPanelFullscreen 写回 false 导致跨层掉进侧边普通页
     MelodiaBackHandler(
-        enabled = isPanelFullscreen,
+        enabled = isPanelFullscreen && !panelLyricsFullScreen && !panelPresentation.queuePageOpen,
         onProgress = { event ->
             if (fullscreenBackSession.state == PanelBackSession.Undecided) {
                 if (isPanelFullscreen && !panelLyricsFullScreen) {
@@ -1010,7 +1012,7 @@ fun MelodiaApp() {
     val riseBackSession = remember { object { var state = PanelBackSession.Undecided } }
     // 侧栏未钉住时返回直接收起面板（含全屏态）；侧边栏等全局浮层先处理
     MelodiaBackHandler(
-        enabled = isPanelVisible && !sidePlayerPinned && !sidebar.isOpen,
+        enabled = isPanelVisible && !sidePlayerPinned && !sidebar.isOpen && !panelPresentation.queuePageOpen,
         onProgress = { event ->
             val canHandle = isPanelVisible && !sidePlayerPinned && !sidebar.isOpen
             if (riseBackSession.state == PanelBackSession.Undecided) {

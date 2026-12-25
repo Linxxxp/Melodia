@@ -100,10 +100,12 @@ fun CoverBlurBackdrop(
                 if (softBlur) scaledToEdge(bitmap, SOFT_BLUR_EDGE) else bitmap
             }?.asImageBitmap()
         }
-        if (next == null && shown == null) return@LaunchedEffect
-        outgoing = shown
-        shown = next?.let(::CoverFrame)
+        // 加载失败/空白时保留上一张底图，不把旧帧淡出成黑底
+        if (next == null) return@LaunchedEffect
+        // 先复位进度再换上新帧与旧帧，保证首帧旧帧 alpha=1、新帧 alpha=0，绝不先露出新帧或黑底
         progress.snapTo(0f)
+        outgoing = shown
+        shown = CoverFrame(next)
         progress.animateTo(1f, motion.tween(CROSSFADE_MS))
         outgoing = null
     }
@@ -376,15 +378,22 @@ fun FlowCoverBackdrop(
     val targetColors = remember(baseColor, paletteColors) {
         resolveFlowPalette(baseColor, paletteColors)
     }
-    var shownColors by remember { mutableStateOf(targetColors) }
-    var outgoingColors by remember { mutableStateOf<List<Color>?>(null) }
-    var crossfadeStart by remember { mutableLongStateOf(0L) }
+    // 始终保留「当前底图层 from + 目标色层 to」两份完整色板：
+    // 切歌时从不替换/清空 from，先画 from 不透明铺满，再把 to 按进度叠上去；
+    // 目标色中途再次变化（如调色板异步取色完成）时冻结当前混合结果作为新的 from，绝不丢层闪黑
+    var fromColors by remember { mutableStateOf(targetColors) }
+    var toColors by remember { mutableStateOf(targetColors) }
+    var crossfadeStart by remember { mutableLongStateOf(phaseMs.longValue) }
     LaunchedEffect(targetColors) {
-        if (targetColors != shownColors) {
-            outgoingColors = shownColors
-            shownColors = targetColors
-            crossfadeStart = phaseMs.longValue
+        if (targetColors == toColors) return@LaunchedEffect
+        val currentProgress = if (!motion.enabled || !animate) {
+            1f
+        } else {
+            FlowBackdropMotion.crossfadeProgress(crossfadeStart, phaseMs.longValue)
         }
+        fromColors = blendFlowColors(fromColors, toColors, currentProgress)
+        toColors = targetColors
+        crossfadeStart = phaseMs.longValue
     }
     // 暂停/不可见就退出循环：相位原地冻结，恢复播放后从当前相位续跑
     LaunchedEffect(animate) {
@@ -399,7 +408,6 @@ fun FlowCoverBackdrop(
         }
     }
 
-    val outgoing = outgoingColors
     Box(modifier) {
         Canvas(Modifier.matchParentSize()) {
             val widthPx = size.width.roundToInt().coerceAtLeast(1)
@@ -411,8 +419,8 @@ fun FlowCoverBackdrop(
             drawFlowBackdrop(
                 widthPx = widthPx,
                 heightPx = heightPx,
-                currentColors = shownColors,
-                outgoingColors = if (crossfade < 1f) outgoing else null,
+                fromColors = fromColors,
+                toColors = toColors,
                 phaseMs = phaseMs.longValue,
                 crossfade = crossfade
             )
@@ -474,12 +482,30 @@ private fun Color.flowSaturation(): Float {
     return if (max <= 0.0001f) 0f else (max - min) / max
 }
 
+// 两套色板按进度逐槽混合（纯函数，便于单测断言切歌过渡不产生空色层）
+internal fun blendFlowColors(
+    fromColors: List<Color>,
+    toColors: List<Color>,
+    fraction: Float
+): List<Color> {
+    val f = fraction.coerceIn(0f, 1f)
+    val fallbackFrom = fromColors.firstOrNull() ?: Color.Black
+    val fallbackTo = toColors.firstOrNull() ?: fallbackFrom
+    return List(3) { index ->
+        lerp(
+            fromColors.getOrElse(index) { fallbackFrom },
+            toColors.getOrElse(index) { fallbackTo },
+            f
+        )
+    }
+}
+
 // 渐变底 + 三枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大
 private fun DrawScope.drawFlowBackdrop(
     widthPx: Int,
     heightPx: Int,
-    currentColors: List<Color>,
-    outgoingColors: List<Color>?,
+    fromColors: List<Color>,
+    toColors: List<Color>,
     phaseMs: Long,
     crossfade: Float
 ) {
@@ -538,23 +564,21 @@ private fun DrawScope.drawFlowBackdrop(
         )
     }
 
-    // 交叉淡入期间旧调色板铺底、新调色板按进度逐色叠加：既不闪黑也不会瞬间跳色
-    val outgoing = outgoingColors
-    val blended = if (outgoing != null) {
-        List(3) { index ->
-            lerp(
-                outgoing.getOrElse(index) { outgoing[0] },
-                currentColors.getOrElse(index) { currentColors[0] },
-                crossfade
-            )
-        }
+    // 交叉淡入期间旧色层 from 始终不透明铺底、新色层 to 按进度叠加：
+    // 任意中间帧底图都可见，不会出现空/黑帧；完成后再退回单层绘制避免常态双倍填充
+    val progress = crossfade.coerceIn(0f, 1f)
+    val blending = progress < 0.9999f && fromColors != toColors
+    val blended = if (blending) {
+        blendFlowColors(fromColors, toColors, progress)
     } else {
-        currentColors
+        toColors
     }
-    if (outgoing != null) {
-        drawBase(outgoing, 1f)
+    if (blending) {
+        drawBase(fromColors, 1f)
+        drawBase(toColors, progress)
+    } else {
+        drawBase(toColors, 1f)
     }
-    drawBase(blended, if (outgoing != null) crossfade.coerceIn(0f, 1f) else 1f)
 
     val longEdge = maxOf(size.width, size.height)
     for (index in frame.spots.indices) {

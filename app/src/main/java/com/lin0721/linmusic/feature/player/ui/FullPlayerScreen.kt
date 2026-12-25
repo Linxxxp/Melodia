@@ -398,18 +398,15 @@ private fun FullPlayerScreenContent(
     val showImmersiveLyrics = layerState.immersiveLyricsMode
     val showQueuePage = layerState.queuePageOpen
     val isLyricsFullScreen = layerState.lyricsFullScreen
+    // 当前承载树是侧边停靠层还是全屏层：只用于形态退出语义，不改写宿主层标记
+    val sideDockedLayer = onToggleSidebarFullscreen != null && !isSidebarFullscreen
     val updateQueuePage: (Boolean) -> Unit = { open ->
         updateLayerState { current ->
-            current.copy(
-                queuePageOpen = open,
-                legacyLyricsFullScreen = if (open) current.legacyLyricsFullScreen else false
-            )
+            if (open) current.enterShelf() else current.exitQueuePage()
         }
     }
     val closeLyricsFullScreen: () -> Unit = {
-        updateLayerState { current ->
-            current.copy(queuePageOpen = false, legacyLyricsFullScreen = false)
-        }
+        updateLayerState { current -> current.exitImmersive(sideDockedLayer) }
     }
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
@@ -713,7 +710,9 @@ private fun FullPlayerScreenContent(
         }
     }
 
-    var colorPalette by remember(currentTrack.mediaId) {
+    // 切歌时先沿用上一首色板，等新色板命中缓存/异步取色完成后再交给 FlowCoverBackdrop 做两套色层交叉淡入；
+    // 不再按 mediaId 重置回 Fallback 深灰，避免新封面先出现、背景闪黑一下才渐入
+    var colorPalette by remember {
         mutableStateOf(
             PaletteMemoryCache.get(currentTrack.mediaId) ?: FallbackBackdropPalette
         )
@@ -759,6 +758,8 @@ private fun FullPlayerScreenContent(
             val palette = extractBackdropPaletteFromUrl(context, coverUrl)
             colorPalette = palette
             PaletteMemoryCache.put(currentTrack.mediaId, palette)
+        } else {
+            colorPalette = FallbackBackdropPalette
         }
     }
 
@@ -889,13 +890,13 @@ private fun FullPlayerScreenContent(
         val legacy = pluginLyricsLayout != null && !pluginLyricsLayout.hostContent
         updateLayerState { current ->
             if (legacy) {
-                current.copy(queuePageOpen = false, legacyLyricsFullScreen = true)
-            } else {
                 current.copy(
-                    queuePageOpen = true,
-                    queueMode = PlayerQueueMode.IMMERSIVE,
-                    legacyLyricsFullScreen = false
+                    queuePageOpen = false,
+                    queueMode = PlayerQueueMode.SHELF,
+                    legacyLyricsFullScreen = true
                 )
+            } else {
+                current.enterImmersive()
             }
         }
     }
@@ -1127,7 +1128,12 @@ private fun FullPlayerScreenContent(
     // 避免收起后状态栏/面板满屏/动效开关仍停留在沉浸态
     val exitImmersive: () -> Unit = {
         updateLayerState { current ->
-            current.copy(queuePageOpen = false, legacyLyricsFullScreen = false)
+            // 侧边沉浸退出回本层唱片架；全屏沉浸收起回同层普通播放页；侧边唱片架/普通页仍回播放页
+            if (current.queuePageOpen && current.queueMode == PlayerQueueMode.IMMERSIVE) {
+                current.exitImmersive(sideDockedLayer)
+            } else {
+                current.exitQueuePage()
+            }
         }
     }
     val queueTopBarVisible = queueControlsVisible
@@ -1903,20 +1909,13 @@ private fun FullPlayerScreenContent(
                     updateLayerState { current ->
                         current.copy(
                             queuePageOpen = false,
+                            queueMode = PlayerQueueMode.SHELF,
                             legacyLyricsFullScreen = targetLyrics
                         )
                     }
                 } else {
                     updateLayerState { current ->
-                        current.copy(
-                            queuePageOpen = true,
-                            queueMode = if (targetLyrics) {
-                                PlayerQueueMode.IMMERSIVE
-                            } else {
-                                PlayerQueueMode.SHELF
-                            },
-                            legacyLyricsFullScreen = false
-                        )
+                        if (targetLyrics) current.enterImmersive() else current.enterShelf()
                     }
                 }
             },
@@ -2325,6 +2324,15 @@ private fun FullPlayerQueueFormHost(
     val closeQueueForm = {
         onExitImmersive()
     }
+    // 全屏沉浸态下左上角「收起」优先收起沉浸回到同层全屏普通页，不直接跨层掉进侧边层；
+    // 回到全屏普通页后再次点击同一个按钮才执行全屏 ↔ 侧栏切换
+    val queueTopBarFullscreenToggle: (() -> Unit)? = onToggleSidebarFullscreen?.let { toggle ->
+        if (queueFormVisible && isSidebarFullscreen && lyricsMode) {
+            { onExitImmersive() }
+        } else {
+            toggle
+        }
+    }
     FullPlayerSharedTopBar(
         visible = if (queueFormVisible) {
             queueTopBarVisible
@@ -2336,10 +2344,10 @@ private fun FullPlayerQueueFormHost(
         onExitImmersive = closeQueueForm,
         // 全屏/退出全屏按钮在所有形态下都只切换宿主层的面板全屏状态：
         // 侧边↔全屏迁移必须由用户主动点击触发，且切换播放页/唱片架/沉浸不会改变层归属
-        onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        onToggleSidebarFullscreen = queueTopBarFullscreenToggle,
         isSidebarFullscreen = isSidebarFullscreen,
         isImmersiveFullscreen = isSidebarFullscreen,
-        onToggleImmersiveFullscreen = onToggleSidebarFullscreen ?: {},
+        onToggleImmersiveFullscreen = queueTopBarFullscreenToggle ?: {},
         onOpenQueuePage = onOpenQueuePage,
         modifier = modifier
     )

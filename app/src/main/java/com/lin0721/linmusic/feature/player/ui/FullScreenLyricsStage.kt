@@ -121,7 +121,10 @@ internal fun FullScreenLyricsStage(
     // 唱片架迷你歌词固定字号：不参与宽度/高度自适应，避免随歌词长短时大时小
     fixedMainFontSp: Float? = null,
     // 唱片架迷你歌词整句静态绘制，无需 60fps 逐字帧循环；仅沉浸态/过渡期开启
-    sweepFrameLoop: Boolean = true
+    sweepFrameLoop: Boolean = true,
+    // 队列页里点击进入沉浸由页面按文字排版矩形单独铺命中区，Stage 自身不挂点击，
+    // 避免全屏覆盖层的内部行拦截下层命中区（侧边停靠层曾因此完全进不了沉浸歌词）
+    lyricClickEnabled: Boolean = true
 ) {
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
@@ -338,7 +341,11 @@ internal fun FullScreenLyricsStage(
                                 // 折行宽度已在上方按 charsPerLine 固定，绘制模型不再二次按字号收窄
                                 maxCharsPerLine = 0,
                                 plainProvider = plainLineProvider,
-                                modifier = Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
+                                modifier = if (lyricClickEnabled) {
+                                    Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
+                                } else {
+                                    Modifier
+                                }
                             )
                             // 唱片架迷你歌词保持整句单行，不附带译/音译行，避免把迷你行挤出中心
                             val miniPlainOnly = plainLineProvider != null && wrapLines == 1
@@ -359,8 +366,13 @@ internal fun FullScreenLyricsStage(
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth()
-                                        .pressable(MelodiaPress.None) { onLyricClick(current) }
+                                    modifier = Modifier.fillMaxWidth().then(
+                                        if (lyricClickEnabled) {
+                                            Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                                 )
                             }
                         }
@@ -395,7 +407,13 @@ internal fun FullScreenLyricsStage(
                                         }
                                     }
                                 }
-                                .pressable(MelodiaPress.None) { onLyricClick(next) }
+                                .then(
+                                    if (lyricClickEnabled) {
+                                        Modifier.pressable(MelodiaPress.None) { onLyricClick(next) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         )
                     }
                 }

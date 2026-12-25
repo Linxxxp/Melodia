@@ -199,6 +199,34 @@ class FlowBackdropMotionTest {
     }
 
     @Test
+    fun `track change crossfade keeps both opaque color layers`() {
+        val old = listOf(
+            androidx.compose.ui.graphics.Color(0xFF884422),
+            androidx.compose.ui.graphics.Color(0xFF225588),
+            androidx.compose.ui.graphics.Color(0xFF448822)
+        )
+        val new = listOf(
+            androidx.compose.ui.graphics.Color(0xFF2266AA),
+            androidx.compose.ui.graphics.Color(0xFFAA3355),
+            androidx.compose.ui.graphics.Color(0xFF55AA88)
+        )
+        // 任何中间帧都保持三色槽完整、全不透明，不会出现空层/黑层
+        for (step in 0..20) {
+            val p = step / 20f
+            val blended = blendFlowColors(old, new, p)
+            assertEquals(3, blended.size)
+            assertTrue(blended.all { it.alpha == 1f })
+            assertEquals(old[0], blendFlowColors(old, new, 0f)[0])
+            assertEquals(new[0], blendFlowColors(old, new, 1f)[0])
+        }
+        // 两套色层交叉淡入的中间值既不等于旧色也不等于新色，且始终落在两者明度范围内
+        val mid = blendFlowColors(old, new, 0.5f)
+        assertNotEquals(old, mid)
+        assertNotEquals(new, mid)
+        assertTrue(mid.all { it.alpha == 1f && it.red > 0.1f && it.blue > 0.1f })
+    }
+
+    @Test
     fun `crossfade progress is bounded and monotonic`() {
         val start = 1_000L
         assertEquals(0f, FlowBackdropMotion.crossfadeProgress(start, start), 0f)
