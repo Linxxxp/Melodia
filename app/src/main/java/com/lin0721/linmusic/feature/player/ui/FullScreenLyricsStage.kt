@@ -148,9 +148,17 @@ internal fun FullScreenLyricsStage(
     ) {
         val currentText = lyrics.getOrNull(currentIndex)?.text?.ifBlank { "♪" } ?: ""
         // 沉浸态按可用宽度自然折行、字号自适应但不低于 30sp；唱片架迷你歌词固定字号
+        // 参与定字号的宽度必须是沉浸排版实际可用宽度：
+        // 传入 panelWidth（已扣左右安全边距的内容宽）时以它为准，避免形态过渡/平移期间随临时盒宽逐帧重算；
+        // 未传入时回落到当前盒宽并扣掉 horizontalPadding
+        val metricsVisibleWidth = if (panelWidth != null) {
+            panelWidth + horizontalPadding * 2
+        } else {
+            maxWidth
+        }
         val layoutMetrics = rememberLyricLayoutMetrics(
             text = currentText,
-            visibleWidth = maxWidth,
+            visibleWidth = metricsVisibleWidth,
             visibleHeight = maxHeight,
             horizontalPadding = horizontalPadding,
             density = density,
@@ -561,14 +569,23 @@ private fun SweepLyricLine(
                     val brightOverlay = ink.copy(alpha = ink.alpha * k)
                     val blockTop = (size.height - model.blockHeight) / 2f
 
-                    // 唱片架迷你歌词：整句单次绘制，无逐字流光/逐词强调/辉光/上浮
+                    // 唱片架迷你歌词：整句静态绘制，无逐字流光/逐词强调/辉光/上浮；
+                    // 折行后同样按行独立水平居中，与沉浸共用同一中心轴
                     if (plainness >= 0.999f) {
-                        val originX = (size.width - model.textWidth) / 2f
-                        drawText(
-                            textLayoutResult = model.fullLayout,
-                            color = brightInk,
-                            topLeft = Offset(originX, blockTop)
-                        )
+                        for (glyph in model.glyphs) {
+                            val glyphLayout = glyph.layout ?: continue
+                            val lineLeft = centeredLyricLineLeft(
+                                containerWidthPx = size.width,
+                                lineWidthPx = model.lineWidths[glyph.lineIndex]
+                            )
+                            drawGlyph(
+                                layout = glyphLayout,
+                                tx = lineLeft + glyph.x,
+                                ty = blockTop + glyph.y,
+                                scale = 1f,
+                                color = brightInk
+                            )
+                        }
                         return@drawBehind
                     }
 
@@ -586,7 +603,7 @@ private fun SweepLyricLine(
                     val fadeRight = center + halfFeather
                     val allSwept = !motionEnabled || fadeLeft >= model.flowWidth
                     val lineLeft = FloatArray(model.lineCount) {
-                        (size.width - model.lineWidths[it]) / 2f
+                        centeredLyricLineLeft(containerWidthPx = size.width, lineWidthPx = model.lineWidths[it])
                     }
                     val em = emPx
                     val pivotY = model.pivotY
@@ -819,8 +836,57 @@ private fun lyricScrollStiffness(intervalMs: Long): Float {
 
 internal data class LyricLayoutMetrics(
     val fontSizeSp: Float,
-    val wrapWidthPx: Float
+    val wrapWidthPx: Float,
+    val lineCount: Int = 1
 )
+
+// 折行歌词每行的水平左边：统一以容器中心轴居中（所有行共享同一 centerX）
+internal fun centeredLyricLineLeft(containerWidthPx: Float, lineWidthPx: Float): Float =
+    (containerWidthPx - lineWidthPx) / 2f
+
+internal data class LyricFitResult(
+    val fontSizeSp: Float,
+    val wrapWidthPx: Float,
+    val lineCount: Int
+)
+
+// 先测宽再定字号：用实测单行宽度判断整句能否在当前可用宽度单行放下；
+// 超宽时按实测比例逐步降低字号，直到单行放下或触到 minFontSp；
+// 只有触到下限仍超宽时才允许折行（返回实际行数）。
+internal fun fitImmersiveLyricSize(
+    text: String,
+    contentWidthPx: Float,
+    maxFontSp: Float,
+    minFontSp: Float = ImmersiveLyricMinFontSp,
+    maxLines: Int = 6,
+    measureSingleLineWidthPx: (text: String, fontSizeSp: Float) -> Float,
+    measureLineCount: (text: String, fontSizeSp: Float, widthPx: Float, maxLines: Int) -> Int
+): LyricFitResult {
+    val widthPx = contentWidthPx.coerceAtLeast(1f)
+    val minSp = minFontSp.coerceAtLeast(1f)
+    val scanText = text.ifBlank { "♪" }
+    var size = maxFontSp.coerceAtLeast(minSp)
+    var guard = 0
+    while (guard < 40) {
+        val singleLineWidth = measureSingleLineWidthPx(scanText, size).coerceAtLeast(0f)
+        if (singleLineWidth <= widthPx + 0.5f) {
+            return LyricFitResult(fontSizeSp = size, wrapWidthPx = widthPx, lineCount = 1)
+        }
+        if (size <= minSp + 0.01f) break
+        // 按实测宽度比例收缩到刚好放下的字号（与实测联动，不用经验系数）；并保证至少下降一小步避免死循环
+        val ratio = (widthPx / singleLineWidth.coerceAtLeast(0.01f)).coerceIn(0f, 0.999f)
+        val next = (size * ratio).coerceAtMost(size - 0.25f).coerceAtLeast(minSp)
+        size = next
+        guard++
+    }
+    val finalSize = size.coerceAtLeast(minSp)
+    val finalSingleWidth = measureSingleLineWidthPx(scanText, finalSize).coerceAtLeast(0f)
+    if (finalSingleWidth <= widthPx + 0.5f) {
+        return LyricFitResult(fontSizeSp = finalSize, wrapWidthPx = widthPx, lineCount = 1)
+    }
+    val lines = measureLineCount(scanText, finalSize, widthPx, maxLines.coerceAtLeast(1)).coerceAtLeast(1)
+    return LyricFitResult(fontSizeSp = finalSize, wrapWidthPx = widthPx, lineCount = lines)
+}
 
 @Composable
 private fun rememberLyricLayoutMetrics(
@@ -917,66 +983,58 @@ internal fun computeLyricLayoutMetrics(
         // 唱片架迷你歌词：字号固定，不随歌词长短/可用高度变化
         return LyricLayoutMetrics(fixedMainFontSp, contentWidthPx)
     }
-    val targetLineWidthPx = with(density) {
-        (contentWidth * LyricFitLineWidthFraction).toPx().coerceAtLeast(1f)
-    }
-    val scanText = text.ifBlank { "♪" }
     val lineLimit = maxLines.coerceAtLeast(1)
-    val refStyle = TextStyle(
-        fontSize = 100.sp,
-        fontWeight = FontWeight.Bold,
-        fontFamily = lyricsFont
-    )
-    // 字号基准只取固定长度的参考样本，用来估算常见句长的可读字号；实际换行不再按字数截断，
-    // 而是完全按可用内容宽度自然折行。
-    val refText = if (lineLimit > 1) scanText.take(NaturalWrapReferenceChars) else scanText
-    val refLayout = measurer.measure(
-        text = refText.ifBlank { "♪" },
-        style = refStyle,
-        overflow = TextOverflow.Clip,
-        softWrap = false,
-        maxLines = 1
-    )
-    val refWidthPx = refLayout.size.width.toFloat().coerceAtLeast(1f)
-    val fitSp = 100f * targetLineWidthPx / refWidthPx
+    val scanText = text.ifBlank { "♪" }
     val settingScale = (fontSizeSetting / 22f) * fontScale
     val widthCap = contentWidth.value * LyricShortLineMaxWidthFraction * settingScale
     val heightCap = visibleHeight.value * LyricShortLineMaxHeightFraction * settingScale
-    // 沉浸歌词可读性下限 15sp；唱片架迷你歌词走 fixedMainFontSp 固定字号
+    // 沉浸歌词可读性下限 20sp；唱片架迷你歌词走 fixedMainFontSp 固定字号
     val minFontSp = if (lineLimit > 1) maxOf(LyricMinFontSp, ImmersiveLyricMinFontSp) else LyricMinFontSp
-    val shortCapSp = minOf(widthCap, heightCap).coerceAtLeast(minFontSp)
-    var size = fitSp.coerceAtMost(shortCapSp).coerceAtLeast(minFontSp)
-    if (lineLimit <= 1) {
-        return LyricLayoutMetrics(size, contentWidthPx)
+    val maxFontSp = minOf(widthCap, heightCap).coerceAtLeast(minFontSp)
+    // 单行测宽：用真实 TextMeasurer（真实 density/字体，与最终绘制同一 TextStyle）测量整句、不换行不裁剪
+    val measureSingleLineWidthPx: (String, Float) -> Float = { probeText, fontSizeSp ->
+        measurer.measure(
+            text = probeText,
+            style = TextStyle(
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = lyricsFont
+            ),
+            overflow = TextOverflow.Clip,
+            softWrap = false,
+            maxLines = 1
+        ).size.width.toFloat().coerceAtLeast(1f)
     }
-    // 取消 10 个字位换行：折行宽度直接使用可用内容宽度，由文本自然折行
-    val wrapWidthPx = contentWidthPx.coerceAtLeast(1f)
-    val maxBlockHeightPx = with(density) { (visibleHeight * 0.92f).toPx() }
-    var guard = 0
-    while (guard < 20) {
-        val probeStyle = TextStyle(
-            fontSize = size.sp,
-            // 与实际绘制保持一致的行高，块高探测才不会低估
-            lineHeight = (size * 1.32f).sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = lyricsFont
-        )
-        val probe = measurer.measure(
-            text = scanText,
-            style = probeStyle,
+    // 折行行数探测：仅当缩到最小字号仍单行放不下时才调用
+    val measureLineCount: (String, Float, Float, Int) -> Int = { probeText, fontSizeSp, widthPx, lines ->
+        measurer.measure(
+            text = probeText,
+            style = TextStyle(
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp * 1.32f).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = lyricsFont
+            ),
             overflow = TextOverflow.Clip,
             softWrap = true,
-            maxLines = lineLimit,
-            constraints = Constraints(maxWidth = wrapWidthPx.toInt().coerceAtLeast(1))
-        )
-        val fits = !probe.hasVisualOverflow &&
-            probe.lineCount <= lineLimit &&
-            probe.size.height <= maxBlockHeightPx
-        if (fits || size <= minFontSp) break
-        size = (size * 0.92f).coerceAtLeast(minFontSp)
-        guard++
+            maxLines = lines,
+            constraints = Constraints(maxWidth = widthPx.toInt().coerceAtLeast(1))
+        ).lineCount
     }
-    return LyricLayoutMetrics(size.coerceAtLeast(minFontSp), wrapWidthPx)
+    val fit = fitImmersiveLyricSize(
+        text = scanText,
+        contentWidthPx = contentWidthPx,
+        maxFontSp = maxFontSp,
+        minFontSp = minFontSp,
+        maxLines = lineLimit,
+        measureSingleLineWidthPx = measureSingleLineWidthPx,
+        measureLineCount = measureLineCount
+    )
+    return LyricLayoutMetrics(
+        fontSizeSp = fit.fontSizeSp,
+        wrapWidthPx = fit.wrapWidthPx,
+        lineCount = fit.lineCount
+    )
 }
 
 // 只取字号的上层调用方（唱片架迷你歌词缩放基准）：与 Stage 共用同一套折行/缩字号逻辑
@@ -1035,17 +1093,14 @@ private const val SecondaryAlpha = 0.66f
 private const val LineInkEnterMs = 300
 private const val LineInkExitMs = 450
 private const val LineWrapperMs = 400
-// 动态字号：长句按实际测量文本收缩到「可见宽度约 2/3」的目标行宽为上限；
-// 短句再用可见宽高共同约束上限，避免一两个字被过度放大；当前句/下一句比例固定
-private const val LyricFitLineWidthFraction = 0.78f
+// 动态字号：短句用可见宽高共同约束字号上限，避免一两个字被过度放大；
+// 长句用真实整句单行测宽逐步缩小字号，只有缩到 20sp 仍放不下才折行；当前句/下一句比例固定
 private const val LyricShortLineMaxWidthFraction = 0.17f
 private const val LyricShortLineMaxHeightFraction = 0.105f
 private const val LyricMinFontSp = 12f
 
 // 全屏沉浸歌词最小字号
-internal const val ImmersiveLyricMinFontSp = 15f
-// 字号基准参考样本长度（仅用于估算字号上限，不限制实际每行字数/折行宽度）
-private const val NaturalWrapReferenceChars = 8
+internal const val ImmersiveLyricMinFontSp = 20f
 private const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L

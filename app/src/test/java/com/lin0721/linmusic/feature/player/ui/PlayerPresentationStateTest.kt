@@ -269,8 +269,8 @@ class PlayerPresentationStateTest {
             barWidth = barWidth
         )
         assertEquals(width / 4, clamped)
-        // 全屏沉浸歌词最小字号下限为 15sp
-        assertEquals(15f, ImmersiveLyricMinFontSp)
+        // 全屏沉浸歌词最小字号下限为 20sp
+        assertEquals(20f, ImmersiveLyricMinFontSp)
     }
 
     @Test

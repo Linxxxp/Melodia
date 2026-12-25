@@ -468,6 +468,12 @@ internal fun FullPlayerQueuePage(
                         val coverOutlineColor = MelodiaColors.Outline
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         val lyricsVisibleHeight = lyricsBoxHeight
+                        // 平移/层间过渡期间沿用稳定端点的测量宽度，避免每帧按中间宽度重算字号造成抖动；
+                        // 到位后再落成目标排版
+                        val dockSettled = dockT <= 0.001f || dockT >= 0.999f
+                        val stableImmersiveWidthState = remember { mutableStateOf(lyricsColumnWidth) }
+                        if (dockSettled) stableImmersiveWidthState.value = lyricsColumnWidth
+                        val lyricMeasureContentWidth = stableImmersiveWidthState.value
                         val morphRead: () -> Float = {
                             if (motion.enabled) morph.value else if (lyricsMode) 1f else 0f
                         }
@@ -482,20 +488,32 @@ internal fun FullPlayerQueuePage(
                         val currentFullText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: ""
                         // 共享 Stage 始终按沉浸排版参数计算字号；唱片架态由同一进度把字号/行距连续插值到 22sp，
                         // 两种形态共用同一个文本渲染节点与同一行距公式
-                        val bigMainFontSp = computeLyricMainFontSize(
-                            // 与 Stage 内部同一输入：Stage 拿到的 maxWidth 是未扣 horizontalPadding 的区域宽
-                            text = currentFullText,
-                            visibleWidth = lyricsColumnWidth + horizontalPadding * 2,
-                            visibleHeight = lyricsVisibleHeight,
-                            horizontalPadding = horizontalPadding,
-                            density = density,
-                            measurer = lyricMeasurer,
-                            lyricsFont = lyricsFont,
-                            fontSizeSetting = effectiveLyricTextSize,
-                            fontScale = fontScale,
-                            maxLines = 6,
-                            charsPerLine = 0
-                        )
+                        val bigMainFontSp = remember(
+                            currentFullText,
+                            lyricMeasureContentWidth,
+                            lyricsVisibleHeight,
+                            horizontalPadding,
+                            density,
+                            lyricMeasurer,
+                            lyricsFont,
+                            effectiveLyricTextSize,
+                            fontScale
+                        ) {
+                            computeLyricMainFontSize(
+                                // 与 Stage 内部同一输入：Stage 拿到的 maxWidth 是未扣 horizontalPadding 的区域宽
+                                text = currentFullText,
+                                visibleWidth = lyricMeasureContentWidth + horizontalPadding * 2,
+                                visibleHeight = lyricsVisibleHeight,
+                                horizontalPadding = horizontalPadding,
+                                density = density,
+                                measurer = lyricMeasurer,
+                                lyricsFont = lyricsFont,
+                                fontSizeSetting = effectiveLyricTextSize,
+                                fontScale = fontScale,
+                                maxLines = 6,
+                                charsPerLine = 0
+                            )
+                        }
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
                         val miniLyricLeft = MelodiaSpacing.xl
                         val miniLyricTop = QueueTopBarReserve + MelodiaSpacing.sm
@@ -527,7 +545,7 @@ internal fun FullPlayerQueuePage(
                             secondaryMode = fullScreenLyricSecondaryMode,
                             isPlaying = isPlaying,
                             horizontalPadding = horizontalPadding,
-                            panelWidth = lyricsColumnWidth,
+                            panelWidth = lyricMeasureContentWidth,
                             morphProgress = morphRead,
                             presenceProvider = { presence.value },
                             shelfFontSp = MiniLyricFontSize.value,
