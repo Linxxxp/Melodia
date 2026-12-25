@@ -120,6 +120,8 @@ internal fun FullScreenLyricsStage(
     charsPerLine: Int = 0,
     // 唱片架迷你歌词固定字号：不参与宽度/高度自适应，避免随歌词长短时大时小
     fixedMainFontSp: Float? = null,
+    // 下一句预览字号（已由调用方按 min(自身实测字号, 当前句字号) 与形态进度计算）
+    fixedNextFontSp: Float? = null,
     // 唱片架迷你歌词整句静态绘制，无需 60fps 逐字帧循环；仅沉浸态/过渡期开启
     sweepFrameLoop: Boolean = true,
     // 译/音译辅助行随形态进度显现：唱片架隐藏（行高与透明度同步为 0），沉浸完整显示。
@@ -171,7 +173,7 @@ internal fun FullScreenLyricsStage(
         // 行间距统一随字号等比（同一公式两种形态共用），过渡中随字号连续变化，不再有固定下限造成跳变
         val lineGap = lyricLineGapDp(mainFontSize, density)
         // 当前句与下一句 / 辅助行保持固定比例
-        val nextFontSize = mainFontSize * NextFontScale
+        val nextFontSize = fixedNextFontSp ?: (mainFontSize * NextFontScale)
         val secondaryFontSize = mainFontSize * SecondaryFontScale
         val mainStyle = remember(mainFontSize, lyricsFont) {
             TextStyle(
@@ -889,6 +891,16 @@ private fun lyricScrollStiffness(intervalMs: Long): Float {
     return springK / LineSwitchMass
 }
 
+// 下一句预览字号：不超过当前句实测字号；当前句缩小则跟随缩小，当前句变大也不会把下一句撑大
+internal fun resolvePreviewLyricFontSize(
+    currentFontSizeSp: Float,
+    nextOwnFontSizeSp: Float?
+): Float = if (nextOwnFontSizeSp == null) {
+    currentFontSizeSp
+} else {
+    minOf(currentFontSizeSp, nextOwnFontSizeSp)
+}
+
 // 动态省略号状态机：当前句为空白/间奏占位行、当前句缺失（前奏/尾奏）或整首无歌词时显示，
 // 有实际歌词正文时切回正常歌词绘制
 internal enum class LyricEllipsisState { Hidden, Dynamic }
@@ -1173,7 +1185,7 @@ private const val LyricMinFontSp = 12f
 
 // 全屏沉浸歌词最小字号
 internal const val ImmersiveLyricMinFontSp = 20f
-private const val NextFontScale = 0.72f
+internal const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L
 // 行间距与字号等比：16dp / 38sp ≈ 0.42，唱片架迷你歌词与沉浸大字共用同一公式，

@@ -1989,6 +1989,8 @@ private fun FullPlayerScreenContent(
             // 层归属唯一来源是宿主的真实面板全屏状态；沉浸不再维护会写回面板的独立全屏标志
             isImmersiveFullscreen = isSidebarFullscreen,
             onToggleImmersiveFullscreen = onToggleSidebarFullscreen ?: {},
+            isLiked = effectiveSongDetailState.isLiked,
+            onToggleLike = onCollectButtonClick,
             onClosePlayer = onClose,
             onExitImmersive = exitImmersive,
             onExitQueueForm = exitQueueForm,
@@ -2330,6 +2332,8 @@ private fun FullPlayerQueueFormHost(
     isSidebarFullscreen: Boolean,
     isImmersiveFullscreen: Boolean,
     onToggleImmersiveFullscreen: () -> Unit,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {},
     onClosePlayer: () -> Unit,
     onExitImmersive: () -> Unit,
     onExitQueueForm: () -> Unit,
@@ -2374,6 +2378,8 @@ private fun FullPlayerQueueFormHost(
         layerFullscreenProgress = layerFullscreenProgress,
         trackKey = trackKey,
         paletteTrackKey = paletteTrackKey,
+        isLiked = isLiked,
+        onToggleLike = onToggleLike,
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
         barVisible = queueControlsVisible,
         onBarVisibleChange = onQueueTopBarVisibleChange,
@@ -2474,6 +2480,8 @@ private fun FullPlayerQueueOverlay(
     layerFullscreenProgress: (() -> Float)? = null,
     trackKey: Any? = null,
     paletteTrackKey: Any? = null,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {},
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
@@ -2523,7 +2531,9 @@ private fun FullPlayerQueueOverlay(
         onTopBarVisibleChange = onTopBarVisibleChange,
         barVisible = barVisible,
         onBarVisibleChange = onBarVisibleChange,
-        visibilityResetKey = visibilityResetKey
+        visibilityResetKey = visibilityResetKey,
+        isLiked = isLiked,
+        onToggleLike = onToggleLike
     )
 }
 

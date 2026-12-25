@@ -192,10 +192,13 @@ internal fun FullPlayerQueuePage(
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
     // 从普通播放页切进唱片架/沉浸时递增，强制显示按钮并重置 5 秒静置计时
-    visibilityResetKey: Int = 0
+    visibilityResetKey: Int = 0,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {}
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
+    val queueCoverSwipeState = rememberCoverSwipeState(isLiked = isLiked, onToggleLike = onToggleLike)
     val lyricMeasurer = rememberTextMeasurer(cacheSize = 8)
     val lyricsFont = LocalMelodiaFonts.current.lyrics
     val settingsPreferences: SettingsPreferences = koinInject()
@@ -446,17 +449,27 @@ internal fun FullPlayerQueuePage(
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
                         // 统一元素位置插值：封面、歌词、控制栏全部读取同一份 dockT 与连续宽度度量，
                         // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为纯停靠几何
+                        val geometryCoverSize = lerpDp(dockCoverSize, fullCoverSize, dockT)
+                        val geometryCoverTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT)
+                        val geometryLyricsHeight = lerpDp(dockLyricsHeight, maxH, dockT)
+                        // 沉浸歌词块垂直中心对齐封面垂直中心（而非屏幕中心），侧边/全屏与横竖屏统一
+                        val geometryLyricsTop = alignedLyricsBoxTop(
+                            coverTargetTop = geometryCoverTop,
+                            coverSize = geometryCoverSize,
+                            lyricsBoxHeight = geometryLyricsHeight
+                        )
                         val geometry: QueueLayerGeometry = QueueLayerGeometry(
-                            coverSize = lerpDp(dockCoverSize, fullCoverSize, dockT),
+                            coverSize = geometryCoverSize,
                             coverTargetLeft = lerpDp((maxW - dockCoverSize) / 2, fullCoverLeft, dockT),
-                            coverTargetTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT),
-                            lyricsBoxTop = lerpDp(dockLyricsTop, 0.dp, dockT),
-                            lyricsBoxHeight = lerpDp(dockLyricsHeight, maxH, dockT),
+                            coverTargetTop = geometryCoverTop,
+                            lyricsBoxTop = geometryLyricsTop,
+                            lyricsBoxHeight = geometryLyricsHeight,
                             lyricsBoxStart = lerpDp(sidePadding, fullLyricsStart, dockT),
                             lyricsColumnWidth = lerpDp(dockLyricsWidth, fullLyricsWidth, dockT) -
                                 horizontalPadding * 2
                         )
                         val coverSize = geometry.coverSize
+                        val coverSwipeHeightPx = with(density) { coverSize.toPx() }
                         val coverTargetLeft = geometry.coverTargetLeft
                         val coverTargetTop = geometry.coverTargetTop
                         val lyricsBoxTop = geometry.lyricsBoxTop
@@ -486,10 +499,16 @@ internal fun FullPlayerQueuePage(
                             }
                         }
                         val currentFullText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: ""
+                        val nextFullText: String? = (
+                            if (currentLyricIndex < 0) fullLyrics.firstOrNull()
+                            else fullLyrics.getOrNull(currentLyricIndex + 1)
+                            )?.text?.ifBlank { "♪" }
                         // 共享 Stage 始终按沉浸排版参数计算字号；唱片架态由同一进度把字号/行距连续插值到 22sp，
-                        // 两种形态共用同一个文本渲染节点与同一行距公式
-                        val bigMainFontSp = remember(
+                        // 两种形态共用同一个文本渲染节点与同一行距公式。
+                        // 当前句与下一句各自按实测宽度提前算好自身字号，下一句预览取 min(自身, 当前句)。
+                        val bigFontSizes = remember(
                             currentFullText,
+                            nextFullText,
                             lyricMeasureContentWidth,
                             lyricsVisibleHeight,
                             horizontalPadding,
@@ -499,9 +518,9 @@ internal fun FullPlayerQueuePage(
                             effectiveLyricTextSize,
                             fontScale
                         ) {
-                            computeLyricMainFontSize(
+                            fun ownFontSize(text: String): Float = computeLyricMainFontSize(
                                 // 与 Stage 内部同一输入：Stage 拿到的 maxWidth 是未扣 horizontalPadding 的区域宽
-                                text = currentFullText,
+                                text = text,
                                 visibleWidth = lyricMeasureContentWidth + horizontalPadding * 2,
                                 visibleHeight = lyricsVisibleHeight,
                                 horizontalPadding = horizontalPadding,
@@ -513,7 +532,11 @@ internal fun FullPlayerQueuePage(
                                 maxLines = 6,
                                 charsPerLine = 0
                             )
+                            val currentOwn = ownFontSize(currentFullText)
+                            currentOwn to nextFullText?.let(::ownFontSize)
                         }
+                        val bigMainFontSp = bigFontSizes.first
+                        val bigNextFontSp = resolvePreviewLyricFontSize(bigMainFontSp, bigFontSizes.second)
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
                         val miniLyricLeft = MelodiaSpacing.xl
                         val miniLyricTop = QueueTopBarReserve + MelodiaSpacing.sm
@@ -550,6 +573,7 @@ internal fun FullPlayerQueuePage(
                             presenceProvider = { presence.value },
                             shelfFontSp = MiniLyricFontSize.value,
                             immersiveFontSp = bigMainFontSp,
+                            immersiveNextFontSp = bigNextFontSp,
                             miniLeft = miniLyricLeft,
                             miniTop = miniLyricTop,
                             miniWidth = miniLyricWidth,
@@ -624,6 +648,8 @@ internal fun FullPlayerQueuePage(
                                     centerCardAlphaProvider = {
                                         if (morph.value > 0.001f || presence.value < 0.999f) 0f else 1f
                                     },
+                                    isLiked = isLiked,
+                                    onToggleLike = onToggleLike,
                                     // 倒影/信息条随同一条形态进度淡出/淡入，不做额外动画通道
                                     centerRevealAlphaProvider = {
                                         if (presence.value < 0.999f) {
@@ -699,86 +725,107 @@ internal fun FullPlayerQueuePage(
                                 .then(
                                     if (lyricsMode) {
                                         // 沉浸态点封面切到唱片架
-                                        Modifier.pressable(MelodiaPress.None) { onToggleLyricsMode(false) }
+                                        Modifier
+                                            .pressable(MelodiaPress.None) { onToggleLyricsMode(false) }
+                                            .coverSwipeUpGesture(
+                                                state = queueCoverSwipeState,
+                                                coverHeightPx = { coverSwipeHeightPx },
+                                                enabled = { lyricsMode }
+                                            )
                                     } else {
                                         Modifier
                                     }
                                 )
                         ) {
-                            // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）
+                            // 黑胶固定在封面之下（直径 = 封面 × 0.85），默认居中完全被封面轮廓挡住，
+                            // 只由上滑进度驱动的几何位移自然露出/盖回，不用 alpha 或可见性开关
+                            CoverVinylLayer(
+                                coverSize = coverSize,
+                                frameProvider = { queueCoverSwipeState.frame(coverSwipeHeightPx) }
+                            )
+                            // 封面 + 倒影共用同一层拖拽位移，倒影始终跟随封面位移/缩放/回弹
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        val pres = presence.value.coerceIn(0f, 1f)
-                                        shadowElevation = PlayerColumnMetrics.CoverElevation.toPx() *
-                                            coverMorphShadowFactor(pres)
-                                        shape = coverShape
-                                        clip = true
-                                    }
-                                    .drawWithContent {
-                                        drawContent()
-                                        val pres = presence.value.coerceIn(0f, 1f)
-                                        val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
-                                        val borderAlpha = coverMorphBorderAlpha(pres)
-                                        if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
-                                            val half = borderWidthPx / 2f
-                                            val radiusPx = CoverFlowCorner.toPx()
-                                            drawRoundRect(
-                                                color = coverOutlineColor.copy(alpha = borderAlpha),
-                                                topLeft = Offset(half, half),
-                                                size = Size(
-                                                    (size.width - borderWidthPx).coerceAtLeast(0f),
-                                                    (size.height - borderWidthPx).coerceAtLeast(0f)
-                                                ),
-                                                cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                                style = Stroke(width = borderWidthPx)
-                                            )
-                                        }
+                                        translationY = -queueCoverSwipeState.frame(coverSwipeHeightPx).coverOffsetPx
                                     }
                             ) {
-                                AntiFlickerCoverImage(
-                                    url = coverUrl,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            // 倒影：与封面共用同一层 2D 变换，因此间距与缩放始终跟随封面；
-                            // 透明度 / 高度 / 渐变强度随同一过渡进度连续淡入淡出，不再等封面到位后闪现
-                            Box(
-                                modifier = Modifier
-                                    .offset(y = coverSize)
-                                    .fillMaxWidth()
-                                    .height(coverSize * CoverFlowReflectionRatio)
-                                    .graphicsLayer {
-                                        val metrics = flowReflectionMetrics(reflectionProgressProvider())
-                                        alpha = metrics.alpha
-                                        shape = coverShape
-                                        clip = true
-                                        compositingStrategy = CompositingStrategy.Offscreen
-                                    }
-                                    .drawWithContent {
-                                        val metrics = flowReflectionMetrics(reflectionProgressProvider())
-                                        if (metrics.alpha <= 0.001f || metrics.heightFactor <= 0.001f) {
-                                            return@drawWithContent
-                                        }
-                                        clipRect(
-                                            right = size.width,
-                                            bottom = size.height * metrics.heightFactor
-                                        ) {
-                                            this@drawWithContent.drawContent()
-                                            drawRect(
-                                                brush = coverFlowReflectionBrush(metrics.gradientStrength),
-                                                blendMode = BlendMode.DstIn
-                                            )
-                                        }
-                                    }
-                            ) {
-                                AntiFlickerCoverImage(
-                                    url = coverUrl,
+                                // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）
+                                Box(
                                     modifier = Modifier
-                                        .requiredSize(coverSize)
-                                        .graphicsLayer { scaleY = -1f }
-                                )
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val pres = presence.value.coerceIn(0f, 1f)
+                                            shadowElevation = PlayerColumnMetrics.CoverElevation.toPx() *
+                                                coverMorphShadowFactor(pres)
+                                            shape = coverShape
+                                            clip = true
+                                        }
+                                        .drawWithContent {
+                                            drawContent()
+                                            val pres = presence.value.coerceIn(0f, 1f)
+                                            val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
+                                            val borderAlpha = coverMorphBorderAlpha(pres)
+                                            if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
+                                                val half = borderWidthPx / 2f
+                                                val radiusPx = CoverFlowCorner.toPx()
+                                                drawRoundRect(
+                                                    color = coverOutlineColor.copy(alpha = borderAlpha),
+                                                    topLeft = Offset(half, half),
+                                                    size = Size(
+                                                        (size.width - borderWidthPx).coerceAtLeast(0f),
+                                                        (size.height - borderWidthPx).coerceAtLeast(0f)
+                                                    ),
+                                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                    style = Stroke(width = borderWidthPx)
+                                                )
+                                            }
+                                        }
+                                ) {
+                                    AntiFlickerCoverImage(
+                                        url = coverUrl,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                // 倒影：与封面共用同一层 2D 变换，因此间距与缩放始终跟随封面；
+                                // 透明度 / 高度 / 渐变强度随同一过渡进度连续淡入淡出，不再等封面到位后闪现
+                                Box(
+                                    modifier = Modifier
+                                        .offset(y = coverSize)
+                                        .fillMaxWidth()
+                                        .height(coverSize * CoverFlowReflectionRatio)
+                                        .graphicsLayer {
+                                            val metrics = flowReflectionMetrics(reflectionProgressProvider())
+                                            alpha = metrics.alpha
+                                            shape = coverShape
+                                            clip = true
+                                            compositingStrategy = CompositingStrategy.Offscreen
+                                        }
+                                        .drawWithContent {
+                                            val metrics = flowReflectionMetrics(reflectionProgressProvider())
+                                            if (metrics.alpha <= 0.001f || metrics.heightFactor <= 0.001f) {
+                                                return@drawWithContent
+                                            }
+                                            clipRect(
+                                                right = size.width,
+                                                bottom = size.height * metrics.heightFactor
+                                            ) {
+                                                this@drawWithContent.drawContent()
+                                                drawRect(
+                                                    brush = coverFlowReflectionBrush(metrics.gradientStrength),
+                                                    blendMode = BlendMode.DstIn
+                                                )
+                                            }
+                                        }
+                                ) {
+                                    AntiFlickerCoverImage(
+                                        url = coverUrl,
+                                        modifier = Modifier
+                                            .requiredSize(coverSize)
+                                            .graphicsLayer { scaleY = -1f }
+                                    )
+                                }
                             }
                         }
 
@@ -874,6 +921,7 @@ private fun QueueLyricsStageMorph(
     presenceProvider: () -> Float,
     shelfFontSp: Float,
     immersiveFontSp: Float,
+    immersiveNextFontSp: Float,
     miniLeft: Dp,
     miniTop: Dp,
     miniWidth: Dp,
@@ -889,6 +937,7 @@ private fun QueueLyricsStageMorph(
     val width = lerpDp(miniWidth, immersiveWidth, progress)
     val height = lerpDp(miniHeight, immersiveHeight, progress)
     val mainFontSp = lyricMorphFontSp(shelfFontSp, immersiveFontSp, progress)
+    val nextFontSp = lyricMorphFontSp(shelfFontSp * NextFontScale, immersiveNextFontSp, progress)
     FullScreenLyricsStage(
         lyrics = lyrics,
         currentIndex = currentIndex,
@@ -917,6 +966,7 @@ private fun QueueLyricsStageMorph(
         wrapLines = 6,
         charsPerLine = 0,
         fixedMainFontSp = mainFontSp,
+        fixedNextFontSp = nextFontSp,
         sweepFrameLoop = progress > 0.001f,
         // 译/音译辅助行随同一进度显现，唱片架态行高与透明度均为 0，不挤占迷你行位置
         secondaryReveal = progress,
@@ -991,6 +1041,13 @@ internal fun coverMorphShadowFactor(progress: Float): Float = 1f - progress.coer
 // 侧边 ↔ 全屏插值：只在 Dp 维度做线性插值，几何值全部来自同一组布局量
 private fun lerpDp(start: androidx.compose.ui.unit.Dp, stop: androidx.compose.ui.unit.Dp, fraction: Float): androidx.compose.ui.unit.Dp =
     start + (stop - start) * fraction.coerceIn(0f, 1f)
+
+// 沉浸歌词盒垂直中心对齐封面垂直中心（不是屏幕中心），侧边停靠/全屏共用同一公式
+internal fun alignedLyricsBoxTop(
+    coverTargetTop: Dp,
+    coverSize: Dp,
+    lyricsBoxHeight: Dp
+): Dp = coverTargetTop + coverSize / 2 - lyricsBoxHeight / 2
 
 // 底色柔化：往自身灰度方向混一点，降低饱和度但不改变明度
 private fun Color.desaturate(amount: Float): Color {    val luma = 0.299f * red + 0.587f * green + 0.114f * blue
