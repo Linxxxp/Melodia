@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
@@ -125,6 +126,9 @@ internal fun FullScreenLyricsStage(
     fixedMainFontSp: Float? = null,
     // 唱片架迷你歌词整句静态绘制，无需 60fps 逐字帧循环；仅沉浸态/过渡期开启
     sweepFrameLoop: Boolean = true,
+    // 译/音译辅助行随形态进度显现：唱片架隐藏（行高与透明度同步为 0），沉浸完整显示。
+    // 用连续参数缩放行高，避免在过渡起止点增减子节点导致行位置跳变
+    secondaryReveal: Float = 1f,
     // 队列页里点击进入沉浸由页面按文字排版矩形单独铺命中区，Stage 自身不挂点击，
     // 避免全屏覆盖层的内部行拦截下层命中区（侧边停靠层曾因此完全进不了沉浸歌词）
     lyricClickEnabled: Boolean = true
@@ -160,7 +164,7 @@ internal fun FullScreenLyricsStage(
         )
         val layoutWidthPx = layoutMetrics.wrapWidthPx
         val mainFontSize = layoutMetrics.fontSizeSp
-        // 行间距随字号等比，且不小于 16dp 下限：30sp 最小字号 + 多行折行时行高变大仍有足够间距
+        // 行间距统一随字号等比（同一公式两种形态共用），过渡中随字号连续变化，不再有固定下限造成跳变
         val lineGap = lyricLineGapDp(mainFontSize, density)
         // 当前句与下一句 / 辅助行保持固定比例
         val nextFontSize = mainFontSize * NextFontScale
@@ -190,7 +194,7 @@ internal fun FullScreenLyricsStage(
             )
         }
         val emPx = remember(mainFontSize, density) { with(density) { mainFontSize.sp.toPx() } }
-        val miniPlainOnly = plainLineProvider != null && wrapLines == 1
+        val secondaryRevealFraction = secondaryReveal.coerceIn(0f, 1f)
         val secondaryGapPx = with(density) { 6.dp.roundToPx() }
         val lineGapPx = with(density) { lineGap.roundToPx() }
         // 换句位移按「当前句 + 辅助行 + 行距 + 下一句」整块真实高度计算，
@@ -215,16 +219,17 @@ internal fun FullScreenLyricsStage(
                 } else {
                     0
                 }
-                if (cur != null && !miniPlainOnly) {
+                if (cur != null && secondaryRevealFraction > 0f) {
                     val secondary = secondaryText(cur, secondaryMode)
                     if (secondary != null) {
-                        h += secondaryGapPx + lyricBlockHeightPx(
+                        val secondaryHeight = secondaryGapPx + lyricBlockHeightPx(
                             text = secondary,
                             style = secondaryStyle,
                             layoutWidthPx = layoutWidthPx,
                             maxLines = 2,
                             measurer = measurer
                         )
+                        h += (secondaryHeight * secondaryRevealFraction).roundToInt().coerceAtLeast(0)
                     }
                 }
                 if (nxt != null) {
@@ -406,32 +411,45 @@ internal fun FullScreenLyricsStage(
                                     Modifier
                                 }
                             )
-                            // 唱片架迷你歌词保持整句单行，不附带译/音译行，避免把迷你行挤出中心
-                            val miniPlainOnly = plainLineProvider != null && wrapLines == 1
-                            val secondary = if (miniPlainOnly) null else secondaryText(current, secondaryMode)
+                            // 译/音译辅助行随形态进度连续显现（唱片架进度为 0 时不占行高也不显示）
+                            val secondary = secondaryText(current, secondaryMode)
                             if (secondary != null) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(6.dp * secondaryRevealFraction))
+                                val secondaryInk = secondaryColor(
+                                    isRoma = secondaryMode == "roma",
+                                    translationColor = translationColor,
+                                    romanizationColor = romanizationColor,
+                                    ink = ink
+                                )
                                 Text(
                                     text = secondary,
                                     fontSize = secondaryFontSize.sp,
                                     lineHeight = (secondaryFontSize * 1.35f).sp,
                                     fontFamily = lyricsFont,
-                                    color = secondaryColor(
-                                        isRoma = secondaryMode == "roma",
-                                        translationColor = translationColor,
-                                        romanizationColor = romanizationColor,
-                                        ink = ink
+                                    color = secondaryInk.copy(
+                                        alpha = secondaryInk.alpha * secondaryRevealFraction
                                     ),
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth().then(
-                                        if (lyricClickEnabled) {
-                                            Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
-                                        } else {
-                                            Modifier
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints)
+                                            val scaledHeight = (placeable.height * secondaryRevealFraction)
+                                                .roundToInt()
+                                                .coerceAtLeast(0)
+                                            layout(placeable.width, scaledHeight) {
+                                                placeable.placeRelative(0, 0)
+                                            }
                                         }
-                                    )
+                                        .then(
+                                            if (lyricClickEnabled) {
+                                                Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -1028,16 +1046,22 @@ private const val NaturalWrapReferenceChars = 8
 private const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L
-// 行间距与字号等比：16dp / 38sp ≈ 0.42，缩放成迷你歌词时行距也保持固定比例
+// 行间距与字号等比：16dp / 38sp ≈ 0.42，唱片架迷你歌词与沉浸大字共用同一公式，
+// 过渡中行距随插值字号按比例连续变化，不再有固定下限造成两端行距不一致
 private const val LineGapRatio = 0.42f
 
-// 最小行间距下限：30sp 最小字号 + 多行折行后行高变大时仍保持足够呼吸空间
-private val MinLyricLineGap = 16.dp
-
 internal fun lyricLineGapDp(mainFontSp: Float, density: Density): Dp =
-    with(density) {
-        maxOf(MinLyricLineGap, (mainFontSp * LineGapRatio).sp.toDp())
-    }
+    with(density) { (mainFontSp * LineGapRatio).sp.toDp() }
+
+// 同一句歌词在唱片架/沉浸两种形态间的字号插值：过渡只按同一进度切换排版参数，不切换文本渲染节点
+internal fun lyricMorphFontSp(
+    shelfFontSp: Float,
+    immersiveFontSp: Float,
+    morphProgress: Float
+): Float {
+    val p = morphProgress.coerceIn(0f, 1f)
+    return shelfFontSp + (immersiveFontSp - shelfFontSp) * p
+}
 
 // 新旧整块（当前句+副行+行距+下一句）共享同一行程，保证任意进度下两块只相邻不重叠
 internal fun lyricSwitchTravelPx(

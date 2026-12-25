@@ -116,10 +116,10 @@ class PlayerMorphTransitionTest {
 
     @Test
     fun `lyric switch frames never let old row cover the current row`() {
-        // 行距至少 16dp，且随字号增长；30sp 最小字号/多行折行下不会按旧字号算得过小
-        assertEquals(16f, lyricLineGapDp(22f, Density(1f)).value, 0.01f)
-        assertEquals(16f, lyricLineGapDp(30f, Density(1f)).value, 0.01f)
-        assertTrue(lyricLineGapDp(44f, Density(1f)).value > 16f)
+        // 行距与字号等比（同一公式，无固定下限）：22sp→9.24dp，30sp→12.6dp，字号越大行距越大
+        assertEquals(22f * 0.42f, lyricLineGapDp(22f, Density(1f)).value, 0.01f)
+        assertEquals(30f * 0.42f, lyricLineGapDp(30f, Density(1f)).value, 0.01f)
+        assertTrue(lyricLineGapDp(44f, Density(1f)).value > lyricLineGapDp(30f, Density(1f)).value)
 
         val heights = listOf(60, 120, 240, 360)
         for (oldH in heights) {
@@ -223,5 +223,50 @@ class PlayerMorphTransitionTest {
             previousDelta = delta
         }
         assertEquals(0f, previousDelta, 1e-5f)
+    }
+
+    @Test
+    fun `stable playback visual state ignores track switch gaps and debounces pause`() {
+        assertEquals(600L, StablePlayingPauseDebounceMs)
+        assertTrue(StablePlayingSwitchWindowMs >= StablePlayingPauseDebounceMs)
+        // 真实出声 / 播放意图（缓冲换源）/ 切歌窗口任一成立都按播放态展示，不触发暂停视觉
+        assertTrue(shouldTreatAsPlaying(isPlaying = true, playIntentActive = false, inTrackSwitchWindow = false))
+        assertTrue(shouldTreatAsPlaying(isPlaying = false, playIntentActive = true, inTrackSwitchWindow = false))
+        assertTrue(shouldTreatAsPlaying(isPlaying = false, playIntentActive = false, inTrackSwitchWindow = true))
+        // 只有窗口外且无意图、无真实播放才算暂停
+        assertFalse(shouldTreatAsPlaying(isPlaying = false, playIntentActive = false, inTrackSwitchWindow = false))
+        // 暂停视觉需稳定持续 >= 600ms 才成立
+        assertFalse(pauseVisualDebounceSatisfied(StablePlayingPauseDebounceMs - 1))
+        assertTrue(pauseVisualDebounceSatisfied(StablePlayingPauseDebounceMs))
+    }
+
+    @Test
+    fun `same lyric line font and line gap converge monotonically from immersive to shelf`() {
+        val shelfFont = 22f
+        val immersiveFont = 44f
+        val density = Density(1f)
+        val shelfGap = lyricLineGapDp(shelfFont, density).value
+        assertEquals(shelfFont * 0.42f, shelfGap, 0.001f)
+        // 同一公式：任意过渡帧的行距都等于插值字号 * 0.42（两种形态共用，不会到终点跳变）
+        for (step in 0..20) {
+            val font = lyricMorphFontSp(shelfFont, immersiveFont, step / 20f)
+            assertEquals(font * 0.42f, lyricLineGapDp(font, density).value, 0.001f)
+        }
+        // 沉浸(p=1) → 唱片架(p=0) 逐帧：字号/行距相对唱片架目标的差值单调收敛到 0
+        var previousFontDelta = Float.MAX_VALUE
+        var previousGapDelta = Float.MAX_VALUE
+        for (step in 20 downTo 0) {
+            val progress = step / 20f
+            val font = lyricMorphFontSp(shelfFont, immersiveFont, progress)
+            val gap = lyricLineGapDp(font, density).value
+            val fontDelta = kotlin.math.abs(font - shelfFont)
+            val gapDelta = kotlin.math.abs(gap - shelfGap)
+            assertTrue(fontDelta <= previousFontDelta + 1e-4f)
+            assertTrue(gapDelta <= previousGapDelta + 1e-4f)
+            previousFontDelta = fontDelta
+            previousGapDelta = gapDelta
+        }
+        assertEquals(0f, previousFontDelta, 1e-4f)
+        assertEquals(0f, previousGapDelta, 1e-4f)
     }
 }

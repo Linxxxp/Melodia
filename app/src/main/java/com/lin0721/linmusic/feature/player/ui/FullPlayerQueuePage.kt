@@ -80,6 +80,7 @@ import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -89,6 +90,7 @@ import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.ui.components.AntiFlickerCoverImage
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
@@ -130,11 +132,11 @@ private const val QueuePageIdleHideMs = QueueControlBarIdleHideMs
 // 宽度按实测文字左右各加 40dp，高度按整行 52dp（不铺满屏宽）
 private val MiniLyricClickToleranceX = 40.dp
 private val MiniLyricClickHeight = 52.dp
-// 唱片架迷你歌词字号：与共享 Stage 的缩放基准一致（沉浸大字按此值缩到迷你尺寸）
+// 唱片架迷你歌词字号：共享 Stage 按过渡进度从该值连续插值到沉浸自适应字号
 private val MiniLyricFontSize = 22.sp
 // 共享歌词元素垂直居中时当前句略高于盒子中心（下一句在下方），点击矩形同步上移同样的量：
-// 当前句行高 22sp*1.32、下一句 15.84sp*1.32、行间距 16dp，整体居中时当前句中心上移约 18dp
-private val MiniLyricClickTextCenterShift = 18.dp
+// 当前句行高 22sp*1.32、下一句 15.84sp*1.32、行距按同一等比公式 22sp*0.42，整体居中时当前句中心上移约 15dp
+private val MiniLyricClickTextCenterShift = 15.dp
 
 @Composable
 internal fun FullPlayerQueuePage(
@@ -245,11 +247,8 @@ internal fun FullPlayerQueuePage(
     }
     // 形态切换进度：0 = 唱片架，1 = 沉浸歌词。只由这里驱动，绘制期读取，不逐帧重组
     val morph = remember { Animatable(if (lyricsMode) 1f else 0f) }
-    var lyricsLayerComposed by remember { mutableStateOf(lyricsMode) }
     var queueLayerComposed by remember { mutableStateOf(!lyricsMode) }
     var initializedMode by remember { mutableStateOf(lyricsMode) }
-    // Stage 布局态：进入沉浸时立即切到沉浸排版；退回唱片架时保持到 morph 落回 0 再切回固定 22sp 单行
-    var stageImmersive by remember { mutableStateOf(lyricsMode) }
     // 侧边状态常显；全屏唱片架与全屏沉浸都遵循 5 秒静置隐藏（暂停时保持可见）
     val showFloatingBar = queueControlBarVisible(
         sideDocked = panelSideDocked,
@@ -265,10 +264,6 @@ internal fun FullPlayerQueuePage(
     }
     // 居中封面真实外接框查询器；过渡起点在切换瞬间取一次快照，不再随每个绘制帧变化
     val coverCenterBounds = remember { CoverFlowCenterBounds() }
-    // 共享歌词元素过渡矩形：只在 onGloballyPositioned 时读取已附着节点的 boundsInRoot 快照。
-    // 绝不在绘制期对可能已卸载的 LayoutCoordinates 做相对换算（会抛 isAttached 异常导致切形态闪退）。
-    val miniLyricBounds = remember { mutableStateOf<Rect?>(null) }
-    val lyricsTargetBounds = remember { mutableStateOf<Rect?>(null) }
     // 从普通播放页进入：封面从播放页封面外接框连续移动到目标位置（尺寸、位置、圆角都不跳变）
     val playerCoverBounds = LocalPlayerCoverBounds.current
     // 普通页 ↔ 队列页（唱片架/沉浸）共用一条 0.92/210 弹簧：0 = 普通页，1 = 队列页完整呈现。
@@ -278,18 +273,6 @@ internal fun FullPlayerQueuePage(
     val normalCoverBounds = remember { MorphStartBounds() }
     DisposableEffect(Unit) {
         onDispose { playerCoverBounds?.hidden = false }
-    }
-    // 对应层卸载后立即丢弃坐标快照，避免下一次进入/切换时拿旧矩形做过渡
-    LaunchedEffect(pageRendered) {
-        if (!pageRendered) {
-            miniLyricBounds.value = null
-            lyricsTargetBounds.value = null
-        }
-    }
-    LaunchedEffect(queueLayerComposed) {
-        if (!queueLayerComposed) {
-            miniLyricBounds.value = null
-        }
     }
     LaunchedEffect(visible) {
         if (visible) {
@@ -321,27 +304,17 @@ internal fun FullPlayerQueuePage(
         // morph 残值导致封面先飞旧形态（单轴/折线）再折向新形态；整个进入只保留 presence 一条 2D 插值
         if (shouldSnapQueueMorphOnEntry(visible, presence.value)) {
             initializedMode = lyricsMode
-            stageImmersive = lyricsMode
-            lyricsLayerComposed = lyricsMode
             queueLayerComposed = !lyricsMode
             morph.snapTo(target)
             return@LaunchedEffect
         }
         if (initializedMode == lyricsMode && morph.value == target) {
-            stageImmersive = lyricsMode
             return@LaunchedEffect
         }
         initializedMode = lyricsMode
         if (lyricsMode) {
-            // 唱片架 → 沉浸：先切到沉浸排版并等一帧让目标矩形就位，再启动同一条弹簧
-            stageImmersive = true
-            lyricsLayerComposed = true
+            // 唱片架 → 沉浸：内容列先合入以淡出，共享 Stage 同一节点沿同一弹簧切到沉浸参数
             queueLayerComposed = true
-            withTimeoutOrNull(120L) {
-                while (miniLyricBounds.value == null) {
-                    withFrameNanos { }
-                }
-            }
             withFrameNanos { }
             withFrameNanos { }
             morph.animateTo(
@@ -350,12 +323,8 @@ internal fun FullPlayerQueuePage(
             )
             queueLayerComposed = false
         } else {
-            // 沉浸 → 唱片架：先保持沉浸排版，沿同一条弹簧回到唱片架迷你歌词位置后再释放排版
-            stageImmersive = true
-            lyricsLayerComposed = true
-            if (!queueLayerComposed) {
-                queueLayerComposed = true
-            }
+            // 沉浸 → 唱片架：内容列先合入测量好居中卡片位置，共享 Stage 同一节点沿同一弹簧回到迷你歌词参数
+            queueLayerComposed = true
             withTimeoutOrNull(160L) {
                 while (coverCenterBounds.current() == null) {
                     withFrameNanos { }
@@ -366,8 +335,6 @@ internal fun FullPlayerQueuePage(
                 targetValue = 0f,
                 animationSpec = motion.spec(PlayerMorphSpec)
             )
-            stageImmersive = false
-            lyricsLayerComposed = false
         }
     }
 
@@ -501,132 +468,79 @@ internal fun FullPlayerQueuePage(
                         val coverOutlineColor = MelodiaColors.Outline
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         val lyricsVisibleHeight = lyricsBoxHeight
-                        LaunchedEffect(visible, hostSideDocked, stageImmersive, lyricsMode, isSidebarFullscreen) {
+                        val morphRead: () -> Float = {
+                            if (motion.enabled) morph.value else if (lyricsMode) 1f else 0f
+                        }
+                        LaunchedEffect(visible, hostSideDocked, lyricsMode, isSidebarFullscreen) {
                             if (BuildConfig.DEBUG) {
                                 Log.d(
                                     "MelodiaPresentation",
-                                    "render branch=${if (hostSideDocked) "side-docked" else "fullscreen"} visible=$visible lyricsMode=$lyricsMode stageImmersive=$stageImmersive isPanelFullscreen=$isSidebarFullscreen queueLayerComposed=$queueLayerComposed coverSize=$coverSize lyricsTop=$lyricsBoxTop lyricsHeight=$lyricsBoxHeight"
+                                    "render branch=${if (hostSideDocked) "side-docked" else "fullscreen"} visible=$visible lyricsMode=$lyricsMode morph=${morphRead().coerceIn(0f, 1f)} isPanelFullscreen=$isSidebarFullscreen queueLayerComposed=$queueLayerComposed coverSize=$coverSize lyricsTop=$lyricsBoxTop lyricsHeight=$lyricsBoxHeight"
                                 )
                             }
                         }
                         val currentFullText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: ""
-                        val stageMaxLines = if (stageImmersive) 6 else 1
-                        val bigMainFontSp = if (stageImmersive) {
-                            computeLyricMainFontSize(
-                                // 与 Stage 内部同一输入：Stage 拿到的 maxWidth 是未扣 horizontalPadding 的区域宽
-                                text = currentFullText,
-                                visibleWidth = lyricsColumnWidth + horizontalPadding * 2,
-                                visibleHeight = lyricsVisibleHeight,
-                                horizontalPadding = horizontalPadding,
-                                density = density,
-                                measurer = lyricMeasurer,
-                                lyricsFont = lyricsFont,
-                                fontSizeSetting = effectiveLyricTextSize,
-                                fontScale = fontScale,
-                                maxLines = stageMaxLines,
-                                charsPerLine = 0
-                            )
-                        } else {
-                            MiniLyricFontSize.value
-                        }
-                        val miniLyricScale = if (stageImmersive) {
-                            (MiniLyricFontSize.value / bigMainFontSp).coerceIn(0.2f, 1.8f)
-                        } else {
-                            1f
-                        }
-                        val morphRead: () -> Float = {
-                            if (motion.enabled) morph.value else if (lyricsMode) 1f else 0f
-                        }
+                        // 共享 Stage 始终按沉浸排版参数计算字号；唱片架态由同一进度把字号/行距连续插值到 22sp，
+                        // 两种形态共用同一个文本渲染节点与同一行距公式
+                        val bigMainFontSp = computeLyricMainFontSize(
+                            // 与 Stage 内部同一输入：Stage 拿到的 maxWidth 是未扣 horizontalPadding 的区域宽
+                            text = currentFullText,
+                            visibleWidth = lyricsColumnWidth + horizontalPadding * 2,
+                            visibleHeight = lyricsVisibleHeight,
+                            horizontalPadding = horizontalPadding,
+                            density = density,
+                            measurer = lyricMeasurer,
+                            lyricsFont = lyricsFont,
+                            fontSizeSetting = effectiveLyricTextSize,
+                            fontScale = fontScale,
+                            maxLines = 6,
+                            charsPerLine = 0
+                        )
+                        // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
+                        val miniLyricLeft = MelodiaSpacing.xl
+                        val miniLyricTop = QueueTopBarReserve + MelodiaSpacing.sm
+                        val miniLyricWidth = (maxW - MelodiaSpacing.xl * 2).coerceAtLeast(1.dp)
+                        val miniLyricHeight = 66.dp
+                        val immersiveLyricLeft = lyricsBoxStart
+                        val immersiveLyricTop = lyricsBoxTop
+                        val immersiveLyricWidth = (maxW - lyricsBoxStart - sidePadding).coerceAtLeast(1.dp)
+                        val immersiveLyricHeight = lyricsBoxHeight
 
                         // 唱片架/沉浸共用的统一内容容器：顶部歌词与下方封面流/歌曲信息同处一个
                         // 可裁剪内容层，共用同一套位移（根节点下滑 translationY）与裁剪规则，不再让歌词像独立浮层。
                         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                         // 共享歌词元素：与下方内容列同处一个内容容器；先绘制歌词、再绘制封面流/信息，
                         // 让它成为内容层的最底层而不是浮在整页之上的独立可点击叠加层。
-                        // 同一个 FullScreenLyricsStage 始终存在，在唱片架迷你歌词位置与
-                        // 沉浸歌词位置之间随 morph 连续移动/放大，不做两套歌词淡入淡出。
-                        // 位置与外接框缩放只在 graphicsLayer 读取，不逐帧重组
-                        Box(
-                            modifier = Modifier
-                                .then(
-                                    if (stageImmersive) {
-                                        // 沉浸层：位置、高度、左右起点按所在层几何（侧边/全屏）插值
-                                        Modifier
-                                            .offset(y = lyricsBoxTop)
-                                            .fillMaxWidth()
-                                            .height(lyricsBoxHeight)
-                                    } else {
-                                        // 唱片架态：共享 Stage 占满可用区域，再用 graphicsLayer 缩放到迷你歌词
-                                        Modifier.fillMaxSize()
-                                    }
-                                )
-                                .padding(
-                                    start = if (stageImmersive) lyricsBoxStart else sidePadding,
-                                    end = sidePadding
-                                )
-                                .onGloballyPositioned {
-                                    lyricsTargetBounds.value = it.boundsInRoot()
-                                }
-                        ) {
-                            FullScreenLyricsStage(
-                                lyrics = fullLyrics,
-                                currentIndex = currentLyricIndex,
-                                isLoading = isFullLyricsLoading,
-                                highlightColor = highlightColor,
-                                sungColor = sungColor,
-                                translationColor = translationColor,
-                                romanizationColor = romanizationColor,
-                                currentPositionProvider = lyricPositionProvider,
-                                fontSize = effectiveLyricTextSize,
-                                lyricsStyle = lyricsStyle,
-                                secondaryMode = fullScreenLyricSecondaryMode,
-                                isPlaying = isPlaying,
-                                // 点击进入沉浸由内容列里的迷你歌词命中区负责，这里不再响应，也不可截获点击
-                                onLyricClick = {},
-                                lyricClickEnabled = false,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        // 唱片架稳定态由内容列内的内联迷你歌词绘制，共享 Stage 只在沉浸/过渡期显示，
-                                        // 保证顶部歌词与歌曲信息复用同一套内容层位移与裁剪，不再单独做跨屏定位
-                                        alpha = if (stageImmersive || lyricsLayerComposed) {
-                                            presence.value.coerceIn(0f, 1f)
-                                        } else {
-                                            0f
-                                        }
-                                        val p = morphRead().coerceIn(0f, 1f)
-                                        // 迷你歌词与目标盒都由已附着时采集的 boundsInRoot 快照提供；
-                                        // 父级下滑拖动会同时等量平移两者，插值结果不受影响，也避免读到已卸载坐标
-                                        val start = miniLyricBounds.value
-                                        val target = lyricsTargetBounds.value
-                                        if (start != null && target != null && target.width > 0f) {
-                                            val scale = (miniLyricScale + (1f - miniLyricScale) * p)
-                                                .takeIf { it.isFinite() && it > 0f }
-                                            if (scale != null) {
-                                                scaleX = scale
-                                                scaleY = scale
-                                            }
-                                            val startCenter = start.center
-                                            val targetCenter = target.center
-                                            val dx = startCenter.x +
-                                                (targetCenter.x - startCenter.x) * p - targetCenter.x
-                                            val dy = startCenter.y +
-                                                (targetCenter.y - startCenter.y) * p - targetCenter.y
-                                            if (dx.isFinite()) translationX = dx
-                                            if (dy.isFinite()) translationY = dy
-                                        }
-                                    },
-                                horizontalPadding = horizontalPadding,
-                                panelWidth = lyricsColumnWidth,
-                                nextLineAlphaMorphProvider = morphRead,
-                                // 唱片架迷你歌词整句单次绘制，固定 22sp；沉浸态保留基线逐字效果
-                                plainLineProvider = { 1f - morphRead() },
-                                wrapLines = stageMaxLines,
-                                charsPerLine = 0,
-                                fixedMainFontSp = if (stageImmersive) null else MiniLyricFontSize.value,
-                                sweepFrameLoop = stageImmersive
-                            )
-                        }
+                        // 唯一一个 FullScreenLyricsStage 节点：在唱片架迷你歌词矩形与沉浸歌词盒之间
+                        // 随 morph 连续插值位置/宽高/字号/行距/逐字整句，不做两套实现交接
+                        QueueLyricsStageMorph(
+                            lyrics = fullLyrics,
+                            currentIndex = currentLyricIndex,
+                            isLoading = isFullLyricsLoading,
+                            highlightColor = highlightColor,
+                            sungColor = sungColor,
+                            translationColor = translationColor,
+                            romanizationColor = romanizationColor,
+                            currentPositionProvider = lyricPositionProvider,
+                            fontSize = effectiveLyricTextSize,
+                            lyricsStyle = lyricsStyle,
+                            secondaryMode = fullScreenLyricSecondaryMode,
+                            isPlaying = isPlaying,
+                            horizontalPadding = horizontalPadding,
+                            panelWidth = lyricsColumnWidth,
+                            morphProgress = morphRead,
+                            presenceProvider = { presence.value },
+                            shelfFontSp = MiniLyricFontSize.value,
+                            immersiveFontSp = bigMainFontSp,
+                            miniLeft = miniLyricLeft,
+                            miniTop = miniLyricTop,
+                            miniWidth = miniLyricWidth,
+                            miniHeight = miniLyricHeight,
+                            immersiveLeft = immersiveLyricLeft,
+                            immersiveTop = immersiveLyricTop,
+                            immersiveWidth = immersiveLyricWidth,
+                            immersiveHeight = immersiveLyricHeight
+                        )
 
                         // 唱片架态：顶栏下方迷你歌词命中区 + 居中 cover flow；迷你歌词文字由同层共享歌词元素绘制。
                         // 命中区位于内容列中并绘制在共享歌词层之上，任何点击都先落到这里而不是被歌词层截获
@@ -640,16 +554,13 @@ internal fun FullPlayerQueuePage(
                                     }
                             ) {
                                 Spacer(modifier = Modifier.height(QueueTopBarReserve))
-                                // 与旧 QueuePageLyricBlock 同尺寸的占位，负责给出迷你歌词外接框；
+                                // 与旧 QueuePageLyricBlock 同尺寸的占位，负责为共享歌词元素预留迷你位置；
                                 // 只有当前句文字实际占用的矩形（按文字排版结果算）可点击进入沉浸
                                 BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm)
-                                        .heightIn(min = 66.dp)
-                                        .onGloballyPositioned {
-                                            miniLyricBounds.value = it.boundsInRoot()
-                                        },
+                                        .heightIn(min = 66.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     val miniText = fullLyrics.getOrNull(currentLyricIndex)
@@ -668,37 +579,6 @@ internal fun FullPlayerQueuePage(
                                             MiniLyricClickToleranceX * 2)
                                             .coerceAtMost(maxWidth)
                                     }
-                                    // 唱片架顶部歌词：与封面流/歌曲信息同处内容列内联排版，
-                                    // 直接跟随整页下滑 translationY 与统一裁剪，不使用独立全屏定位层
-                                    if (!stageImmersive && !lyricsLayerComposed) {
-                                        FullScreenLyricsStage(
-                                            lyrics = fullLyrics,
-                                            currentIndex = currentLyricIndex,
-                                            isLoading = isFullLyricsLoading,
-                                            highlightColor = highlightColor,
-                                            sungColor = sungColor,
-                                            translationColor = translationColor,
-                                            romanizationColor = romanizationColor,
-                                            currentPositionProvider = lyricPositionProvider,
-                                            fontSize = effectiveLyricTextSize,
-                                            lyricsStyle = lyricsStyle,
-                                            secondaryMode = fullScreenLyricSecondaryMode,
-                                            isPlaying = isPlaying,
-                                            onLyricClick = {},
-                                            lyricClickEnabled = false,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(66.dp),
-                                            horizontalPadding = horizontalPadding,
-                                            panelWidth = lyricsColumnWidth,
-                                            nextLineAlphaMorphProvider = { 0f },
-                                            plainLineProvider = { 1f },
-                                            wrapLines = 1,
-                                            charsPerLine = 0,
-                                            fixedMainFontSp = MiniLyricFontSize.value,
-                                            sweepFrameLoop = false
-                                        )
-                                    }
                                     Box(
                                         modifier = Modifier
                                             .offset(y = -MiniLyricClickTextCenterShift)
@@ -707,7 +587,7 @@ internal fun FullPlayerQueuePage(
                                                 if (BuildConfig.DEBUG) {
                                                     Log.d(
                                                         "MelodiaPresentation",
-                                                        "click hit(miniLyric): visible=$visible lyricsMode=$lyricsMode stageImmersive=$stageImmersive hostSideDocked=$hostSideDocked isPanelFullscreen=$isSidebarFullscreen"
+                                                        "click hit(miniLyric): visible=$visible lyricsMode=$lyricsMode hostSideDocked=$hostSideDocked isPanelFullscreen=$isSidebarFullscreen"
                                                     )
                                                 }
                                                 onToggleLyricsMode(true)
@@ -942,6 +822,78 @@ internal fun FullPlayerQueuePage(
             }
         }
     }
+}
+
+// 队列页唯一共享歌词节点：同一个 FullScreenLyricsStage 在唱片架迷你矩形与沉浸歌词盒之间
+// 按 morph 进度连续插值位置/宽高/字号/行距/逐字整句；只重组本节点，不切换组件或布局实现
+@Composable
+private fun QueueLyricsStageMorph(
+    lyrics: List<LyricLine>,
+    currentIndex: Int,
+    isLoading: Boolean,
+    highlightColor: Color,
+    sungColor: Color?,
+    translationColor: Color?,
+    romanizationColor: Color?,
+    currentPositionProvider: () -> Long,
+    fontSize: Int,
+    lyricsStyle: LayoutLyricsStyle?,
+    secondaryMode: String,
+    isPlaying: Boolean,
+    horizontalPadding: Dp,
+    panelWidth: Dp,
+    morphProgress: () -> Float,
+    presenceProvider: () -> Float,
+    shelfFontSp: Float,
+    immersiveFontSp: Float,
+    miniLeft: Dp,
+    miniTop: Dp,
+    miniWidth: Dp,
+    miniHeight: Dp,
+    immersiveLeft: Dp,
+    immersiveTop: Dp,
+    immersiveWidth: Dp,
+    immersiveHeight: Dp
+) {
+    val progress = morphProgress().coerceIn(0f, 1f)
+    val left = lerpDp(miniLeft, immersiveLeft, progress)
+    val top = lerpDp(miniTop, immersiveTop, progress)
+    val width = lerpDp(miniWidth, immersiveWidth, progress)
+    val height = lerpDp(miniHeight, immersiveHeight, progress)
+    val mainFontSp = lyricMorphFontSp(shelfFontSp, immersiveFontSp, progress)
+    FullScreenLyricsStage(
+        lyrics = lyrics,
+        currentIndex = currentIndex,
+        isLoading = isLoading,
+        highlightColor = highlightColor,
+        sungColor = sungColor,
+        translationColor = translationColor,
+        romanizationColor = romanizationColor,
+        currentPositionProvider = currentPositionProvider,
+        fontSize = fontSize,
+        lyricsStyle = lyricsStyle,
+        secondaryMode = secondaryMode,
+        isPlaying = isPlaying,
+        // 点击进入沉浸由内容列里的迷你歌词命中区负责，这里不再响应，也不可截获点击
+        onLyricClick = {},
+        modifier = Modifier
+            .offset(x = left, y = top)
+            .size(width = width, height = height)
+            .clipToBounds()
+            .graphicsLayer { alpha = presenceProvider().coerceIn(0f, 1f) },
+        horizontalPadding = horizontalPadding,
+        panelWidth = panelWidth,
+        nextLineAlphaMorphProvider = morphProgress,
+        // 唱片架迷你歌词整句单次绘制；沉浸态随同一进度恢复逐字着色
+        plainLineProvider = { 1f - morphProgress() },
+        wrapLines = 6,
+        charsPerLine = 0,
+        fixedMainFontSp = mainFontSp,
+        sweepFrameLoop = progress > 0.001f,
+        // 译/音译辅助行随同一进度显现，唱片架态行高与透明度均为 0，不挤占迷你行位置
+        secondaryReveal = progress,
+        lyricClickEnabled = false
+    )
 }
 
 // 形态过渡起点快照（普通引用，不触发重组；由绘制帧驱动重算）
