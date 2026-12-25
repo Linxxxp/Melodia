@@ -140,7 +140,8 @@ fun LoadingDotsAnimation(
     color: Color,
     isPlaying: Boolean,
     dotSize: androidx.compose.ui.unit.Dp = 8.dp,
-    spacing: androidx.compose.ui.unit.Dp = 6.dp
+    spacing: androidx.compose.ui.unit.Dp = 6.dp,
+    height: Dp = 20.dp
 ) {
     val dot1Scale = remember { Animatable(0.3f) }
     val dot2Scale = remember { Animatable(0.3f) }
@@ -195,7 +196,7 @@ fun LoadingDotsAnimation(
     Row(
         horizontalArrangement = Arrangement.spacedBy(spacing),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.height(20.dp)
+        modifier = Modifier.height(height)
     ) {
         Box(
             modifier = Modifier

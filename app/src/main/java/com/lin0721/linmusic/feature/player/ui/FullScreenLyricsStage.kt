@@ -20,9 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,7 +61,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.player.domain.WordInfo
 import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
@@ -222,10 +218,12 @@ internal fun FullScreenLyricsStage(
             } else {
                 val cur = lyrics.getOrNull(shown)
                 val nxt = if (shown < 0) lyrics.firstOrNull() else lyrics.getOrNull(shown + 1)
-                var h = if (cur != null) {
+                // 当前句缺失或空白时由动态省略号占位，同样按一行主歌词高度参与行程计算
+                val currentDots = resolveLyricEllipsisState(lyrics, shown) == LyricEllipsisState.Dynamic
+                var h = if (!currentDots && cur != null) {
                     blockHeightOf(cur.text)
                 } else {
-                    0
+                    blockHeightOf(null)
                 }
                 if (cur != null && secondaryRevealFraction > 0f) {
                     val secondary = secondaryText(cur, secondaryMode)
@@ -241,7 +239,7 @@ internal fun FullScreenLyricsStage(
                     }
                 }
                 if (nxt != null) {
-                    if (cur != null) h += lineGapPx
+                    h += lineGapPx
                     h += lyricBlockHeightPx(
                         text = nxt.text.ifBlank { "♪" },
                         style = nextStyle,
@@ -253,17 +251,13 @@ internal fun FullScreenLyricsStage(
                 h.coerceAtLeast(1)
             }
         }
-        if (isLoading && lyrics.isEmpty()) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
-            )
-        } else if (lyrics.isEmpty()) {
-            Text(
-                text = S.player.lyrics.noLyrics,
-                color = highlightColor,
-                fontSize = 18.sp,
-                modifier = Modifier.padding(horizontal = 24.dp)
+        if (lyrics.isEmpty()) {
+            // 无歌词（含加载中）与空白行统一使用动态省略号占位
+            val lineHeightDp = with(density) { (mainFontSize * 1.32f).sp.toDp() }
+            LyricDynamicEllipsis(
+                color = highlightColor.copy(alpha = highlightColor.alpha * LyricEllipsisAlpha),
+                isPlaying = isPlaying,
+                height = lineHeightDp
             )
         } else {
             AnimatedContent(
@@ -390,13 +384,15 @@ internal fun FullScreenLyricsStage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    if (current != null) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer { alpha = wrapperAlpha.value },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = wrapperAlpha.value },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        val currentDots =
+                            resolveLyricEllipsisState(lyrics, shown) == LyricEllipsisState.Dynamic
+                        if (!currentDots && current != null) {
                             SweepLyricLine(
                                 line = current,
                                 lineDurationMs = lineDurationMs,
@@ -419,7 +415,18 @@ internal fun FullScreenLyricsStage(
                                     Modifier
                                 }
                             )
-                            // 译/音译辅助行随形态进度连续显现（唱片架进度为 0 时不占行高也不显示）
+                        } else {
+                            // 前奏/间奏/空白行：当前句位置用动态省略号占位，与歌词共用同一中心轴与行高
+                            val mainLineHeight = with(density) { (mainFontSize * 1.32f).sp.toDp() }
+                            LyricDynamicEllipsis(
+                                color = ink.copy(alpha = ink.alpha * LyricEllipsisAlpha),
+                                isPlaying = isPlaying,
+                                height = mainLineHeight,
+                                modifier = Modifier.graphicsLayer { alpha = inkAlphaAnim.value }
+                            )
+                        }
+                        // 译/音译辅助行随形态进度连续显现（唱片架进度为 0 时不占行高也不显示）
+                        if (current != null) {
                             val secondary = secondaryText(current, secondaryMode)
                             if (secondary != null) {
                                 Spacer(modifier = Modifier.height(6.dp * secondaryRevealFraction))
@@ -463,43 +470,68 @@ internal fun FullScreenLyricsStage(
                         }
                     }
                     if (next != null) {
-                        if (current != null) Spacer(modifier = Modifier.height(lineGap))
+                        Spacer(modifier = Modifier.height(lineGap))
                         // 旧句退出动画期间下一句已由新块接管，这里保留占位但隐藏，避免同句重叠
-                        Text(
-                            text = next.text.ifBlank { "♪" },
-                            fontSize = nextFontSize.sp,
-                            lineHeight = (nextFontSize * 1.32f).sp,
-                            fontFamily = lyricsFont,
-                            fontWeight = FontWeight.Medium,
-                            color = if (nextLineAlphaMorphProvider == null) {
-                                ink.copy(alpha = ink.alpha * (if (isCurrentSlot) InactiveLineAlpha else 0f))
-                            } else {
-                                ink
-                            },
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                                .graphicsLayer {
+                        if (lyricTextNeedsEllipsis(next.text)) {
+                            val nextLineHeight = with(density) { (nextFontSize * 1.32f).sp.toDp() }
+                            LyricDynamicEllipsis(
+                                color = if (nextLineAlphaMorphProvider == null) {
+                                    ink.copy(alpha = ink.alpha * (if (isCurrentSlot) InactiveLineAlpha else 0f))
+                                } else {
+                                    ink.copy(alpha = ink.alpha * LyricEllipsisAlpha)
+                                },
+                                isPlaying = isPlaying,
+                                height = nextLineHeight,
+                                modifier = Modifier.graphicsLayer {
                                     scaleX = LineInactiveScale
                                     scaleY = LineInactiveScale
                                     if (nextLineAlphaMorphProvider != null) {
                                         val p = nextLineAlphaMorphProvider().coerceIn(0f, 1f)
                                         alpha = if (isCurrentSlot) {
-                                            ink.alpha * (0.55f + (InactiveLineAlpha - 0.55f) * p)
+                                            0.55f + (InactiveLineAlpha - 0.55f) * p
                                         } else {
                                             0f
                                         }
                                     }
                                 }
-                                .then(
-                                    if (lyricClickEnabled) {
-                                        Modifier.pressable(MelodiaPress.None) { onLyricClick(next) }
-                                    } else {
-                                        Modifier
+                            )
+                        } else {
+                            Text(
+                                text = next.text,
+                                fontSize = nextFontSize.sp,
+                                lineHeight = (nextFontSize * 1.32f).sp,
+                                fontFamily = lyricsFont,
+                                fontWeight = FontWeight.Medium,
+                                color = if (nextLineAlphaMorphProvider == null) {
+                                    ink.copy(alpha = ink.alpha * (if (isCurrentSlot) InactiveLineAlpha else 0f))
+                                } else {
+                                    ink
+                                },
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = LineInactiveScale
+                                        scaleY = LineInactiveScale
+                                        if (nextLineAlphaMorphProvider != null) {
+                                            val p = nextLineAlphaMorphProvider().coerceIn(0f, 1f)
+                                            alpha = if (isCurrentSlot) {
+                                                ink.alpha * (0.55f + (InactiveLineAlpha - 0.55f) * p)
+                                            } else {
+                                                0f
+                                            }
+                                        }
                                     }
-                                )
-                        )
+                                    .then(
+                                        if (lyricClickEnabled) {
+                                            Modifier.pressable(MelodiaPress.None) { onLyricClick(next) }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            )
+                        }
                     }
                 }
             }
@@ -746,6 +778,29 @@ private fun SweepLyricLine(
     }
 }
 
+// 沉浸歌词动态省略号占位：沿用迷你歌词 LoadingDotsAnimation 的三点依次呼吸动效，
+// 与歌词共用同一内容宽中心轴和行高占位，避免折行/换句时与正文重叠
+@Composable
+private fun LyricDynamicEllipsis(
+    color: Color,
+    isPlaying: Boolean,
+    height: Dp,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxWidth().height(height),
+        contentAlignment = Alignment.Center
+    ) {
+        LoadingDotsAnimation(
+            color = color,
+            isPlaying = isPlaying,
+            dotSize = LyricEllipsisDotSize,
+            spacing = LyricEllipsisSpacing,
+            height = if (height < LyricEllipsisDotSize) LyricEllipsisDotSize else height
+        )
+    }
+}
+
 private fun DrawScope.drawGlyph(
     layout: TextLayoutResult,
     tx: Float,
@@ -833,6 +888,20 @@ private fun lyricScrollStiffness(intervalMs: Long): Float {
     val springK = LineScrollStiffnessMin + LineScrollStiffnessSpan * ratio
     return springK / LineSwitchMass
 }
+
+// 动态省略号状态机：当前句为空白/间奏占位行、当前句缺失（前奏/尾奏）或整首无歌词时显示，
+// 有实际歌词正文时切回正常歌词绘制
+internal enum class LyricEllipsisState { Hidden, Dynamic }
+
+internal fun resolveLyricEllipsisState(
+    lyrics: List<LyricLine>,
+    currentIndex: Int
+): LyricEllipsisState {
+    val current = lyrics.getOrNull(currentIndex) ?: return LyricEllipsisState.Dynamic
+    return if (current.text.isBlank()) LyricEllipsisState.Dynamic else LyricEllipsisState.Hidden
+}
+
+internal fun lyricTextNeedsEllipsis(text: String?): Boolean = text.isNullOrBlank()
 
 internal data class LyricLayoutMetrics(
     val fontSizeSp: Float,
@@ -1090,6 +1159,9 @@ private const val LineInactiveScale = 0.97f
 private const val UnsungAlpha = 0.20f
 private const val InactiveLineAlpha = 0.22f
 private const val SecondaryAlpha = 0.66f
+private const val LyricEllipsisAlpha = 0.35f
+private val LyricEllipsisDotSize = 8.dp
+private val LyricEllipsisSpacing = 6.dp
 private const val LineInkEnterMs = 300
 private const val LineInkExitMs = 450
 private const val LineWrapperMs = 400
