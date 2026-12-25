@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -349,6 +350,12 @@ internal object FlowBackdropMotion {
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
+// 暂停时动态背景平滑压暗：独立暗度系数 0→0.35，约 500ms 缓动，不改图层/色板，与切歌 alpha 过渡互不干扰
+internal const val FlowPauseDimTargetAlpha = 0.35f
+internal const val FlowPauseDimDurationMs = 500
+internal fun flowPauseDimAlpha(progress: Float): Float =
+    FlowPauseDimTargetAlpha * progress.coerceIn(0f, 1f)
+
 @Composable
 fun FlowCoverBackdrop(
     baseColor: Color,
@@ -382,6 +389,22 @@ fun FlowCoverBackdrop(
     )
     // 相位：低频循环里累加，只在绘制块读取（只触发重绘，不触发重组）
     val phaseMs = remember { mutableLongStateOf(0L) }
+    // 暂停压暗是独立于相位推进的动画：暂停时相位停住，压暗仍完整跑到目标暗度；恢复播放反向淡回
+    val pauseDim = remember { Animatable(if (playing) 0f else 1f) }
+    LaunchedEffect(playing, motion.enabled) {
+        val target = if (playing) 0f else 1f
+        if (!motion.enabled) {
+            pauseDim.snapTo(target)
+        } else {
+            pauseDim.animateTo(
+                targetValue = target,
+                animationSpec = motion.tween(
+                    durationMillis = FlowPauseDimDurationMs,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        }
+    }
     // 切歌交叉淡入：从封面调色板解析出 3 个差异明显的色相（主色 + 次色/互补），
     // 只跟踪调色板结果变化，不重建任何位图/模糊层
     val targetColors = remember(baseColor, paletteColors) {
@@ -470,6 +493,10 @@ fun FlowCoverBackdrop(
                 phaseMs = phaseMs.longValue,
                 crossfade = crossfade
             )
+            val dimAlpha = flowPauseDimAlpha(pauseDim.value)
+            if (dimAlpha > 0.001f) {
+                drawRect(color = Color.Black, alpha = dimAlpha)
+            }
         }
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
         content()

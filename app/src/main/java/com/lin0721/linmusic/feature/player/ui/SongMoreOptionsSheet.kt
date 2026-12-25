@@ -93,6 +93,8 @@ fun SongMoreOptionsSheet(
     askDownloadQuality: Boolean = true,
     showMiniLyric: Boolean = true,
     onToggleMiniLyric: (Boolean) -> Unit,
+    // 歌词调整入口：打开与歌词页/设置页共用的全屏歌词设置面板（字号、行距、对齐、副文本、效果等）
+    onLyricsSettingsClick: (() -> Unit)? = null,
     mvBackgroundEnabled: Boolean = false,
     onToggleMvBackground: (Boolean) -> Unit = {},
     onToggleLike: () -> Unit,
@@ -579,6 +581,21 @@ fun SongMoreOptionsSheet(
                         }
                     }
                 )
+
+                // 9.5 歌词调整入口：与设置页共用同一套字号/行距/对齐/副文本/效果开关语义
+                if (!isPodcast && onLyricsSettingsClick != null) {
+                    OptionRow(
+                        icon = MelodiaIcons.Tune,
+                        text = S.player.lyrics.fullscreenSettingsTitle,
+                        onClick = {
+                            scope.launch {
+                                sheetState.hide()
+                                onDismiss()
+                                onLyricsSettingsClick()
+                            }
+                        }
+                    )
+                }
 
                 // 10. 播放页小歌词开关
                 if (!isPodcast) Row(

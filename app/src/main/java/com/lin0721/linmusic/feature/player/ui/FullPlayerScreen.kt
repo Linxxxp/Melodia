@@ -2023,6 +2023,7 @@ private fun FullPlayerScreenContent(
             askDownloadQuality = askDownloadQuality,
             showMiniLyric = showMiniLyric,
             mvBackgroundEnabled = mvBackgroundEnabled,
+            onOpenLyricsSettings = { showLyricsSettingsSheet = true },
             isPodcast = podcast.isPodcast,
             isCloudSong = matchedQueueItem?.cloudFileId != null,
             podcastProgress = queuePodcastProgress,
@@ -2394,8 +2395,8 @@ private fun FullPlayerQueueFormHost(
     )
 }
 
-// 与播放页同级常驻的共用左上角按钮：位置按停靠页实际落点（状态栏 inset + 16dp，左侧 4dp gutter + 24dp）；
-// 唱片架/沉浸态改用与底栏控制条同一水平锚点（40dp，扣掉按钮自身 -4dp 视觉偏移），并加半透明圆形底
+// 与播放页同级常驻的共用左上角按钮：普通页/唱片架/沉浸三种形态共用同一锚点
+// （状态栏 inset + 16dp、左侧 visualStart 24dp、同尺寸按钮），不再按形态分别计算
 @Composable
 private fun FullPlayerSharedTopBar(
     visible: Boolean,
@@ -2416,12 +2417,9 @@ private fun FullPlayerSharedTopBar(
         exit = fadeOut(animationSpec = motion.tween(durationMillis = 200)),
         modifier = modifier
             .padding(top = melodiaStatusBarTopPadding() + FullPlayerTopBarTopInset)
+            // 三种形态共用同一锚点与状态栏 inset，不再按形态分别算起始位置
             .padding(
-                start = if (queueFormVisible) {
-                    QueueTopBarStartInset + FullPlayerCollapseButtonOffset
-                } else {
-                    FullPlayerTopBarHorizontalInset + PlayerColumnMetrics.ColumnOuterGutter
-                }
+                start = FullPlayerTopBarVisualStart + FullPlayerCollapseButtonOffset
             )
     ) {
         FullPlayerCollapseButtons(

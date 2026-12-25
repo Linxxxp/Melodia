@@ -103,7 +103,7 @@ private const val COVER_FLOW_CAMERA_UNIT = 72f
 
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
-private const val COVER_FLOW_REFLECTION_RATIO = 0.4f
+internal const val CoverFlowReflectionRatio = 0.4f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
 // 唱片架整体（封面 + 倒影 + 信息条）相对垂直中心再往下移一点
@@ -151,12 +151,36 @@ private const val COVER_FLOW_PLAYBACK_SCALE_MS = 220
 // 封面圆角唯一来源：唱片架中心卡、沉浸封面、普通播放页封面统一用这一个值
 internal val CoverFlowCorner = 14.dp
 // 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块
-private val CoverFlowReflectionFade = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.32f),
-    0.4f to Color.Black.copy(alpha = 0.12f),
-    0.75f to Color.Black.copy(alpha = 0.03f),
-    1f to Color.Transparent
+private val CoverFlowReflectionFade = coverFlowReflectionBrush(1f)
+
+// 过渡期倒影的三项指标（透明度 / 高度 / 渐变强度）由同一个进度连续插值，
+// 进入时从 0 淡入到满尺寸，退出时反向；共享封面与唱片架中心卡共用同一组终点参数。
+internal data class FlowReflectionMetrics(
+    val alpha: Float,
+    val heightFactor: Float,
+    val gradientStrength: Float
 )
+
+internal fun flowReflectionMetrics(progress: Float): FlowReflectionMetrics {
+    val p = progress.coerceIn(0f, 1f)
+    val eased = p * p * (3f - 2f * p)
+    return FlowReflectionMetrics(
+        alpha = p,
+        heightFactor = eased,
+        gradientStrength = p
+    )
+}
+
+// 倒影透明蒙版：strength 随过渡进度缩放整体渐变强度
+internal fun coverFlowReflectionBrush(strength: Float): Brush {
+    val s = strength.coerceIn(0f, 1f)
+    return Brush.verticalGradient(
+        0f to Color.Black.copy(alpha = 0.32f * s),
+        0.4f to Color.Black.copy(alpha = 0.12f * s),
+        0.75f to Color.Black.copy(alpha = 0.03f * s),
+        1f to Color.Transparent
+    )
+}
 // 当前播放曲目歌名前的小红点
 private val CurrentTrackDot = Color(0xFFFF453A)
 // 拖动阻力：卡位前半段完全跟手，越过大半个卡位后平滑加重阻尼直到最低灵敏度
@@ -654,7 +678,7 @@ private fun CoverFlowCard(
     val centerReveal: () -> Float = {
         if (slot == pageProvider().roundToInt()) centerRevealAlphaProvider?.invoke() ?: 1f else 1f
     }
-    val reflectionRatio = COVER_FLOW_REFLECTION_RATIO
+    val reflectionRatio = CoverFlowReflectionRatio
     val cardHeight = coverSize * COVER_FLOW_CARD_HEIGHT_RATIO
     val coverPivotYFraction = 0.7f
     val reflectionPivotYFraction = (0.7f - 1f) / reflectionRatio

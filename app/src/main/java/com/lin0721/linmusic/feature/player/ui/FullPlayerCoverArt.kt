@@ -58,13 +58,17 @@ import com.lin0721.linmusic.core.ui.icons.MoreVert
 import com.lin0721.linmusic.core.ui.icons.Queue
 import com.lin0721.linmusic.core.ui.icons.Sidebar
 
-// 播放容器内所有形态（侧边/全屏播放页、唱片架/纯歌词）共用的左上角按钮度量：
-// 按钮与底栏控制条一致为 40dp 圆形半透明按钮，左侧落点与底栏同一 40dp 锚点
+// 播放容器内所有形态（侧边/全屏播放页、唱片架/沉浸）共用的左上角按钮度量：
+// 40dp 按钮 + 同一状态栏 inset 与视觉锚点 FullPlayerTopBarVisualStart（24dp）
 internal val FullPlayerTopBarTopInset = MelodiaSpacing.md
 internal val FullPlayerTopBarHorizontalInset = MelodiaSpacing.lg
 internal val FullPlayerTopBarButtonSize = 40.dp
 internal val FullPlayerCollapseButtonGap = 4.dp
 internal val FullPlayerCollapseButtonOffset = 4.dp
+// 三种播放形态（普通/唱片架/沉浸）左上角按钮共用的唯一视觉锚点：
+// 普通页 = ColumnOuterGutter + FullPlayerTopBarHorizontalInset - 按钮内部 -4dp 视觉偏移 = 24dp
+internal val FullPlayerTopBarVisualStart =
+    FullPlayerTopBarHorizontalInset + PlayerColumnMetrics.ColumnOuterGutter - FullPlayerCollapseButtonOffset
 internal val FullPlayerCollapseButtonsWidth = FullPlayerTopBarButtonSize * 2 + FullPlayerCollapseButtonGap
 // 带动画的按钮组在 Row 里的布局宽度（两个按钮：40+4+40；单按钮：40）
 internal fun fullPlayerCollapseButtonsLayoutWidth(hasSidebarToggle: Boolean): Dp =

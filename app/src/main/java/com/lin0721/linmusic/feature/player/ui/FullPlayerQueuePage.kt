@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -54,9 +54,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -97,6 +105,7 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
+import com.lin0721.linmusic.core.ui.theme.PlayerMorphSpec
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.melodiaStatusBarTopPadding
@@ -110,8 +119,8 @@ import org.koin.compose.koinInject
 // 纯歌词态：居中的播放封面从中间平移缩放到左侧固定位，大字歌词从顶部迷你歌词位置同步滑入到两栏右侧并真正上下居中；
 // 底栏与顶栏都是覆盖层，不参与内容列高，7 秒静置淡出、触摸淡入。
 private val QueueTopBarReserve = 52.dp
-// 唱片架/沉浸态顶栏与底栏控制条共用的左侧水平锚点（40dp，与底栏左右安全边距同一来源）
-internal val QueueTopBarStartInset = 40.dp
+// 三种形态左上角按钮共用同一视觉锚点（普通页同一条 padding 链：24dp），不再各自计算
+internal val QueueTopBarStartInset = FullPlayerTopBarVisualStart
 // 底栏预留 = 顶/底内边距 + 按钮高度（与底栏实际 padding 同步）
 private val QueueBottomBarReserve = 108.dp
 private val QueueLyricBlockCenter = 93.dp
@@ -292,13 +301,13 @@ internal fun FullPlayerQueuePage(
             playerCoverBounds?.hidden = true
             presence.animateTo(
                 targetValue = 1f,
-                animationSpec = motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f))
+                animationSpec = motion.spec(PlayerMorphSpec)
             )
         } else if (pageRendered) {
             // 退出对称：共享封面沿同一条弹簧平滑飞回普通播放页封面位置，全程只有一张封面
             presence.animateTo(
                 targetValue = 0f,
-                animationSpec = motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f))
+                animationSpec = motion.spec(PlayerMorphSpec)
             )
             pageRendered = false
             playerCoverBounds?.hidden = false
@@ -308,6 +317,16 @@ internal fun FullPlayerQueuePage(
     LaunchedEffect(visible, lyricsMode) {
         if (!visible) return@LaunchedEffect
         val target = if (lyricsMode) 1f else 0f
+        // 从普通播放页新进入队列页：先把形态进度对齐到当前目标形态，避免沿用上一形态的
+        // morph 残值导致封面先飞旧形态（单轴/折线）再折向新形态；整个进入只保留 presence 一条 2D 插值
+        if (shouldSnapQueueMorphOnEntry(visible, presence.value)) {
+            initializedMode = lyricsMode
+            stageImmersive = lyricsMode
+            lyricsLayerComposed = lyricsMode
+            queueLayerComposed = !lyricsMode
+            morph.snapTo(target)
+            return@LaunchedEffect
+        }
         if (initializedMode == lyricsMode && morph.value == target) {
             stageImmersive = lyricsMode
             return@LaunchedEffect
@@ -327,7 +346,7 @@ internal fun FullPlayerQueuePage(
             withFrameNanos { }
             morph.animateTo(
                 targetValue = 1f,
-                animationSpec = motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f))
+                animationSpec = motion.spec(PlayerMorphSpec)
             )
             queueLayerComposed = false
         } else {
@@ -345,7 +364,7 @@ internal fun FullPlayerQueuePage(
             withFrameNanos { }
             morph.animateTo(
                 targetValue = 0f,
-                animationSpec = motion.spec(spring(dampingRatio = 0.92f, stiffness = 210f))
+                animationSpec = motion.spec(PlayerMorphSpec)
             )
             stageImmersive = false
             lyricsLayerComposed = false
@@ -479,6 +498,7 @@ internal fun FullPlayerQueuePage(
                         val lyricsColumnWidth = geometry.lyricsColumnWidth
                         // 圆角唯一来源：唱片架中心卡 / 沉浸封面 / 过渡中间帧 / 普通播放页封面共用 CoverFlowCorner
                         val coverShape = RoundedCornerShape(CoverFlowCorner)
+                        val coverOutlineColor = MelodiaColors.Outline
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         val lyricsVisibleHeight = lyricsBoxHeight
                         LaunchedEffect(visible, hostSideDocked, stageImmersive, lyricsMode, isSidebarFullscreen) {
@@ -723,7 +743,13 @@ internal fun FullPlayerQueuePage(
                         }
                         }
 
-                        // 共享封面：随形态进度在唱片架居中封面矩形与沉浸目标矩形之间平移+缩放
+                        // 共享封面：随形态进度在唱片架居中封面矩形与沉浸目标矩形之间平移+缩放。
+                        // 边框宽度/颜色 alpha、阴影强度、圆角与封面矩形共用同一过渡进度连续插值，
+                        // 过渡中途不会瞬间替换样式，也不会出现无边框或双边框帧。
+                        val reflectionProgressProvider: () -> Float = {
+                            (presence.value.coerceIn(0f, 1f) *
+                                (1f - morphRead().coerceIn(0f, 1f))).coerceIn(0f, 1f)
+                        }
                         var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
                         Box(
                             modifier = Modifier
@@ -759,24 +785,19 @@ internal fun FullPlayerQueuePage(
                                     // 与居中卡片隐藏条件互补：过渡结束同一帧交给卡片，不做双份渲染
                                     val visible = pres < 0.999f || p > 0.001f
                                     alpha = if (visible && position != null && layoutRect != null) 1f else 0f
-                                    if (position != null && layoutRect != null && layoutRect.width > 0f) {
+                                    if (position != null && layoutRect != null &&
+                                        layoutRect.width > 0f && layoutRect.height > 0f
+                                    ) {
                                         val dx = position.center.x - layoutRect.center.x
                                         val dy = position.center.y - layoutRect.center.y
-                                        val scale = position.width / layoutRect.width
+                                        val sx = position.width / layoutRect.width
+                                        val sy = position.height / layoutRect.height
                                         if (dx.isFinite()) translationX = dx
                                         if (dy.isFinite()) translationY = dy
-                                        if (scale.isFinite() && scale > 0f) {
-                                            scaleX = scale
-                                            scaleY = scale
-                                        }
+                                        if (sx.isFinite() && sx > 0f) scaleX = sx
+                                        if (sy.isFinite() && sy > 0f) scaleY = sy
                                     }
                                 }
-                                .clip(coverShape)
-                                .border(
-                                    width = 1.dp,
-                                    color = MelodiaColors.Outline.copy(alpha = 0.35f),
-                                    shape = coverShape
-                                )
                                 .then(
                                     if (lyricsMode) {
                                         // 沉浸态点封面切到唱片架
@@ -786,17 +807,89 @@ internal fun FullPlayerQueuePage(
                                     }
                                 )
                         ) {
-                            AntiFlickerCoverImage(
-                                url = coverUrl,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val pres = presence.value.coerceIn(0f, 1f)
+                                        shadowElevation = PlayerColumnMetrics.CoverElevation.toPx() *
+                                            coverMorphShadowFactor(pres)
+                                        shape = coverShape
+                                        clip = true
+                                    }
+                                    .drawWithContent {
+                                        drawContent()
+                                        val pres = presence.value.coerceIn(0f, 1f)
+                                        val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
+                                        val borderAlpha = coverMorphBorderAlpha(pres)
+                                        if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
+                                            val half = borderWidthPx / 2f
+                                            val radiusPx = CoverFlowCorner.toPx()
+                                            drawRoundRect(
+                                                color = coverOutlineColor.copy(alpha = borderAlpha),
+                                                topLeft = Offset(half, half),
+                                                size = Size(
+                                                    (size.width - borderWidthPx).coerceAtLeast(0f),
+                                                    (size.height - borderWidthPx).coerceAtLeast(0f)
+                                                ),
+                                                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                style = Stroke(width = borderWidthPx)
+                                            )
+                                        }
+                                    }
+                            ) {
+                                AntiFlickerCoverImage(
+                                    url = coverUrl,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            // 倒影：与封面共用同一层 2D 变换，因此间距与缩放始终跟随封面；
+                            // 透明度 / 高度 / 渐变强度随同一过渡进度连续淡入淡出，不再等封面到位后闪现
+                            Box(
+                                modifier = Modifier
+                                    .offset(y = coverSize)
+                                    .fillMaxWidth()
+                                    .height(coverSize * CoverFlowReflectionRatio)
+                                    .graphicsLayer {
+                                        val metrics = flowReflectionMetrics(reflectionProgressProvider())
+                                        alpha = metrics.alpha
+                                        shape = coverShape
+                                        clip = true
+                                        compositingStrategy = CompositingStrategy.Offscreen
+                                    }
+                                    .drawWithContent {
+                                        val metrics = flowReflectionMetrics(reflectionProgressProvider())
+                                        if (metrics.alpha <= 0.001f || metrics.heightFactor <= 0.001f) {
+                                            return@drawWithContent
+                                        }
+                                        clipRect(
+                                            right = size.width,
+                                            bottom = size.height * metrics.heightFactor
+                                        ) {
+                                            this@drawWithContent.drawContent()
+                                            drawRect(
+                                                brush = coverFlowReflectionBrush(metrics.gradientStrength),
+                                                blendMode = BlendMode.DstIn
+                                            )
+                                        }
+                                    }
+                            ) {
+                                AntiFlickerCoverImage(
+                                    url = coverUrl,
+                                    modifier = Modifier
+                                        .requiredSize(coverSize)
+                                        .graphicsLayer { scaleY = -1f }
+                                )
+                            }
                         }
 
                         // 底栏：覆盖在内容之上，不参与内容列高；圆形中性按钮组。
                         // 三种状态共用同一套间距：左 = 右 = 底 = 封面外侧安全边距（宽 68dp / 窄 52dp）。
                         // 侧边层居中；全屏沉浸贴封面所在侧；全屏唱片架随触摸侧；层间切换按 dockT 连续位移。
                         val barMargin = queueControlBarMargin(wideProgress)
-                        val barFullTargetOnRight = if (stageImmersive) !panelAtStart else controlsOnRight
+                        // 唱片架与沉浸共用同一套左右手判定与水平定位逻辑，不再给沉浸单独算锚点
+                        val barFullTargetOnRight = controlsOnRight
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -867,16 +960,53 @@ private data class QueueLayerGeometry(
     val lyricsColumnWidth: androidx.compose.ui.unit.Dp
 )
 
-// 两个外接框按进度整体插值（中心、宽高一起走，共享封面只做平移+缩放）
-private fun lerpRect(start: Rect, stop: Rect, fraction: Float): Rect {
+// 从普通播放页新进入队列页时（presence 还在 0→1 的进入段）应直接把形态进度对齐到目标形态，
+// 不沿用上一形态残留的 morph 值，否则封面会先飞旧形态再折向新形态（表现为先竖后横/单轴跳段）
+internal fun shouldSnapQueueMorphOnEntry(visible: Boolean, presence: Float): Boolean =
+    visible && presence < 0.999f
+
+// 形态过渡统一二维几何：x/y/宽度/高度/圆角全部按同一进度同时插值，
+// 起止点在不同轴上时中心路径自然是斜线，不做先竖后横或单轴跳段。
+internal data class PlayerMorphRect(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val cornerRadius: Float
+)
+
+internal fun lerpPlayerMorphRect(
+    start: PlayerMorphRect,
+    stop: PlayerMorphRect,
+    fraction: Float
+): PlayerMorphRect {
     val f = fraction.coerceIn(0f, 1f)
-    return Rect(
+    return PlayerMorphRect(
         left = start.left + (stop.left - start.left) * f,
         top = start.top + (stop.top - start.top) * f,
-        right = start.right + (stop.right - start.right) * f,
-        bottom = start.bottom + (stop.bottom - start.bottom) * f
+        width = start.width + (stop.width - start.width) * f,
+        height = start.height + (stop.height - start.height) * f,
+        cornerRadius = start.cornerRadius + (stop.cornerRadius - start.cornerRadius) * f
     )
 }
+
+// 两个外接框按进度整体插值（中心、宽高一起走，共享封面只做平移+缩放）
+private fun lerpRect(start: Rect, stop: Rect, fraction: Float): Rect {
+    val morph = lerpPlayerMorphRect(
+        PlayerMorphRect(start.left, start.top, start.width, start.height, CoverFlowCorner.value),
+        PlayerMorphRect(stop.left, stop.top, stop.width, stop.height, CoverFlowCorner.value),
+        fraction
+    )
+    return Rect(morph.left, morph.top, morph.left + morph.width, morph.top + morph.height)
+}
+
+// 封面边框/阴影随形态过渡进度连续插值：普通页（无描边 + CoverElevation 阴影）↔ 队列页（1dp 描边 + 无阴影）
+internal const val CoverMorphBorderMaxAlpha = 0.35f
+internal val CoverMorphCornerRadius = CoverFlowCorner
+internal fun coverMorphBorderWidthDp(progress: Float): Float = progress.coerceIn(0f, 1f)
+internal fun coverMorphBorderAlpha(progress: Float): Float =
+    CoverMorphBorderMaxAlpha * progress.coerceIn(0f, 1f)
+internal fun coverMorphShadowFactor(progress: Float): Float = 1f - progress.coerceIn(0f, 1f)
 
 // 侧边 ↔ 全屏插值：只在 Dp 维度做线性插值，几何值全部来自同一组布局量
 private fun lerpDp(start: androidx.compose.ui.unit.Dp, stop: androidx.compose.ui.unit.Dp, fraction: Float): androidx.compose.ui.unit.Dp =
@@ -901,7 +1031,7 @@ private fun QueuePageTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 与侧边播放页完全同一条落点：状态栏 inset + 16dp，起始边距与底栏控制条同一锚点（40dp）
+            // 与普通播放页、唱片架共用同一左上角锚点：状态栏 inset + 16dp、视觉起始 24dp
             .padding(top = melodiaStatusBarTopPadding() + FullPlayerTopBarTopInset)
             .padding(
                 start = QueueTopBarStartInset +

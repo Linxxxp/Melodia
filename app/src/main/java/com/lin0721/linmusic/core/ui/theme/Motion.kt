@@ -36,8 +36,15 @@ val PanelRiseSpec = tween<Float>(300, easing = FastOutSlowInEasing)
 const val PanelReflowFadeFromAlpha = 0.5f
 val PanelReflowFadeSpec = tween<Float>(150, easing = LinearEasing)
 
-// 播放面板在侧栏与全屏之间切换：左边缘向左铺满 / 收回
-val PanelFullscreenSpec = tween<Float>(320, easing = FastOutSlowInEasing)
+// 播放器所有形态过渡（普通页↔唱片架/沉浸、唱片架↔沉浸、侧边↔全屏）共用的唯一节奏：
+// 0.92/210 过阻尼弹簧，起止点不同轴时 x/y/宽高/圆角按同一进度同时插值，自然走斜线
+val PlayerMorphSpec: SpringSpec<Float> = spring(
+    dampingRatio = 0.92f,
+    stiffness = 210f
+)
+
+// 播放面板在侧栏与全屏之间切换：左边缘向左铺满 / 收回，沿用形态过渡同一弹簧节奏
+val PanelFullscreenSpec: SpringSpec<Float> = PlayerMorphSpec
 
 // 平板播放面板开合导致页面列数、卡片尺寸整体切换时，卡片与区块从旧位置/尺寸过渡到新排版的时长
 const val LayoutReflowDurationMs = 300
