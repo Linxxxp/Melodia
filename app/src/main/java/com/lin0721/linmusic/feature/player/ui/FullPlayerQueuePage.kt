@@ -765,11 +765,22 @@ internal fun FullPlayerQueuePage(
                         }
 
                         // 底栏：覆盖在内容之上，不参与内容列高；圆形中性按钮组。
-                        // 三种状态共用同一套间距：左 = 右 = 底 = 封面外侧安全边距（宽 68dp / 窄 52dp）。
-                        // 侧边层居中；全屏沉浸贴封面所在侧；全屏唱片架随触摸侧；层间切换按 dockT 连续位移。
+                        // 唱片架与沉浸共用同一套水平规则：跟随触摸左右，左侧基准边距 L 由封面中心推导：
+                        // L = 封面中心到面板侧边距离 - 控制栏宽度/2；靠左时左边距 = L（中心对齐封面中心），
+                        // 靠右时右边距 = 同一 L，左右数值一致对称。侧边停靠封面居中，等价于居中（仍走 centered 分支）。
                         val barMargin = queueControlBarMargin(wideProgress)
-                        // 唱片架与沉浸共用同一套左右手判定与水平定位逻辑，不再给沉浸单独算锚点
                         val barFullTargetOnRight = controlsOnRight
+                        val controlBarWidth = floatingControlBarWidth(maxW)
+                        val coverCenterFromEdge = if (panelAtStart) {
+                            coverTargetLeft + coverSize / 2
+                        } else {
+                            maxW - (coverTargetLeft + coverSize / 2)
+                        }
+                        val controlBarSideMargin = queueControlBarSideMargin(
+                            availableWidth = maxW,
+                            coverCenterFromEdge = coverCenterFromEdge,
+                            barWidth = controlBarWidth
+                        )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -777,8 +788,6 @@ internal fun FullPlayerQueuePage(
                                 .zIndex(3f)
                                 .graphicsLayer { alpha = presence.value.coerceIn(0f, 1f) }
                                 .padding(
-                                    start = barMargin,
-                                    end = barMargin,
                                     top = 4.dp,
                                     bottom = barMargin
                                 )
@@ -790,17 +799,7 @@ internal fun FullPlayerQueuePage(
                                 controlsOnRight = barFullTargetOnRight,
                                 centered = !hasDockToggle && hostSideDocked,
                                 layerDockProgress = if (hasDockToggle) dockT else null,
-                                // 全屏/侧边沉浸统一中心对中心：控制栏水平中心对准沉浸歌词盒中心；
-                                // 唱片架保持原有左右手定位，不受影响
-                                centerAnchorX = if (lyricsMode) {
-                                    val lyricsCenter = immersiveControlBarAnchorX(
-                                        boxLeft = lyricsBoxStart,
-                                        boxWidth = lyricsColumnWidth + horizontalPadding * 2
-                                    )
-                                    (lyricsCenter - barMargin).coerceAtLeast(0.dp)
-                                } else {
-                                    null
-                                },
+                                sideMargin = controlBarSideMargin,
                                 onToggleView = { onToggleLyricsMode(!lyricsMode) },
                                 onPlayPrevious = onPlayPrevious,
                                 onTogglePlayPause = onTogglePlayPause,

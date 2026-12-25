@@ -213,18 +213,64 @@ class PlayerPresentationStateTest {
     }
 
     @Test
-    fun `immersive control bar centers on lyric box center in both mirror layouts`() {
-        // 侧边停靠：歌词盒占满可用宽，中心 = 屏幕中心
-        assertEquals(360.dp, immersiveControlBarAnchorX(boxLeft = 16.dp, boxWidth = 688.dp))
-        // 全屏镜像：封面在左/歌词在右 与 封面在右/歌词在左，中心随歌词盒水平位置移动
-        assertEquals(588.dp, immersiveControlBarAnchorX(boxLeft = 376.dp, boxWidth = 424.dp))
-        assertEquals(172.dp, immersiveControlBarAnchorX(boxLeft = 16.dp, boxWidth = 312.dp))
-        // 中心对中心：控制栏中心落在锚点上（anchor=600, bar=200 → offset=500）
-        assertEquals(500.dp, floatingControlBarAnchorOffset(maxOffset = 1000.dp, barWidth = 200.dp, anchorX = 600.dp))
-        // 贴边时夹在 0，不产生负偏移
-        assertEquals(0.dp, floatingControlBarAnchorOffset(maxOffset = 1000.dp, barWidth = 200.dp, anchorX = 50.dp))
-        // 全屏沉浸歌词最小字号下限为 20sp
-        assertEquals(20f, ImmersiveLyricMinFontSp)
+    fun `control bar side margin is symmetric and centers on cover when placed left`() {
+        // 宽屏：控制栏宽 232dp，封面中心距边 208dp → L = 208 - 116 = 92dp
+        val width = 1200.dp
+        val barWidth = floatingControlBarWidth(width)
+        assertEquals(232.dp, barWidth)
+        val leftMargin = queueControlBarSideMargin(
+            availableWidth = width,
+            coverCenterFromEdge = 208.dp,
+            barWidth = barWidth
+        )
+        assertEquals(92.dp, leftMargin)
+        // 靠左：左边距 L，控制栏水平中心 = 封面中心
+        val leftOffset = leftMargin
+        assertEquals(208.dp, leftOffset + barWidth / 2)
+        // 靠右：右边距取同一个 L，左右边距数值一致、对称
+        val rightOffset = width - barWidth - leftMargin
+        assertEquals(876.dp, rightOffset)
+        assertEquals(leftMargin, width - rightOffset - barWidth)
+
+        // 镜像布局（封面在右）：距封面侧边距离相同 → 同一个 L，靠右时中心对准封面中心
+        val mirrorCoverCenter = width - 208.dp
+        val mirrorMargin = queueControlBarSideMargin(
+            availableWidth = width,
+            coverCenterFromEdge = width - mirrorCoverCenter,
+            barWidth = barWidth
+        )
+        assertEquals(leftMargin, mirrorMargin)
+        assertEquals(mirrorCoverCenter, (width - barWidth - mirrorMargin) + barWidth / 2)
+
+        // 侧边停靠面板：封面水平居中，L 与居中偏移等价（448dp 面板：L = 224 - 116 = 108 = (448-232)/2）
+        val dockWidth = 448.dp
+        val dockBarWidth = floatingControlBarWidth(dockWidth)
+        val dockCentered = floatingControlBarCenteredOffset((dockWidth - dockBarWidth).coerceAtLeast(0.dp))
+        val dockL = queueControlBarSideMargin(
+            availableWidth = dockWidth,
+            coverCenterFromEdge = dockWidth / 2,
+            barWidth = dockBarWidth
+        )
+        assertEquals(dockCentered, dockL)
+
+        // 窄屏夹紧：封面中心小于半个控制栏宽时 L 夹到 0，不产生负偏移 / 不向右溢出
+        val narrowWidth = 320.dp
+        val narrowBarWidth = floatingControlBarWidth(narrowWidth)
+        val narrowL = queueControlBarSideMargin(
+            availableWidth = narrowWidth,
+            coverCenterFromEdge = 100.dp,
+            barWidth = narrowBarWidth
+        )
+        assertEquals(0.dp, narrowL)
+        // 上限夹在可用宽度 1/4 内，不把控制栏挤到中间
+        val clamped = queueControlBarSideMargin(
+            availableWidth = width,
+            coverCenterFromEdge = 700.dp,
+            barWidth = barWidth
+        )
+        assertEquals(width / 4, clamped)
+        // 全屏沉浸歌词最小字号下限为 15sp
+        assertEquals(15f, ImmersiveLyricMinFontSp)
     }
 
     @Test
