@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -111,6 +112,8 @@ private const val COVER_FLOW_CAMERA_UNIT = 72f
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 internal const val CoverFlowReflectionRatio = 0.4f
+// 倒影默认位置相对封面底边整体下移：按封面宽度 760 时下移 280 的比例随封面尺寸等比缩放（试验值）
+internal const val CoverFlowReflectionDownshiftRatio = 280f / 760f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
 // 唱片架整体（封面 + 倒影 + 信息条）相对垂直中心再往下移一点
@@ -222,6 +225,8 @@ internal fun PlayQueueCoverFlow(
     recenterRequest: Int = 0,
     // 整页任意触摸都会投递一次，用来重置静置计时
     interactionChannel: ReceiveChannel<Unit>? = null,
+    // 触摸唱片信息条时通知页面：与整页其它区域一致地显示顶栏/底栏并重置 5 秒静置计时
+    onInfoBarInteraction: () -> Unit = {},
     // 居中封面屏幕外接框查询，供切到歌词形态时把封面从唱片架连续平移到左侧
     centerBounds: CoverFlowCenterBounds? = null,
     // 过渡期间居中卡片的透明度（0 与浮动封面同帧交接，避免旧封面残留/闪帧）
@@ -684,6 +689,7 @@ internal fun PlayQueueCoverFlow(
                             highResDistance = highResDistance,
                             centerReflectionVisible = centerReflectionVisible,
                             swipeState = centerSwipeState,
+                            onInfoBarInteraction = onInfoBarInteraction,
                             modifier = Modifier.offset(x = centeredLeft, y = cardTop)
                         )
                     }
@@ -717,6 +723,7 @@ private fun CoverFlowCard(
     highResDistance: Float,
     centerReflectionVisible: Boolean,
     swipeState: CoverSwipeState,
+    onInfoBarInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val rawCoverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
@@ -820,7 +827,8 @@ private fun CoverFlowCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = coverSize)
+                        // 倒影整体下移（按封面宽 760 下移 280 等比缩放），本体位置不动
+                        .offset(y = coverSize + coverSize * CoverFlowReflectionDownshiftRatio)
                         .fillMaxWidth()
                         .height(coverSize * reflectionRatio)
                         .graphicsLayer {
@@ -871,6 +879,7 @@ private fun CoverFlowCard(
             item = item,
             isCurrent = isCurrent,
             alpha = { labelAlpha(distanceProvider()) * centerReveal() },
+            onTouch = onInfoBarInteraction,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -976,12 +985,23 @@ private fun CoverFlowCardLabel(
     item: QueueItem,
     isCurrent: Boolean,
     alpha: () -> Float,
+    onTouch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val currentOnTouch by rememberUpdatedState(onTouch)
     // 不做任何底衬（保持干净）：对比度交给下方流光渐变背景，靠相邻卡信息按重叠程度淡出避免压字
     Column(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha() }
+            // 信息条区域单独观察触摸（Initial 只观察不消费）：与整页其它区域一致地显示顶栏/底栏并重置 5 秒计时
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        currentOnTouch()
+                    }
+                }
+            }
             .padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

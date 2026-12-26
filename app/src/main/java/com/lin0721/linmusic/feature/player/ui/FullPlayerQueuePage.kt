@@ -661,6 +661,12 @@ internal fun FullPlayerQueuePage(
                                     onPlayAtIndex = onPlayAtIndex,
                                     recenterRequest = recenterRequest,
                                     interactionChannel = interactionChannel,
+                                    // 触摸唱片信息条与触摸整页其它区域走同一套顶栏/底栏显示与 5 秒静置重置
+                                    onInfoBarInteraction = {
+                                        interactionChannel.trySend(Unit)
+                                        barInteractionChannel.trySend(Unit)
+                                        setFloatingBarVisible(true)
+                                    },
                                     centerBounds = coverCenterBounds,
                                     // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
                                     centerCardAlphaProvider = {
@@ -816,7 +822,8 @@ internal fun FullPlayerQueuePage(
                                 if (sharedReflectionComposed) {
                                     Box(
                                         modifier = Modifier
-                                            .offset(y = coverSize)
+                                            // 倒影整体下移（按封面宽 760 下移 280 等比缩放），本体位置不动
+                                            .offset(y = coverSize + coverSize * CoverFlowReflectionDownshiftRatio)
                                             .fillMaxWidth()
                                             .height(coverSize * CoverFlowReflectionRatio)
                                             .graphicsLayer {

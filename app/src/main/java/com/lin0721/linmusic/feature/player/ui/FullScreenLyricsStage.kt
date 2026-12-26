@@ -504,6 +504,9 @@ internal fun FullScreenLyricsStage(
                                 lineHeight = (nextFontSize * 1.32f).sp,
                                 fontFamily = lyricsFont,
                                 fontWeight = FontWeight.Medium,
+                                // 与字号测量/当前句绘制保持同一字间距（默认会继承 LocalTextStyle 的 0.5sp，
+                                // 导致按实测宽度刚好放下的下一句被额外字距挤到换行）
+                                letterSpacing = 0.sp,
                                 color = if (nextLineAlphaMorphProvider == null) {
                                     ink.copy(alpha = ink.alpha * (if (isCurrentSlot) InactiveLineAlpha else 0f))
                                 } else {
