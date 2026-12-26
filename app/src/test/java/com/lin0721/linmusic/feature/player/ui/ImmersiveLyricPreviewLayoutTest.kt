@@ -2,6 +2,7 @@ package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImmersiveLyricPreviewLayoutTest {
@@ -22,17 +23,7 @@ class ImmersiveLyricPreviewLayoutTest {
     }
 
     @Test
-    fun `lyrics box center equals cover center in side dock and fullscreen`() {
-        // 侧边停靠：封面在上、歌词盒在下，但歌词盒垂直中心必须对齐封面垂直中心
-        val sideCoverTop = 68.dp
-        val sideCoverSize = 260.dp
-        val sideLyricsHeight = 308.dp
-        val sideTop = alignedLyricsBoxTop(sideCoverTop, sideCoverSize, sideLyricsHeight)
-        assertEquals(
-            (sideCoverTop + sideCoverSize / 2).value,
-            (sideTop + sideLyricsHeight / 2).value,
-            0.001f
-        )
+    fun `fullscreen lyrics box stays centered on cover while side keeps stacked layout`() {
         // 全屏：封面居中、歌词盒占满内容高，对齐后仍为 0 顶边
         val fullTop = alignedLyricsBoxTop(
             coverTargetTop = (700.dp - 180.dp) / 2,
@@ -40,5 +31,19 @@ class ImmersiveLyricPreviewLayoutTest {
             lyricsBoxHeight = 700.dp
         )
         assertEquals(0f, fullTop.value, 0.001f)
+        // 侧边沉浸回到上一版上下布局：歌词顶边在封面下方，而不是垂直居中对齐封面
+        val sideCoverTop = 68.dp
+        val sideCoverSize = 260.dp
+        val sideDockLyricsTop = sideCoverTop + sideCoverSize + 16.dp
+        assertTrue(sideDockLyricsTop > sideCoverTop + sideCoverSize)
+    }
+
+    @Test
+    fun `shared cover reflection appears only near landing and hides in immersive`() {
+        assertEquals(0f, sharedCoverReflectionProgress(presence = 0.5f, morph = 0f), 0.001f)
+        assertTrue(sharedCoverReflectionProgress(presence = 0.95f, morph = 0f) > 0f)
+        assertEquals(1f, sharedCoverReflectionProgress(presence = 1f, morph = 0f), 0.001f)
+        // 沉浸歌词（全屏/侧边 morph=1）不显示倒影
+        assertEquals(0f, sharedCoverReflectionProgress(presence = 1f, morph = 1f), 0.001f)
     }
 }

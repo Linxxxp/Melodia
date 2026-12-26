@@ -47,6 +47,9 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.lin0721.linmusic.core.log.AppLogger
+import com.lin0721.linmusic.core.player.CoverSizeEdge
+import com.lin0721.linmusic.core.player.coverMemoryCacheKey
+import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.plugin.LayoutBackdrop
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -65,8 +68,8 @@ import kotlin.math.sin
 
 private const val TAG = "CoverBlurBackdrop"
 
-// 背景只需要低分辨率封面，模糊后细节不可见
-private const val BACKDROP_DECODE_EDGE = 256
+// 背景只需要低分辨率封面，模糊后细节不可见（与边缘槽/倒影共用 240 规格）
+private const val BACKDROP_DECODE_EDGE = CoverSizeEdge
 
 // Android 12 以下没有 RenderEffect，先缩到这个长边再放大，用双线性插值近似模糊
 private const val SOFT_BLUR_EDGE = 24
@@ -88,7 +91,7 @@ fun CoverBlurBackdrop(
 ) {
     val context = LocalContext.current
     val motion = LocalUiMotion.current
-    val canonical = remember(coverUrl) { coverUrl.substringBefore("?param=") }
+    val canonical = remember(coverUrl) { coverUrlForSize(coverUrl, BACKDROP_DECODE_EDGE) }
     val softBlur = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && style.blur > 0f
     var shown by remember { mutableStateOf<CoverFrame?>(null) }
     var outgoing by remember { mutableStateOf<CoverFrame?>(null) }
@@ -184,6 +187,7 @@ internal suspend fun loadCoverBitmap(context: Context, canonicalUrl: String, max
         val request = ImageRequest.Builder(context)
             .data(canonicalUrl)
             .size(maxEdge, maxEdge)
+            .memoryCacheKey(coverMemoryCacheKey(canonicalUrl, maxEdge))
             .allowHardware(false)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .build()

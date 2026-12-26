@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.player.CoverSizeLarge
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.SwipeCoverSpringSpec
 import com.lin0721.linmusic.core.ui.theme.UiMotion
@@ -280,7 +281,9 @@ fun SwipeToSkipCover(
     // 单击封面：播放页用来展开/收起，为 null 时不注册点击手势
     onClick: (() -> Unit)? = null,
     gesturesEnabled: Boolean = true,
-    primaryOverlay: (@Composable () -> Unit)? = null
+    primaryOverlay: (@Composable () -> Unit)? = null,
+    // 播放页封面统一按 640 量化规格解码并写入量化的 memoryCacheKey，与预取/取色命中同一份缓存
+    coverTargetPx: Int? = CoverSizeLarge
 ) {
     val motion = LocalUiMotion.current
     val scope = rememberCoroutineScope()
@@ -557,6 +560,7 @@ fun SwipeToSkipCover(
                     elevation = elevation,
                     contentPadding = contentPadding,
                     translationXProvider = layer.translationXProvider,
+                    targetPx = coverTargetPx,
                     onBoundsChanged = if (layer.isPrimary) {
                         { bounds -> primaryCoverBounds = bounds }
                     } else {
@@ -586,6 +590,7 @@ private fun SwipeCoverLayer(
     elevation: Dp,
     contentPadding: Dp,
     translationXProvider: () -> Float,
+    targetPx: Int?,
     onBoundsChanged: ((CoverPreviewBounds?) -> Unit)? = null,
     overlay: (@Composable () -> Unit)? = null
 ) {
@@ -639,6 +644,7 @@ private fun SwipeCoverLayer(
                 url = url,
                 contentScale = contentScale,
                 onImageLoaded = onImageLoaded,
+                targetPx = targetPx,
                 modifier = Modifier.fillMaxSize()
             )
             overlay()
@@ -648,6 +654,7 @@ private fun SwipeCoverLayer(
             url = url,
             contentScale = contentScale,
             onImageLoaded = onImageLoaded,
+            targetPx = targetPx,
             modifier = layerModifier
         )
     }

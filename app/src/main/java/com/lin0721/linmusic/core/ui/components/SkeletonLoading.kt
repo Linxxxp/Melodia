@@ -40,7 +40,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.toBitmap
+import com.lin0721.linmusic.core.player.coverMemoryCacheKey
+import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
@@ -103,13 +106,17 @@ fun AntiFlickerCoverImage(
     url: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    onImageLoaded: ((android.graphics.Bitmap) -> Unit)? = null
+    onImageLoaded: ((android.graphics.Bitmap) -> Unit)? = null,
+    // 指定后显式按量化尺寸解码并写入量化的 memoryCacheKey，避免同图多尺寸重复解码
+    targetPx: Int? = null,
+    crossfadeEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val latestOnImageLoaded by rememberUpdatedState(onImageLoaded)
-    var isLoaded by remember(url) { mutableStateOf(false) }
-    var isError by remember(url) { mutableStateOf(false) }
+    val bucket = targetPx?.let(::quantizedCoverTargetPx)
+    var isLoaded by remember(url, bucket) { mutableStateOf(false) }
+    var isError by remember(url, bucket) { mutableStateOf(false) }
 
     Box(modifier = modifier) {
         if (url.isEmpty() || !isLoaded || isError) {
@@ -118,9 +125,16 @@ fun AntiFlickerCoverImage(
 
         if (url.isNotEmpty()) {
             AsyncImage(
-                model = remember(url) {
+                model = remember(url, bucket, crossfadeEnabled) {
                     ImageRequest.Builder(context)
                         .data(url)
+                        .apply {
+                            if (bucket != null) {
+                                size(bucket, bucket)
+                                memoryCacheKey(coverMemoryCacheKey(url, bucket))
+                            }
+                            crossfade(crossfadeEnabled)
+                        }
                         .build()
                 },
                 contentDescription = null,

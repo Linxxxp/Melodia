@@ -61,7 +61,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.player.CoverSizeEdge
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.coverUrlForSize
+import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
 import com.lin0721.linmusic.core.ui.components.AntiFlickerCoverImage
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
@@ -92,7 +95,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 // cameraDistance 传的是像素，Skia 内部按 inches 换算（×72），所以换算回像素要再除以 72
 private const val COVER_FLOW_FIRST_GAP_RATIO = 0.52f
 private const val COVER_FLOW_STEP_GAP_RATIO = 0.28f
-private const val COVER_FLOW_RANGE_RATIO = 0.44f
+// 可见窗口按 coverFlowAlpha >= 0.15 反推（手机稳定态约 5 张），拖动时多留一格低清
+internal const val COVER_FLOW_VISIBLE_ALPHA_THRESHOLD = 0.15f
+private const val COVER_FLOW_MAX_VISIBLE_RANGE = 12
+// 超过该槽位距离的跳转先落到目标邻格再走短弹簧，避免沿途逐槽请求
+internal const val COVER_FLOW_JUMP_THRESHOLD_SLOTS = 4.5f
 private const val COVER_FLOW_MAX_ROTATION_DEG = 62f
 private const val COVER_FLOW_CENTER_SCALE = 1.10f
 private const val COVER_FLOW_NEIGHBOR_SCALE = 0.82f
@@ -223,6 +230,8 @@ internal fun PlayQueueCoverFlow(
     centerRevealAlphaProvider: (() -> Float)? = null,
     isLiked: Boolean = false,
     onToggleLike: () -> Unit = {},
+    // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影
+    centerReflectionVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val size = queue.size
@@ -330,6 +339,11 @@ internal fun PlayQueueCoverFlow(
 
             fun settleTo(target: Float, velocityPxPerSec: Float) {
                 settleJob?.cancel()
+                val jumped = abs(target - page) > COVER_FLOW_JUMP_THRESHOLD_SLOTS
+                if (jumped) {
+                    // 远距离跳转先直接落到目标邻格，再只走一格短弹簧，不沿途逐槽加载
+                    page = coverFlowSettleStartPage(page, target)
+                }
                 if (!motion.enabled) {
                     page = target
                     browsing = false
@@ -340,9 +354,13 @@ internal fun PlayQueueCoverFlow(
                     browsing = false
                     return
                 }
-                // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
-                val velocitySlots = (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
-                    .coerceIn(-COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS, COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS)
+                // 松手速度直接作为弹簧初速：先快后慢收敛落位；远跳后改用 0 初速走短弹簧
+                val velocitySlots = if (jumped) {
+                    0f
+                } else {
+                    (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
+                        .coerceIn(-COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS, COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS)
+                }
                 settleJob = scope.launch {
                     animate(
                         initialValue = page,
@@ -374,21 +392,31 @@ internal fun PlayQueueCoverFlow(
                 }
             }
 
+            // 屏幕边缘的淡出区间：卡片中心越过 fadeStart 开始二次淡出，超出 fadeEnd 完全透明
+            val edgeFadeStart = maxWidth.value / 2f - 80f
+            val edgeFadeEnd = edgeFadeStart + 80f + coverSize.value * 0.5f
             // 拖动/落位过程中 page 每帧都在变，所以整条链路上不在（组合期）读它：
             // 只有「整页跨到下一格」「越过半格」时用 derivedStateOf 触发一次重组，逐卡的几何全部放到绘制期算
             val baseSlot by remember { derivedStateOf { floor(page).toInt() } }
+            val centerSlot by remember { derivedStateOf { page.roundToInt() } }
             // 叠放层级按与连续中心位置的距离决定：越近越后画（在上）；排序只在跨过半格时变化，
             // 用半格刻度做 derivedStateOf，拖动过程中不会逐帧重组
             val orderTick by remember { derivedStateOf { floor(page * 2f).toInt() } }
-            // 视口外的不组合：按中心距推算可见范围
-            val visibleRange = ceil((maxWidth.value / 2f) / (coverSize.value * COVER_FLOW_RANGE_RATIO))
-                .toInt()
-                .coerceIn(4, 14)
+            // 稳定可见窗口按 coverFlowAlpha >= 0.15 反推；拖动/落位时多留一格用 240 低清
+            val baseVisibleRange = remember(maxWidth, coverSize) {
+                coverFlowVisibleRange(coverSize.value, edgeFadeStart, edgeFadeEnd)
+            }
+            val visibleRange = baseVisibleRange + if (browsing) 1 else 0
             // 同一首在环形排布下可能对应多个槽位，只保留离视口中心最近的那个
-            val visibleSlots = remember(baseSlot, visibleRange, size) {
-                (baseSlot - visibleRange..baseSlot + visibleRange)
-                    .sortedBy { abs(it - baseSlot) }
+            val visibleSlots = remember(centerSlot, visibleRange, size) {
+                (centerSlot - visibleRange..centerSlot + visibleRange)
+                    .sortedBy { abs(it - centerSlot) }
                     .distinctBy { modulo(it, size) }
+            }
+            val centerTargetPx = remember(coverPx) { quantizedCoverTargetPx(coverPx) }
+            // 只有封面临近落位时才显示居中卡镜像倒影，切换过程中不叠两份
+            val centerReflectionSettled by remember {
+                derivedStateOf { abs(page - page.roundToInt()) < 0.05f }
             }
             // 自远向近绘制，离连续中心最近的项最后画、压住后方卡片；半格区间内距离次序恒定
             val drawOrder = remember(visibleSlots, orderTick) {
@@ -405,9 +433,6 @@ internal fun PlayQueueCoverFlow(
                     occurrence
                 }
             }
-            // 屏幕边缘的淡出区间：卡片中心越过 fadeStart 开始二次淡出，超出 fadeEnd 完全透明
-            val edgeFadeStart = maxWidth.value / 2f - 80f
-            val edgeFadeEnd = edgeFadeStart + 80f + coverSize.value * 0.5f
             val pageProvider = { page }
             val labelAlphaProvider: (Float) -> Float = { distance ->
                 val centered = if (distance < 0.5f) 1f else 0f
@@ -533,21 +558,25 @@ internal fun PlayQueueCoverFlow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(size, currentIndex, coverPx, visibleRange, cardTopPx, labelReservePx) {
+                        .pointerInput(size, currentIndex, coverPx, baseVisibleRange, cardTopPx, labelReservePx, edgeFadeStart, edgeFadeEnd) {
                             // 用按下瞬间的几何快照（传入当时的 page，而不是滑动中的实时 page）判断点了哪张卡；
                             // 重叠区域只命中该点最上层（离中心最近）的卡，后方卡片不抢点击
                             fun hitSlotAt(x: Float, y: Float, pageSnapshot: Float): Int {
                                 val centerX = this.size.width / 2f
-                                val baseSlot = floor(pageSnapshot).toInt()
+                                val anchorSlot = pageSnapshot.roundToInt()
                                 var hitSlot = Int.MIN_VALUE
                                 var hitCenterDistance = Float.MAX_VALUE
                                 var hitDx = Float.MAX_VALUE
-                                for (slot in baseSlot - visibleRange..baseSlot + visibleRange) {
+                                for (slot in anchorSlot - baseVisibleRange..anchorSlot + baseVisibleRange) {
                                     val delta = slot - pageSnapshot
                                     val distance = abs(delta)
+                                    val offsetDp = coverFlowOffsetDp(delta, coverSize.value)
+                                    // 命中范围与可见窗口同步：透明度低于阈值的卡片不参与命中
+                                    if (coverFlowAlpha(distance, abs(offsetDp), edgeFadeStart, edgeFadeEnd) <
+                                        COVER_FLOW_VISIBLE_ALPHA_THRESHOLD
+                                    ) continue
                                     val scale = coverFlowScale(distance)
-                                    val cardCenterX = centerX +
-                                        coverFlowOffsetDp(delta, coverSize.value) * density.density
+                                    val cardCenterX = centerX + offsetDp * density.density
                                     val rotation = abs(coverFlowRotationDeg(delta))
                                     val halfWidth = coverPx * scale *
                                         cos(Math.toRadians(rotation.toDouble())).toFloat() / 2f
@@ -651,6 +680,9 @@ internal fun PlayQueueCoverFlow(
                             labelAlpha = labelAlphaProvider,
                             centerCardAlphaProvider = centerCardAlphaProvider,
                             centerRevealAlphaProvider = centerRevealAlphaProvider,
+                            centerSlot = centerSlot,
+                            centerTargetPx = centerTargetPx,
+                            centerReflectionVisible = centerReflectionVisible && centerReflectionSettled,
                             swipeState = centerSwipeState,
                             modifier = Modifier.offset(x = centeredLeft, y = cardTop)
                         )
@@ -680,13 +712,27 @@ private fun CoverFlowCard(
     labelAlpha: (Float) -> Float,
     centerCardAlphaProvider: (() -> Float)?,
     centerRevealAlphaProvider: (() -> Float)?,
+    centerSlot: Int,
+    centerTargetPx: Int,
+    centerReflectionVisible: Boolean,
     swipeState: CoverSwipeState,
     modifier: Modifier = Modifier
 ) {
-    val coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
+    val rawCoverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
+    val isCenterCard = slot == centerSlot
+    val coverTargetPx = if (isCenterCard) centerTargetPx else CoverSizeEdge
+    val coverUrl = remember(rawCoverUrl, coverTargetPx) {
+        coverUrlForSize(rawCoverUrl, coverTargetPx)
+    }
+    val reflectionUrl = remember(rawCoverUrl, isCenterCard, coverUrl) {
+        if (isCenterCard) coverUrl else coverUrlForSize(rawCoverUrl, CoverSizeEdge)
+    }
     val shape = RoundedCornerShape(CoverFlowCorner)
     val density = LocalDensity.current
     val coverHeightPx = with(density) { coverSize.toPx() }
+    val vinylReflectionExtraPx = remember(coverHeightPx, density) {
+        vinylReflectionExtraOffsetPx(coverHeightPx, density.density)
+    }
     // 只有居中且正在播放的那张卡接受手势并绘制黑胶；两侧卡始终零进度
     val cardSwipeFrame: () -> CoverSwipeFrame = {
         if (isCurrent && abs(slot - pageProvider()) < 0.5f) {
@@ -746,7 +792,7 @@ private fun CoverFlowCard(
                 frameProvider = cardSwipeFrame,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
-            // 封面与倒影共用同一个拖拽位移层，上滑回弹时倒影跟随封面本体
+            // 封面本体上移层：只有封面跟着手势走，倒影不再共用这段位移
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -761,12 +807,47 @@ private fun CoverFlowCard(
                         .clip(shape)
                         .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
                 ) {
-                    AntiFlickerCoverImage(url = coverUrl, modifier = Modifier.fillMaxSize())
+                    AntiFlickerCoverImage(
+                        url = coverUrl,
+                        modifier = Modifier.fillMaxSize(),
+                        targetPx = coverTargetPx
+                    )
                 }
-                // 低开销倒影：复用同一张已缓存的封面位图，整张镜像后只露出封面底部的一段，
-                // 圆角遮罩与封面一致；用 DstIn 蒙版做真正的透明度渐隐（顶部就很淡、向下几乎消失）。
+                // 非中心卡恢复原样：倒影跟随卡片本身，使用 240 低清并关闭 crossfade
+                if (!isCenterCard) {
+                    Box(
+                        modifier = Modifier
+                            .offset(y = coverSize)
+                            .fillMaxWidth()
+                            .height(coverSize * reflectionRatio)
+                            .graphicsLayer {
+                                alpha = centerReveal()
+                                this.shape = shape
+                                clip = true
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
+                            }
+                    ) {
+                        AntiFlickerCoverImage(
+                            url = reflectionUrl,
+                            modifier = Modifier
+                                .requiredSize(coverSize)
+                                .graphicsLayer { scaleY = -1f },
+                            targetPx = CoverSizeEdge,
+                            crossfadeEnabled = false
+                        )
+                    }
+                }
+            }
+            // 居中卡：以「地」（封面底边）为 pivot 做物理镜像，封面往上倒影往下，
+            // 倒影里的黑胶整体再往下挪 D/3 + 3dp；临近落位才组合，切换中不叠两份
+            if (isCenterCard && centerReflectionVisible) {
                 Box(
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
                         .offset(y = coverSize)
                         .fillMaxWidth()
                         .height(coverSize * reflectionRatio)
@@ -781,12 +862,37 @@ private fun CoverFlowCard(
                             drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
                         }
                 ) {
-                    AntiFlickerCoverImage(
-                        url = coverUrl,
+                    // 镜像黑胶在镜像封面之下，并额外向下偏移 D/3 + 3dp（本体位置不动）
+                    Box(
                         modifier = Modifier
+                            .align(Alignment.TopCenter)
                             .requiredSize(coverSize)
-                            .graphicsLayer { scaleY = -1f }
-                    )
+                            .graphicsLayer {
+                                scaleY = -1f
+                                translationY = vinylReflectionExtraPx
+                            }
+                    ) {
+                        CoverVinylLayer(
+                            coverSize = coverSize,
+                            frameProvider = cardSwipeFrame
+                        )
+                    }
+                    // 镜像封面：封面上移 lift 时倒影整体向下离开「地」
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .requiredSize(coverSize)
+                            .graphicsLayer {
+                                translationY = cardSwipeFrame().coverOffsetPx
+                                scaleY = -1f
+                            }
+                    ) {
+                        AntiFlickerCoverImage(
+                            url = coverUrl,
+                            modifier = Modifier.fillMaxSize(),
+                            targetPx = centerTargetPx
+                        )
+                    }
                 }
             }
         }
@@ -850,6 +956,36 @@ private fun coverFlowScale(distance: Float): Float =
     } else {
         (COVER_FLOW_NEIGHBOR_SCALE - (distance - 1f) * COVER_FLOW_SCALE_DECAY)
             .coerceIn(COVER_FLOW_MIN_SCALE, COVER_FLOW_CENTER_SCALE)
+    }
+
+// 可见窗口按 coverFlowAlpha >= 0.15 反推：手机稳定态约 5 张
+internal fun coverFlowVisibleRange(
+    coverSizeDp: Float,
+    edgeFadeStart: Float,
+    edgeFadeEnd: Float,
+    maxRange: Int = COVER_FLOW_MAX_VISIBLE_RANGE
+): Int {
+    var range = 0
+    while (range < maxRange) {
+        val distance = (range + 1).toFloat()
+        val offsetDp = abs(coverFlowOffsetDp(distance, coverSizeDp))
+        if (coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) >=
+            COVER_FLOW_VISIBLE_ALPHA_THRESHOLD
+        ) {
+            range++
+        } else {
+            break
+        }
+    }
+    return range.coerceAtLeast(1)
+}
+
+// 超过 4.5 槽位的跳转先落到目标邻格，再走一格短弹簧
+internal fun coverFlowSettleStartPage(page: Float, target: Float): Float =
+    if (abs(target - page) > COVER_FLOW_JUMP_THRESHOLD_SLOTS) {
+        target - if (target > page) 1f else -1f
+    } else {
+        page
     }
 
 // 越远越淡；再按卡片中心到视口边缘的距离做一次二次淡出，避免卡片在屏幕边被硬切

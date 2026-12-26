@@ -50,11 +50,16 @@ import kotlin.math.sin
 internal const val COVER_SWIPE_MAX_TRAVEL_RATIO = 1f / 3f
 internal const val COVER_VINYL_DIAMETER_RATIO = 0.85f
 private const val COVER_SWIPE_TRIGGER_PROGRESS = 0.5f
-private const val COVER_VINYL_LIKED_SLIDE_RATIO = 0.5f
+// 黑胶开始从封面底边露出的行程进度：前一半完全藏在封面背后
+internal const val COVER_VINYL_REVEAL_START_PROGRESS = 0.5f
+// 未红心默认底部在 14/15 H（不触地），已红心默认底部触「地」(H)
+internal const val COVER_VINYL_UNLIKED_DEFAULT_BOTTOM_NORM = 14f / 15f
+internal const val COVER_VINYL_LIKED_DEFAULT_BOTTOM_NORM = 1f
 private const val VINYL_LABEL_DIAMETER_RATIO = 0.44f
 private const val VINYL_LABEL_TEXT_RATIO = 0.095f
-private const val VINYL_LABEL_TEXT_MAX_ARC_RADIANS = 2.4f
-private const val VINYL_LABEL_TEXT = "Like it"
+private const val VINYL_LABEL_TEXT_MAX_ARC_RADIANS = PI.toFloat()
+internal const val VINYL_LABEL_TEXT = "Like"
+internal const val VINYL_LABEL_TEXT_LETTER_SPACING_RATIO = 0.1f
 private val VinylBase = Color(0xFF0C0C10)
 private val VinylHighlight = Color(0xFF2C2C35)
 private val VinylGroove = Color.White.copy(alpha = 0.07f)
@@ -75,6 +80,10 @@ internal fun coverSwipeProgressFromDrag(dragUpPx: Float, coverHeightPx: Float): 
 
 internal fun isCoverSwipeTriggered(progress: Float): Boolean =
     progress.coerceIn(0f, 1f) >= COVER_SWIPE_TRIGGER_PROGRESS
+
+// 倒影里的黑胶整体再往下挪黑胶直径的 1/3 再加 3dp（本体位置不动）
+internal fun vinylReflectionExtraOffsetPx(coverSizePx: Float, density: Float): Float =
+    coverSizePx * COVER_VINYL_DIAMETER_RATIO / 3f + 3f * density
 
 internal data class CoverSwipeFrame(
     val progress: Float,
@@ -106,17 +115,42 @@ private fun frameFromNormalized(
     )
 }
 
-private fun vinylTranslationNorm(progress: Float, liked: Boolean): Float {
+// CoverVinylLayer 把黑胶居中放在封面盒里，中心静止时底部在 (1 + 0.85) / 2 H = 0.925H；
+// 所有黑胶位置统一用「底部 y 坐标 / H」推导，再换算回相对居中位置的 translationY
+private fun centeredVinylBottomNorm(): Float =
+    (1f + COVER_VINYL_DIAMETER_RATIO) / 2f
+
+internal fun vinylBottomNorm(progress: Float, liked: Boolean): Float {
     val p = progress.coerceIn(0f, 1f)
     val liftNorm = p * COVER_SWIPE_MAX_TRAVEL_RATIO
     return if (liked) {
-        COVER_VINYL_DIAMETER_RATIO * COVER_VINYL_LIKED_SLIDE_RATIO * sin(PI.toFloat() * p) - liftNorm
+        // 已红心：默认底部触地；前半程黑胶不动靠封面移开露出，
+        // 后半程随封面上移（速度补偿封面位移）直到最大行程完全缩回封面背后
+        if (p <= COVER_VINYL_REVEAL_START_PROGRESS) {
+            COVER_VINYL_LIKED_DEFAULT_BOTTOM_NORM
+        } else {
+            val t = (p - COVER_VINYL_REVEAL_START_PROGRESS) /
+                (1f - COVER_VINYL_REVEAL_START_PROGRESS)
+            COVER_VINYL_LIKED_DEFAULT_BOTTOM_NORM - t * COVER_SWIPE_MAX_TRAVEL_RATIO
+        }
     } else {
-        // 进度到 1 时黑胶顶边恰好对齐封面底边：完全露出并紧贴封面下缘
-        val endTranslationNorm = (1f + COVER_VINYL_DIAMETER_RATIO) / 2f - COVER_SWIPE_MAX_TRAVEL_RATIO
-        endTranslationNorm * p
+        // 未红心：默认底部 14/15H；前一半行程黑胶始终在封面底边之上（完全被挡住），
+        // 恰好 1/2 时底部与封面底边齐平开始露出，最大行程底部正好落到「地」(H)
+        val hiddenBottomAtHalf = 1f - COVER_VINYL_REVEAL_START_PROGRESS * COVER_SWIPE_MAX_TRAVEL_RATIO
+        if (p <= COVER_VINYL_REVEAL_START_PROGRESS) {
+            val t = p / COVER_VINYL_REVEAL_START_PROGRESS
+            COVER_VINYL_UNLIKED_DEFAULT_BOTTOM_NORM +
+                (hiddenBottomAtHalf - COVER_VINYL_UNLIKED_DEFAULT_BOTTOM_NORM) * t
+        } else {
+            val t = (p - COVER_VINYL_REVEAL_START_PROGRESS) /
+                (1f - COVER_VINYL_REVEAL_START_PROGRESS)
+            hiddenBottomAtHalf + (COVER_VINYL_LIKED_DEFAULT_BOTTOM_NORM - hiddenBottomAtHalf) * t
+        }
     }
 }
+
+private fun vinylTranslationNorm(progress: Float, liked: Boolean): Float =
+    vinylBottomNorm(progress, liked) - centeredVinylBottomNorm()
 
 // 纯映射：同一进度驱动封面位移/黑胶位移/倒影位移。
 // 默认态（progress=0）黑胶居中在封面轮廓内完全不露出；
@@ -147,6 +181,7 @@ internal class CoverSwipeState internal constructor(
     private var settleStartProgress = 0f
     private var settleStartLiftNorm = 0f
     private var settleStartTranslationNorm = 0f
+    private var settleEndLiked = false
 
     internal val currentProgress: Float get() = progressState.floatValue
 
@@ -174,6 +209,7 @@ internal class CoverSwipeState internal constructor(
         val finalLiked = if (triggered) !wasLiked else wasLiked
         val startLiftNorm = p * COVER_SWIPE_MAX_TRAVEL_RATIO
         val startTranslationNorm = vinylTranslationNorm(p, wasLiked)
+        settleEndLiked = finalLiked
         visualLiked = finalLiked
         if (triggered) onLikeAction(action)
         settleJob?.cancel()
@@ -213,10 +249,12 @@ internal class CoverSwipeState internal constructor(
         val p = progressState.floatValue.coerceIn(0f, 1f)
         return if (settling && settleStartProgress > 0.0001f) {
             val t = (1f - p / settleStartProgress).coerceIn(0f, 1f)
+            val endTranslationNorm = vinylTranslationNorm(0f, settleEndLiked)
             frameFromNormalized(
                 progress = p,
                 liftNorm = settleStartLiftNorm * (1f - t),
-                vinylTranslationNorm = settleStartTranslationNorm * (1f - t),
+                vinylTranslationNorm = settleStartTranslationNorm +
+                    (endTranslationNorm - settleStartTranslationNorm) * t,
                 coverHeightPx = coverHeightPx
             )
         } else {
@@ -369,31 +407,42 @@ private fun DrawScope.drawVinylRecord(textMeasurer: TextMeasurer) {
     )
     drawCircle(color = Color(0xFF09090C), radius = labelRadius * 0.14f, center = center)
 
-    // 沿红色内圈圆弧静态排布白色 Like it（字号按黑胶直径等比推导、自动收束不溢出内圈）
+    // 沿红色内圈下半圈圆弧静态排布白色 Like：字间距为字号 10% 并计入弧长，
+    // 放不下时按弧长上限自动缩小字号，保证不被裁切
     val textRingRadius = labelRadius * 0.66f
     var fontSizePx = diameter * VINYL_LABEL_TEXT_RATIO
     var layouts = measureArcCharacters(textMeasurer, fontSizePx, density, fontScale)
     var totalAdvance = arcTotalAdvance(layouts, fontSizePx)
     var arcAngle = totalAdvance / textRingRadius
-    if (arcAngle > VINYL_LABEL_TEXT_MAX_ARC_RADIANS) {
-        fontSizePx *= VINYL_LABEL_TEXT_MAX_ARC_RADIANS / arcAngle
+    // 实测宽度会受取整影响，按弧长上限迭代收束，确保最终弧长不超过下半圈
+    var shrinkGuard = 0
+    while (arcAngle > VINYL_LABEL_TEXT_MAX_ARC_RADIANS && fontSizePx > 1f && shrinkGuard < 6) {
+        val scale = (VINYL_LABEL_TEXT_MAX_ARC_RADIANS / arcAngle).coerceAtMost(0.98f)
+        fontSizePx *= scale
         layouts = measureArcCharacters(textMeasurer, fontSizePx, density, fontScale)
         totalAdvance = arcTotalAdvance(layouts, fontSizePx)
         arcAngle = totalAdvance / textRingRadius
+        shrinkGuard++
     }
-    var cursor = -PI.toFloat() / 2f - arcAngle / 2f
+    // 下半圈从左下到右下顺时针排布（theta 递减），字形顶部朝向圆心保持正向可读
+    var cursor = PI.toFloat() / 2f + arcAngle / 2f
     layouts.forEachIndexed { index, layout ->
         val ch = VINYL_LABEL_TEXT[index]
         val advance = if (ch == ' ') fontSizePx * 0.28f else layout.size.width.toFloat()
-        val charAngle = advance / textRingRadius
-        val theta = cursor + charAngle / 2f
-        cursor += charAngle
+        val spacing = if (index < layouts.lastIndex) {
+            fontSizePx * VINYL_LABEL_TEXT_LETTER_SPACING_RATIO
+        } else {
+            0f
+        }
+        val charArc = advance / textRingRadius
+        val theta = cursor - charArc / 2f
+        cursor -= charArc + spacing / textRingRadius
         if (ch == ' ') return@forEachIndexed
         val pos = Offset(
             x = center.x + cos(theta) * textRingRadius,
             y = center.y + sin(theta) * textRingRadius
         )
-        rotate(degrees = theta * 180f / PI.toFloat() + 90f, pivot = pos) {
+        rotate(degrees = theta * 180f / PI.toFloat() - 90f, pivot = pos) {
             drawText(
                 textLayoutResult = layout,
                 topLeft = Offset(pos.x - layout.size.width / 2f, pos.y - layout.size.height / 2f)
@@ -421,5 +470,11 @@ private fun arcTotalAdvance(
     fontSizePx: Float
 ): Float = layouts.indices.sumOf { index ->
     val ch = VINYL_LABEL_TEXT[index]
-    if (ch == ' ') (fontSizePx * 0.28f).toDouble() else layouts[index].size.width.toDouble()
+    val advance = if (ch == ' ') fontSizePx * 0.28f else layouts[index].size.width.toFloat()
+    val spacing = if (index < layouts.lastIndex) {
+        fontSizePx * VINYL_LABEL_TEXT_LETTER_SPACING_RATIO
+    } else {
+        0f
+    }
+    (advance + spacing).toDouble()
 }.toFloat()

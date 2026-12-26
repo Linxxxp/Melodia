@@ -5,11 +5,12 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import coil3.imageLoader
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.lin0721.linmusic.core.log.AppLogger
+import com.lin0721.linmusic.core.player.coverMemoryCacheKey
+import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.ui.theme.vibrant.VibrantSwatch
 import com.lin0721.linmusic.core.ui.theme.vibrant.defaultVibrantFilter
 import com.lin0721.linmusic.core.ui.theme.vibrant.hslToRgb
@@ -52,17 +53,19 @@ private const val DECODE_MAX_DIMENSION = 640
 
 // 取色专用的独立解码请求，跟各处 UI 实际显示尺寸完全脱钩。
 suspend fun extractBackdropPaletteFromUrl(context: Context, url: String): PlayerBackdropPalette {
-    val canonicalUrl = url.substringBefore("?param=")
-    if (canonicalUrl.isBlank()) return FallbackBackdropPalette
+    val sizedUrl = coverUrlForSize(url, DECODE_MAX_DIMENSION)
+    if (sizedUrl.isBlank()) return FallbackBackdropPalette
     return try {
         val request = ImageRequest.Builder(context)
-            .data(canonicalUrl)
+            .data(sizedUrl)
             .size(DECODE_MAX_DIMENSION, DECODE_MAX_DIMENSION)
-            .memoryCachePolicy(CachePolicy.DISABLED)
+            .memoryCacheKey(coverMemoryCacheKey(sizedUrl, DECODE_MAX_DIMENSION))
             .allowHardware(false)
             .build()
         val bitmap = context.imageLoader.execute(request).image?.toBitmap() ?: return FallbackBackdropPalette
         extractBackdropPalette(bitmap)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         AppLogger.d(TAG, "取色请求失败，使用默认深灰色板", e)
         FallbackBackdropPalette
@@ -71,14 +74,14 @@ suspend fun extractBackdropPaletteFromUrl(context: Context, url: String): Player
 
 // 分享卡片用的三色：主色、与主色色相拉开的次色、最深色；不足时由主色推出深浅变体
 suspend fun extractShareColorsFromUrl(context: Context, url: String): List<Color> {
-    val canonicalUrl = url.substringBefore("?param=")
+    val sizedUrl = coverUrlForSize(url, DECODE_MAX_DIMENSION)
     val fallback = shareColorsFrom(FallbackBase)
-    if (canonicalUrl.isBlank()) return fallback
+    if (sizedUrl.isBlank()) return fallback
     return try {
         val request = ImageRequest.Builder(context)
-            .data(canonicalUrl)
+            .data(sizedUrl)
             .size(DECODE_MAX_DIMENSION, DECODE_MAX_DIMENSION)
-            .memoryCachePolicy(CachePolicy.DISABLED)
+            .memoryCacheKey(coverMemoryCacheKey(sizedUrl, DECODE_MAX_DIMENSION))
             .allowHardware(false)
             .build()
         val bitmap = context.imageLoader.execute(request).image?.toBitmap() ?: return fallback

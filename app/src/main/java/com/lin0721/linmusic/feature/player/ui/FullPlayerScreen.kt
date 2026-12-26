@@ -95,7 +95,8 @@ import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlayerManager
-import com.lin0721.linmusic.core.player.normalizeFullPlayerCoverUrl
+import com.lin0721.linmusic.core.player.CoverSizeLarge
+import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
 import com.lin0721.linmusic.core.platform.AlbumId
 import com.lin0721.linmusic.core.platform.ArtistId
@@ -757,19 +758,20 @@ private fun FullPlayerScreenContent(
     LaunchedEffect(qualityDisplay == null) {
         if (qualityDisplay == null) showQualityDetailSheet = false
     }
-    val rawCoverUrl = normalizeFullPlayerCoverUrl(
-        currentTrack.artworkUri.orEmpty()
+    val rawCoverUrl = coverUrlForSize(
+        currentTrack.artworkUri.orEmpty(),
+        CoverSizeLarge
     )
     val fallbackCoverUrl = currentQueueItem?.let {
-        normalizeFullPlayerCoverUrl(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri))
+        coverUrlForSize(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri), CoverSizeLarge)
     }.orEmpty()
     val coverUrl = rawCoverUrl.ifBlank { fallbackCoverUrl }
     // 预览封面解析
     val previousCoverUrl = previousQueueItem?.let {
-        normalizeFullPlayerCoverUrl(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri))
+        coverUrlForSize(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri), CoverSizeLarge)
     }
     val nextCoverUrl = nextQueueItem?.let {
-        normalizeFullPlayerCoverUrl(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri))
+        coverUrlForSize(rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri), CoverSizeLarge)
     }
 
     // 取色跟封面显示解码完全脱钩，单独发一次固定尺寸的请求；放在宿主里，竖排与宽屏两栏排版共用一份结果。
