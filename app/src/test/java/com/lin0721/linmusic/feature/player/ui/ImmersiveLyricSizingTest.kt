@@ -1,51 +1,45 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 沉浸歌词字号自适应与单行横向缓滚：先实测整句宽度缩字号（下限 20sp），仍超宽不折行、不截断，交由行内横滚
+// 沉浸歌词字号固定按高度推算：歌词块高度 = 封面高度 3/4，当前句字号 = 下一句字号 × 1.8，
+// 不再逐句按文本宽度自适应；超宽句仍沿用单行横向缓滚
 class ImmersiveLyricSizingTest {
 
-    private fun fit(
-        widthAt20Sp: Float,
-        contentWidthPx: Float = 400f,
-        maxFontSp: Float = 80f
-    ): LyricFitResult {
-        val singleLineWidth: (String, Float) -> Float = { _, sp -> widthAt20Sp * (sp / 20f) }
-        return fitImmersiveLyricSize(
-            text = "这是一句用于测试的歌词",
-            contentWidthPx = contentWidthPx,
-            maxFontSp = maxFontSp,
-            minFontSp = ImmersiveLyricMinFontSp,
-            measureSingleLineWidthPx = singleLineWidth
-        )
+    @Test
+    fun `lyric block height is three quarters of cover height`() {
+        assertEquals(150.dp, immersiveLyricBlockHeight(200.dp))
+        assertEquals(105.dp, immersiveLyricBlockHeight(140.dp))
     }
 
     @Test
-    fun `wide line shrinks font size first and keeps single line`() {
-        // 20sp 时宽 300px（<=400 可用宽），80sp 时 1200px 超宽 → 按实测比例缩到 26.67sp 单行放下
-        val result = fit(widthAt20Sp = 300f)
-        assertEquals(1, result.lineCount)
-        assertTrue(result.fitsSingleLine)
-        assertEquals(400f, result.wrapWidthPx, 0.01f)
-        assertTrue("字号应缩小", result.fontSizeSp < 80f)
-        assertTrue("不应低于 20sp 下限", result.fontSizeSp >= 20f)
-        assertEquals(26.666f, result.fontSizeSp, 0.05f)
-        // 缩小后的单行实测宽度不超过可用宽
-        assertTrue(300f * (result.fontSizeSp / 20f) <= 400.5f)
-        assertEquals(ImmersiveLyricMinFontSp, 20f)
+    fun `font size is derived from block height and fills the two-line block`() {
+        val blockHeight = 150.dp
+        val currentSp = immersiveLyricMainFontSp(blockHeight)
+        val nextSp = immersiveLyricNextFontSp(currentSp)
+        // 当前句 + 行距 + 下一句的总高度恰好铺满歌词块
+        val blockSp = currentSp * 1.32f + currentSp * 0.42f + nextSp * 1.32f
+        assertEquals(blockHeight.value, blockSp, 0.01f)
+        // 当前句字号 = 下一句字号 × 1.8
+        assertEquals(1.8f, currentSp / nextSp, 0.0001f)
     }
 
     @Test
-    fun `never wraps when line still overflows at min font`() {
-        // 20sp 时整句宽 600px（>400 可用宽），已触到下限 → 保持单行，标记交给行内横滚
-        val result = fit(widthAt20Sp = 600f)
-        assertEquals(20f, result.fontSizeSp, 0.001f)
-        assertEquals(1, result.lineCount)
-        assertFalse(result.fitsSingleLine)
-        assertEquals(400f, result.wrapWidthPx, 0.01f)
+    fun `same block height always yields same font regardless of lyric text`() {
+        val blockHeight = immersiveLyricBlockHeight(240.dp)
+        val first = immersiveLyricMainFontSp(blockHeight)
+        val second = immersiveLyricMainFontSp(blockHeight)
+        assertEquals(first, second, 0.0001f)
+        // 分辨率/系统字号缩放下按同一物理块高换算，渲染高度不变
+        val scaled = immersiveLyricMainFontSp(blockHeight, fontScale = 1.5f)
+        assertEquals(first, scaled * 1.5f, 0.01f)
+    }
+
+    @Test
+    fun `font size keeps readable minimum on tiny cover`() {
+        assertEquals(ImmersiveLyricMinFontSp, immersiveLyricMainFontSp(20.dp), 0.001f)
     }
 
     @Test

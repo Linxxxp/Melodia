@@ -468,16 +468,14 @@ internal fun FullPlayerQueuePage(
                             .coerceAtLeast(72.dp)
                         val topBarButtonsBottom = FullPlayerTopBarTopInset + FullPlayerTopBarButtonSize
                         val dockCoverTop = topBarButtonsBottom + MelodiaSpacing.md
-                        val dockLyricsTop = dockCoverTop + dockCoverSize + MelodiaSpacing.md
-                        val dockLyricsHeight = (maxH - dockLyricsTop - QueueBottomBarReserve)
-                            .coerceAtLeast(80.dp)
                         val dockLyricsWidth = (maxW - sidePadding * 2).coerceAtLeast(1.dp)
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
                         // 统一元素位置插值：封面、歌词、控制栏全部读取同一份 dockT 与连续宽度度量，
                         // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为纯停靠几何
                         val geometryCoverSize = lerpDp(dockCoverSize, fullCoverSize, dockT)
                         val geometryCoverTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT)
-                        val geometryLyricsHeight = lerpDp(dockLyricsHeight, maxH, dockT)
+                        // 沉浸歌词块高度 = 封面高度的 3/4；封面尺寸随分辨率/横竖屏/侧边与全屏切换变化时同步重算
+                        val geometryLyricsHeight = immersiveLyricBlockHeight(geometryCoverSize)
                         // 沉浸歌词块垂直中心对齐各自形态的封面垂直中心（全屏与侧边停靠共用同一公式）
                         val geometryLyricsTop = alignedLyricsBoxTop(
                             coverTargetTop = geometryCoverTop,
@@ -505,8 +503,6 @@ internal fun FullPlayerQueuePage(
                         // 圆角唯一来源：唱片架中心卡 / 沉浸封面 / 过渡中间帧 / 普通播放页封面共用 CoverFlowCorner
                         val coverShape = RoundedCornerShape(CoverFlowCorner)
                         val coverOutlineColor = MelodiaColors.Outline
-                        val fontScale = lyricsStyle?.fontScale ?: 1f
-                        val lyricsVisibleHeight = lyricsBoxHeight
                         // 平移/层间过渡期间沿用稳定端点的测量宽度，避免每帧按中间宽度重算字号造成抖动；
                         // 到位后再落成目标排版
                         val dockSettled = dockT <= 0.001f || dockT >= 0.999f
@@ -524,45 +520,19 @@ internal fun FullPlayerQueuePage(
                                 )
                             }
                         }
-                        val currentFullText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: ""
-                        val nextFullText: String? = (
-                            if (currentLyricIndex < 0) fullLyrics.firstOrNull()
-                            else fullLyrics.getOrNull(currentLyricIndex + 1)
-                            )?.text?.ifBlank { "♪" }
                         // 共享 Stage 始终按沉浸排版参数计算字号；唱片架态由同一进度把字号/行距连续插值到 22sp，
                         // 两种形态共用同一个文本渲染节点与同一行距公式。
-                        // 当前句与下一句各自按自身文本长度和可用宽度独立适配字号，不再互相钳制或按固定比例联动。
-                        val bigFontSizes = remember(
-                            currentFullText,
-                            nextFullText,
-                            lyricMeasureContentWidth,
-                            lyricsVisibleHeight,
-                            horizontalPadding,
-                            density,
-                            lyricMeasurer,
-                            lyricsFont,
-                            effectiveLyricTextSize,
-                            fontScale
-                        ) {
-                            fun ownFontSize(text: String): Float = computeLyricMainFontSize(
-                                // 与 Stage 内部同一输入：Stage 拿到的 maxWidth 是未扣 horizontalPadding 的区域宽
-                                text = text,
-                                visibleWidth = lyricMeasureContentWidth + horizontalPadding * 2,
-                                visibleHeight = lyricsVisibleHeight,
-                                horizontalPadding = horizontalPadding,
-                                density = density,
-                                measurer = lyricMeasurer,
-                                lyricsFont = lyricsFont,
-                                fontSizeSetting = effectiveLyricTextSize,
-                                fontScale = fontScale,
-                                maxLines = 6,
-                                charsPerLine = 0
+                        // 沉浸字号按「歌词块高度 = 封面高度 3/4」推出的固定值：同一设备/分辨率/横竖屏/形态下恒定，
+                        // 不再逐句按文本宽度自适应；当前句字号固定为下一句的 1.8 倍。
+                        val bigMainFontSp = remember(lyricsBoxHeight, density) {
+                            immersiveLyricMainFontSp(
+                                blockHeight = lyricsBoxHeight,
+                                fontScale = density.fontScale
                             )
-                            val currentOwn = ownFontSize(currentFullText)
-                            currentOwn to nextFullText?.let(::ownFontSize)
                         }
-                        val bigMainFontSp = bigFontSizes.first
-                        val bigNextFontSp = resolvePreviewLyricFontSize(bigMainFontSp, bigFontSizes.second)
+                        val bigNextFontSp = remember(bigMainFontSp) {
+                            immersiveLyricNextFontSp(bigMainFontSp)
+                        }
 
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
                         val miniLyricLeft = MelodiaSpacing.xl

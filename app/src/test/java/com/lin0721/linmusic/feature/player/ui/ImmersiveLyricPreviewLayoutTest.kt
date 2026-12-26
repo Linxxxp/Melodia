@@ -8,18 +8,19 @@ import org.junit.Test
 class ImmersiveLyricPreviewLayoutTest {
 
     @Test
-    fun `preview font uses next own size independently of current`() {
-        assertEquals(40f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = 40f), 0.001f)
-        assertEquals(18f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = 18f), 0.001f)
-        assertEquals(24f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = null), 0.001f)
+    fun `preview font is fixed ratio of current font`() {
+        val current = 36f
+        val next = immersiveLyricNextFontSp(current)
+        assertEquals(20f, next, 0.001f)
+        assertEquals(1.8f, current / next, 0.001f)
     }
 
     @Test
-    fun `current font own size is not mutated by preview rule`() {
+    fun `current font is not mutated by preview rule`() {
         val currentOwn = 32f
-        val resolvedNext = resolvePreviewLyricFontSize(currentOwn, 18f)
+        val resolvedNext = immersiveLyricNextFontSp(currentOwn)
         assertEquals(32f, currentOwn, 0.001f)
-        assertEquals(18f, resolvedNext, 0.001f)
+        assertEquals(currentOwn / 1.8f, resolvedNext, 0.001f)
     }
 
     @Test
