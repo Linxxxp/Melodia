@@ -1706,7 +1706,13 @@ private fun FullPlayerScreenContent(
                         onCancelPending = viewModel.playerManager::cancelPendingSkip,
                         queueTarget = swipeQueueTarget,
                         onLongClick = onCoverLongClick,
-                        onClick = onCoverClick
+                        onClick = onCoverClick,
+                        primaryOverlay = {
+                            LikedCoverRibbon(
+                                liked = effectiveSongDetailState.isLiked,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     )
                 },
                 playbackControls = {

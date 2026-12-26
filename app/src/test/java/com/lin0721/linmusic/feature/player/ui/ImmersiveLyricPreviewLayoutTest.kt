@@ -8,8 +8,8 @@ import org.junit.Test
 class ImmersiveLyricPreviewLayoutTest {
 
     @Test
-    fun `preview font never exceeds current font and follows smaller current`() {
-        assertEquals(24f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = 40f), 0.001f)
+    fun `preview font uses next own size independently of current`() {
+        assertEquals(40f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = 40f), 0.001f)
         assertEquals(18f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = 18f), 0.001f)
         assertEquals(24f, resolvePreviewLyricFontSize(currentFontSizeSp = 24f, nextOwnFontSizeSp = null), 0.001f)
     }
@@ -23,7 +23,7 @@ class ImmersiveLyricPreviewLayoutTest {
     }
 
     @Test
-    fun `fullscreen lyrics box stays centered on cover while side keeps stacked layout`() {
+    fun `lyrics box vertical center aligns to cover center in both fullscreen and side layouts`() {
         // 全屏：封面居中、歌词盒占满内容高，对齐后仍为 0 顶边
         val fullTop = alignedLyricsBoxTop(
             coverTargetTop = (700.dp - 180.dp) / 2,
@@ -31,11 +31,18 @@ class ImmersiveLyricPreviewLayoutTest {
             lyricsBoxHeight = 700.dp
         )
         assertEquals(0f, fullTop.value, 0.001f)
-        // 侧边沉浸回到上一版上下布局：歌词顶边在封面下方，而不是垂直居中对齐封面
+        // 侧边：歌词盒垂直中心同样对齐侧边封面垂直中心
         val sideCoverTop = 68.dp
         val sideCoverSize = 260.dp
-        val sideDockLyricsTop = sideCoverTop + sideCoverSize + 16.dp
-        assertTrue(sideDockLyricsTop > sideCoverTop + sideCoverSize)
+        val sideLyricsHeight = 400.dp
+        val sideLyricsTop = alignedLyricsBoxTop(
+            coverTargetTop = sideCoverTop,
+            coverSize = sideCoverSize,
+            lyricsBoxHeight = sideLyricsHeight
+        )
+        val coverCenter = sideCoverTop.value + sideCoverSize.value / 2f
+        val lyricsCenter = sideLyricsTop.value + sideLyricsHeight.value / 2f
+        assertEquals(coverCenter, lyricsCenter, 0.001f)
     }
 
     @Test

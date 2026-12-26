@@ -128,7 +128,8 @@ fun FullPlayerCoverArt(
     dynamicCoverUrl: String? = null,
     dynamicCoverCacheKey: String? = null,
     isDynamicCoverPlaying: Boolean = false,
-    onDynamicCoverPlaybackFailed: (String) -> Unit = {}
+    onDynamicCoverPlaybackFailed: (String) -> Unit = {},
+    isLiked: Boolean = false
 ) {
     Column(
         modifier = modifier
@@ -280,8 +281,8 @@ fun FullPlayerCoverArt(
                             onLongClick = onCoverLongClick,
                             onClick = onCoverClick,
                             gesturesEnabled = staticCoverInteractive,
-                            primaryOverlay = if (dynamicCoverEnabled || boxDynamicCoverAlpha > 0f) {
-                                {
+                            primaryOverlay = {
+                                if (dynamicCoverEnabled || boxDynamicCoverAlpha > 0f) {
                                     DynamicCoverBackground(
                                         videoUrl = if (dynamicCoverEnabled) dynamicCoverUrl else null,
                                         cacheKey = if (dynamicCoverEnabled) dynamicCoverCacheKey else null,
@@ -293,8 +294,10 @@ fun FullPlayerCoverArt(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
-                            } else {
-                                null
+                                LikedCoverRibbon(
+                                    liked = isLiked,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
                         )
                     }

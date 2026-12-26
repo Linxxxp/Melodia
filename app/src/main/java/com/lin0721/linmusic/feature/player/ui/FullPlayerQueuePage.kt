@@ -201,7 +201,6 @@ internal fun FullPlayerQueuePage(
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
-    val queueCoverSwipeState = rememberCoverSwipeState(isLiked = isLiked, onToggleLike = onToggleLike)
     val lyricMeasurer = rememberTextMeasurer(cacheSize = 8)
     val lyricsFont = LocalMelodiaFonts.current.lyrics
     val settingsPreferences: SettingsPreferences = koinInject()
@@ -217,8 +216,9 @@ internal fun FullPlayerQueuePage(
     }
     val lyricsStyle = rememberPluginLyricsStyle()
 
-    // 空白处双击让正在播放的那张唱片回中：只递增计数，真正回中由唱片架自己落位
+    // 空白处双击：未居中时让正在播放的那张唱片回中；已居中时切换当前歌曲红心
     var recenterRequest by remember { mutableIntStateOf(0) }
+    var currentCoverCentered by remember { mutableStateOf(false) }
     // 整页任意触摸（拖动、点击、控制条操作）都往这里投递一次，供唱片架静置计时重新起算
     val interactionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     // 顶栏与底栏独立计时：与唱片架静置回中同从最后一次触摸起算，互不阻塞
@@ -356,6 +356,8 @@ internal fun FullPlayerQueuePage(
     val centerReflectionVisible by remember {
         derivedStateOf { presence.value >= 0.999f && morph.value <= 0.001f }
     }
+    val latestCurrentCoverCentered by rememberUpdatedState(currentCoverCentered)
+    val latestOnToggleLike by rememberUpdatedState(onToggleLike)
 
     if (pageRendered) {
         ImmersiveTheme(base = colors.base) {
@@ -379,10 +381,18 @@ internal fun FullPlayerQueuePage(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        // 除封面本体与各个按钮外的所有位置（含倒影/信息条/背景）双击都回到当前播放唱片居中；
-                        // 封面与按钮会消费触摸，不会冒泡到这里
+                        // 除封面与按钮外的所有位置（含倒影/信息条/背景）都算空白，唱片架与沉浸歌词两态都生效：
+                        // 当前播放封面未居中时双击回中，已居中时双击切换红心；封面与按钮会消费触摸，不会冒泡到这里
                         .pointerInput(Unit) {
-                            detectTapGestures(onDoubleTap = { recenterRequest++ })
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (latestCurrentCoverCentered) {
+                                        latestOnToggleLike()
+                                    } else {
+                                        recenterRequest++
+                                    }
+                                }
+                            )
                         }
                         // Initial 阶段只观察不消费：任何触摸都重置静置计时，并按落点记录控制条靠左还是靠右
                         .pointerInput(Unit) {
@@ -468,14 +478,12 @@ internal fun FullPlayerQueuePage(
                         val geometryCoverSize = lerpDp(dockCoverSize, fullCoverSize, dockT)
                         val geometryCoverTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT)
                         val geometryLyricsHeight = lerpDp(dockLyricsHeight, maxH, dockT)
-                        // 侧边沉浸回到上一版「封面在上、歌词在下」的上下布局；
-                        // 全屏沉浸仍是歌词块垂直中心对齐封面中心（全屏封面居中、歌词盒占满内容高时等价于顶边 0）
-                        val fullLyricsTop = alignedLyricsBoxTop(
-                            coverTargetTop = (maxH - fullCoverSize) / 2,
-                            coverSize = fullCoverSize,
-                            lyricsBoxHeight = maxH
+                        // 沉浸歌词块垂直中心对齐各自形态的封面垂直中心（全屏与侧边停靠共用同一公式）
+                        val geometryLyricsTop = alignedLyricsBoxTop(
+                            coverTargetTop = geometryCoverTop,
+                            coverSize = geometryCoverSize,
+                            lyricsBoxHeight = geometryLyricsHeight
                         )
-                        val geometryLyricsTop = lerpDp(dockLyricsTop, fullLyricsTop, dockT)
                         val geometry: QueueLayerGeometry = QueueLayerGeometry(
                             coverSize = geometryCoverSize,
                             coverTargetLeft = lerpDp((maxW - dockCoverSize) / 2, fullCoverLeft, dockT),
@@ -487,7 +495,7 @@ internal fun FullPlayerQueuePage(
                                 horizontalPadding * 2
                         )
                         val coverSize = geometry.coverSize
-                        val coverSwipeHeightPx = with(density) { coverSize.toPx() }
+                        val coverSizePx = with(density) { coverSize.toPx() }
                         val coverTargetLeft = geometry.coverTargetLeft
                         val coverTargetTop = geometry.coverTargetTop
                         val lyricsBoxTop = geometry.lyricsBoxTop
@@ -523,7 +531,7 @@ internal fun FullPlayerQueuePage(
                             )?.text?.ifBlank { "♪" }
                         // 共享 Stage 始终按沉浸排版参数计算字号；唱片架态由同一进度把字号/行距连续插值到 22sp，
                         // 两种形态共用同一个文本渲染节点与同一行距公式。
-                        // 当前句与下一句各自按实测宽度提前算好自身字号，下一句预览取 min(自身, 当前句)。
+                        // 当前句与下一句各自按自身文本长度和可用宽度独立适配字号，不再互相钳制或按固定比例联动。
                         val bigFontSizes = remember(
                             currentFullText,
                             nextFullText,
@@ -555,6 +563,7 @@ internal fun FullPlayerQueuePage(
                         }
                         val bigMainFontSp = bigFontSizes.first
                         val bigNextFontSp = resolvePreviewLyricFontSize(bigMainFontSp, bigFontSizes.second)
+
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
                         val miniLyricLeft = MelodiaSpacing.xl
                         val miniLyricTop = QueueTopBarReserve + MelodiaSpacing.sm
@@ -667,13 +676,13 @@ internal fun FullPlayerQueuePage(
                                         barInteractionChannel.trySend(Unit)
                                         setFloatingBarVisible(true)
                                     },
+                                    onCurrentCenteredChange = { currentCoverCentered = it },
                                     centerBounds = coverCenterBounds,
                                     // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
                                     centerCardAlphaProvider = {
                                         if (morph.value > 0.001f || presence.value < 0.999f) 0f else 1f
                                     },
                                     isLiked = isLiked,
-                                    onToggleLike = onToggleLike,
                                     // 倒影/信息条随同一条形态进度淡出/淡入，不做额外动画通道
                                     centerRevealAlphaProvider = {
                                         if (presence.value < 0.999f) {
@@ -698,7 +707,7 @@ internal fun FullPlayerQueuePage(
                         val reflectionProgressProvider: () -> Float = {
                             sharedCoverReflectionProgress(presence.value, morphRead())
                         }
-                        val sharedCoverTargetPx = quantizedCoverTargetPx(coverSwipeHeightPx)
+                        val sharedCoverTargetPx = quantizedCoverTargetPx(coverSizePx)
                         val sharedCoverUrl = remember(coverUrl, sharedCoverTargetPx) {
                             coverUrlForSize(coverUrl, sharedCoverTargetPx)
                         }
@@ -753,70 +762,54 @@ internal fun FullPlayerQueuePage(
                                 .then(
                                     if (lyricsMode) {
                                         // 沉浸态点封面切到唱片架
-                                        Modifier
-                                            .pressable(MelodiaPress.None) { onToggleLyricsMode(false) }
-                                            .coverSwipeUpGesture(
-                                                state = queueCoverSwipeState,
-                                                coverHeightPx = { coverSwipeHeightPx },
-                                                enabled = { lyricsMode }
-                                            )
+                                        Modifier.pressable(MelodiaPress.None) { onToggleLyricsMode(false) }
                                     } else {
                                         Modifier
                                     }
                                 )
                         ) {
                             if (sharedCoverComposed) {
-                                // 黑胶固定在封面之下（直径 = 封面 × 0.85）
-                                CoverVinylLayer(
-                                    coverSize = coverSize,
-                                    frameProvider = { queueCoverSwipeState.frame(coverSwipeHeightPx) }
-                                )
-                                // 封面本体单独上移，倒影不再共用位移
+                                // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
-                                            translationY = -queueCoverSwipeState.frame(coverSwipeHeightPx).coverOffsetPx
+                                            val pres = presence.value.coerceIn(0f, 1f)
+                                            shadowElevation = PlayerColumnMetrics.CoverElevation.toPx() *
+                                                coverMorphShadowFactor(pres)
+                                            shape = coverShape
+                                            clip = true
+                                        }
+                                        .drawWithContent {
+                                            drawContent()
+                                            val pres = presence.value.coerceIn(0f, 1f)
+                                            val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
+                                            val borderAlpha = coverMorphBorderAlpha(pres)
+                                            if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
+                                                val half = borderWidthPx / 2f
+                                                val radiusPx = CoverFlowCorner.toPx()
+                                                drawRoundRect(
+                                                    color = coverOutlineColor.copy(alpha = borderAlpha),
+                                                    topLeft = Offset(half, half),
+                                                    size = Size(
+                                                        (size.width - borderWidthPx).coerceAtLeast(0f),
+                                                        (size.height - borderWidthPx).coerceAtLeast(0f)
+                                                    ),
+                                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                    style = Stroke(width = borderWidthPx)
+                                                )
+                                            }
                                         }
                                 ) {
-                                    // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                val pres = presence.value.coerceIn(0f, 1f)
-                                                shadowElevation = PlayerColumnMetrics.CoverElevation.toPx() *
-                                                    coverMorphShadowFactor(pres)
-                                                shape = coverShape
-                                                clip = true
-                                            }
-                                            .drawWithContent {
-                                                drawContent()
-                                                val pres = presence.value.coerceIn(0f, 1f)
-                                                val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
-                                                val borderAlpha = coverMorphBorderAlpha(pres)
-                                                if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
-                                                    val half = borderWidthPx / 2f
-                                                    val radiusPx = CoverFlowCorner.toPx()
-                                                    drawRoundRect(
-                                                        color = coverOutlineColor.copy(alpha = borderAlpha),
-                                                        topLeft = Offset(half, half),
-                                                        size = Size(
-                                                            (size.width - borderWidthPx).coerceAtLeast(0f),
-                                                            (size.height - borderWidthPx).coerceAtLeast(0f)
-                                                        ),
-                                                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                                        style = Stroke(width = borderWidthPx)
-                                                    )
-                                                }
-                                            }
-                                    ) {
-                                        AntiFlickerCoverImage(
-                                            url = sharedCoverUrl,
-                                            modifier = Modifier.fillMaxSize(),
-                                            targetPx = sharedCoverTargetPx
-                                        )
-                                    }
+                                    AntiFlickerCoverImage(
+                                        url = sharedCoverUrl,
+                                        modifier = Modifier.fillMaxSize(),
+                                        targetPx = sharedCoverTargetPx
+                                    )
+                                    LikedCoverRibbon(
+                                        liked = isLiked,
+                                        modifier = Modifier.matchParentSize()
+                                    )
                                 }
                                 // 倒影：以「地」为 pivot 的物理镜像；进度为 0（含沉浸歌词）不组合
                                 if (sharedReflectionComposed) {
@@ -849,31 +842,17 @@ internal fun FullPlayerQueuePage(
                                                 }
                                             }
                                     ) {
-                                        // 黑胶与封面作为整体一起镜像：以封面底边为「地」翻转，不做单独偏移
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .requiredSize(coverSize)
                                                 .graphicsLayer { scaleY = -1f }
                                         ) {
-                                            CoverVinylLayer(
-                                                coverSize = coverSize,
-                                                frameProvider = { queueCoverSwipeState.frame(coverSwipeHeightPx) }
+                                            AntiFlickerCoverImage(
+                                                url = sharedCoverUrl,
+                                                modifier = Modifier.fillMaxSize(),
+                                                targetPx = sharedCoverTargetPx
                                             )
-                                            // 镜像封面：本体上移时倒影向下离开「地」
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .graphicsLayer {
-                                                        translationY = -queueCoverSwipeState.frame(coverSwipeHeightPx).coverOffsetPx
-                                                    }
-                                            ) {
-                                                AntiFlickerCoverImage(
-                                                    url = sharedCoverUrl,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    targetPx = sharedCoverTargetPx
-                                                )
-                                            }
                                         }
                                     }
                                 }

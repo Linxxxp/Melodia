@@ -120,7 +120,7 @@ internal fun FullScreenLyricsStage(
     charsPerLine: Int = 0,
     // 唱片架迷你歌词固定字号：不参与宽度/高度自适应，避免随歌词长短时大时小
     fixedMainFontSp: Float? = null,
-    // 下一句预览字号（已由调用方按 min(自身实测字号, 当前句字号) 与形态进度计算）
+    // 下一句预览字号（由调用方按下一句自身文本与可用宽度独立计算，再随形态进度插值）
     fixedNextFontSp: Float? = null,
     // 唱片架迷你歌词整句静态绘制，无需 60fps 逐字帧循环；仅沉浸态/过渡期开启
     sweepFrameLoop: Boolean = true,
@@ -172,8 +172,8 @@ internal fun FullScreenLyricsStage(
         val mainFontSize = layoutMetrics.fontSizeSp
         // 行间距统一随字号等比（同一公式两种形态共用），过渡中随字号连续变化，不再有固定下限造成跳变
         val lineGap = lyricLineGapDp(mainFontSize, density)
-        // 当前句与下一句 / 辅助行保持固定比例
-        val nextFontSize = fixedNextFontSp ?: (mainFontSize * NextFontScale)
+        // 下一句字号独立计算，不再与当前句按固定比例联动；未提供时回退到当前句字号
+        val nextFontSize = fixedNextFontSp ?: mainFontSize
         val secondaryFontSize = mainFontSize * SecondaryFontScale
         val mainStyle = remember(mainFontSize, lyricsFont) {
             TextStyle(
@@ -246,7 +246,7 @@ internal fun FullScreenLyricsStage(
                         text = nxt.text.ifBlank { "♪" },
                         style = nextStyle,
                         layoutWidthPx = layoutWidthPx,
-                        maxLines = 2,
+                        maxLines = wrapLines,
                         measurer = measurer
                     )
                 }
@@ -513,7 +513,7 @@ internal fun FullScreenLyricsStage(
                                     ink
                                 },
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
+                                maxLines = wrapLines,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth()
                                     .graphicsLayer {
@@ -894,15 +894,12 @@ private fun lyricScrollStiffness(intervalMs: Long): Float {
     return springK / LineSwitchMass
 }
 
-// 下一句预览字号：不超过当前句实测字号；当前句缩小则跟随缩小，当前句变大也不会把下一句撑大
+// 下一句预览字号：直接使用下一句按自身文本与可用宽度算出的字号，不再与当前句按比例或 min 联动；
+// 没有下一句时回落到当前句字号仅用于占位
 internal fun resolvePreviewLyricFontSize(
     currentFontSizeSp: Float,
     nextOwnFontSizeSp: Float?
-): Float = if (nextOwnFontSizeSp == null) {
-    currentFontSizeSp
-} else {
-    minOf(currentFontSizeSp, nextOwnFontSizeSp)
-}
+): Float = nextOwnFontSizeSp ?: currentFontSizeSp
 
 // 动态省略号状态机：当前句为空白/间奏占位行、当前句缺失（前奏/尾奏）或整首无歌词时显示，
 // 有实际歌词正文时切回正常歌词绘制
@@ -1181,7 +1178,7 @@ private const val LineInkEnterMs = 300
 private const val LineInkExitMs = 450
 private const val LineWrapperMs = 400
 // 动态字号：短句用可见宽高共同约束字号上限，避免一两个字被过度放大；
-// 长句用真实整句单行测宽逐步缩小字号，只有缩到 20sp 仍放不下才折行；当前句/下一句比例固定
+// 长句用真实整句单行测宽逐步缩小字号，只有缩到 20sp 仍放不下才折行；当前句与下一句各自独立适配
 private const val LyricShortLineMaxWidthFraction = 0.17f
 private const val LyricShortLineMaxHeightFraction = 0.105f
 private const val LyricMinFontSp = 12f
