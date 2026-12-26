@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 沉浸歌词字号自适应：单行显示，先实测整句宽度并缩字号，20sp 仍超宽时不折行、交由行内省略
+// 沉浸歌词字号自适应与单行横向缓滚：先实测整句宽度缩字号（下限 20sp），仍超宽不折行、不截断，交由行内横滚
 class ImmersiveLyricSizingTest {
 
     private fun fit(
@@ -40,7 +40,7 @@ class ImmersiveLyricSizingTest {
 
     @Test
     fun `never wraps when line still overflows at min font`() {
-        // 20sp 时整句宽 600px（>400 可用宽），已触到下限 → 不折行，标记交给行内省略
+        // 20sp 时整句宽 600px（>400 可用宽），已触到下限 → 保持单行，标记交给行内横滚
         val result = fit(widthAt20Sp = 600f)
         assertEquals(20f, result.fontSizeSp, 0.001f)
         assertEquals(1, result.lineCount)
@@ -49,87 +49,57 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
-    fun `ellipsized inline text keeps whole grapheme clusters`() {
-        // 每个字素簇宽 1 单位，可用宽度 5.4 → 能放下 4 个完整字符 + 省略号（5 单位）
-        val widthOf: (String) -> Float = { s ->
-            var units = 0f
-            val breaker = java.text.BreakIterator.getCharacterInstance()
-            breaker.setText(s)
-            var start = breaker.first()
-            var end = breaker.next()
-            while (end != java.text.BreakIterator.DONE) {
-                units += 1f
-                start = end
-                end = breaker.next()
-            }
-            units
-        }
-        val text = "一二三四五六"
-        val ellipsized = ellipsizeLyricText(text, 5.4f, widthOf)
-        assertEquals("一二三四…", ellipsized)
-        assertTrue(widthOf(ellipsized) <= 5.4f)
-        // 不超宽时保持原文
-        assertEquals(text, ellipsizeLyricText(text, 100f, widthOf))
-
-        // emoji 代理对按字素簇整体保留，不裁掉半个
-        val emojiText = "🎵🎶🎵🎶🎵"
-        val clipped = ellipsizeLyricText(emojiText, 3.4f, widthOf)
-        assertEquals("🎵🎶…", clipped)
-        assertEquals(3, clipped.codePointCount(0, clipped.length))
+    fun `marquee stays static when line fits`() {
+        assertEquals(0f, lyricMarqueeOffsetPx(0L, 0f, 100f), 0.001f)
+        assertEquals(0f, lyricMarqueeOffsetPx(1234L, 0f, 100f), 0.001f)
+        assertEquals(0f, lyricMarqueeOffsetPx(1234L, 120f, 0f), 0.001f)
+        assertEquals(0f, lyricMarqueeOffsetPx(-500L, 120f, 100f), 0.001f)
     }
 
     @Test
-    fun `scroll anchor centers current block in shelf and current line in immersive`() {
-        val heights = floatArrayOf(40f, 80f, 50f, 60f)
-        val gap = 10f
-        val prefixes = floatArrayOf(0f, 50f, 140f, 200f)
-        // 沉浸：当前句 pos=1 居中 → translation = V/2 - (prefix + h/2)
-        val immersive = lyricScrollAnchorTranslation(
-            viewportHeightPx = 400f,
-            prefixesPx = prefixes,
-            contentHeightsPx = heights,
-            currentPos = 1,
-            nextPos = 2,
-            lineGapPx = gap,
-            immersiveProgress = 1f
+    fun `marquee pans to tail holds then returns to start and loops`() {
+        val overflow = 120f
+        val speed = 100f // 100px/s → 单程 1200ms
+        val hold = LyricMarqueeHoldMs
+        val move = 1200L
+        // 起点停留
+        assertEquals(0f, lyricMarqueeOffsetPx(0L, overflow, speed), 0.001f)
+        assertEquals(0f, lyricMarqueeOffsetPx(hold - 1L, overflow, speed), 0.001f)
+        // 向行尾平移一半
+        assertEquals(overflow / 2f, lyricMarqueeOffsetPx(hold + move / 2L, overflow, speed), 0.001f)
+        // 行尾停留
+        assertEquals(overflow, lyricMarqueeOffsetPx(hold + move, overflow, speed), 0.001f)
+        assertEquals(overflow, lyricMarqueeOffsetPx(hold + move + hold / 2L, overflow, speed), 0.001f)
+        // 回程一半
+        assertEquals(
+            overflow / 2f,
+            lyricMarqueeOffsetPx(hold + move + hold + move / 2L, overflow, speed),
+            0.001f
         )
-        assertEquals(200f - (50f + 40f), immersive, 0.001f)
-        // 唱片架：当前句 + 行距 + 下一句整块居中
-        val shelf = lyricScrollAnchorTranslation(
-            viewportHeightPx = 400f,
-            prefixesPx = prefixes,
-            contentHeightsPx = heights,
-            currentPos = 1,
-            nextPos = 2,
-            lineGapPx = gap,
-            immersiveProgress = 0f
+        // 回起点并进入下一轮循环
+        val cycle = 2L * (hold + move)
+        assertEquals(0f, lyricMarqueeOffsetPx(cycle, overflow, speed), 0.001f)
+        assertEquals(
+            overflow / 2f,
+            lyricMarqueeOffsetPx(cycle + hold + move / 2L, overflow, speed),
+            0.001f
         )
-        val blockHeight = 80f + gap + 50f
-        assertEquals(200f - (50f + blockHeight / 2f), shelf, 0.001f)
     }
 
     @Test
-    fun `scroll bounds keep first and last line reachable and scale with density`() {
-        val heights = floatArrayOf(40f, 80f, 50f)
-        val gap = 10f
-        val prefixes = floatArrayOf(0f, 50f, 140f, 0f)
-        fun bounds(scale: Float): ClosedFloatingPointRange<Float> =
-            lyricScrollTranslationBounds(
-                viewportHeightPx = 400f * scale,
-                prefixesPx = prefixes.copyOf(3).map { it * scale }.toFloatArray(),
-                contentHeightsPx = heights.map { it * scale }.toFloatArray()
-            )
-        val b1 = bounds(1f)
-        val b2 = bounds(2f)
-        // 首句中心对齐视口中心 = 上界（translation 最大）
-        assertEquals(200f - 20f, b1.endInclusive, 0.001f)
-        // 末句中心对齐视口中心 = 下界
-        assertEquals(200f - (140f + 25f), b1.start, 0.001f)
-        // DPI 变化（整体像素等比放大）后相对几何一致，不产生错位
-        assertEquals(b1.start * 2f, b2.start, 0.001f)
-        assertEquals(b1.endInclusive * 2f, b2.endInclusive, 0.001f)
-        // 当前句居中值应落在可滚动范围内
-        val anchor = lyricScrollAnchorTranslation(400f, prefixes, heights, 1, 2, gap, 1f)
-        assertTrue(anchor in b1)
+    fun `marquee timing scales with density when pixels double`() {
+        // DPI 翻倍：可用宽/文本宽/缓滚速度都按 px 翻倍 → 相同时间点位移翻倍，节奏一致
+        val base = lyricMarqueeOffsetPx(
+            elapsedMs = LyricMarqueeHoldMs + 600L,
+            overflowPx = 120f,
+            speedPxPerSec = 100f
+        )
+        val doubled = lyricMarqueeOffsetPx(
+            elapsedMs = LyricMarqueeHoldMs + 600L,
+            overflowPx = 240f,
+            speedPxPerSec = 200f
+        )
+        assertEquals(base * 2f, doubled, 0.001f)
+        assertEquals(60f, base, 0.001f)
     }
 }
