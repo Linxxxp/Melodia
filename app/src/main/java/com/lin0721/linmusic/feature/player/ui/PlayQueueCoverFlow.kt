@@ -112,8 +112,6 @@ private const val COVER_FLOW_CAMERA_UNIT = 72f
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
 private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 internal const val CoverFlowReflectionRatio = 0.4f
-// 倒影默认位置相对封面底边整体下移：按封面宽度 760 时下移 280 的比例随封面尺寸等比缩放（试验值）
-internal const val CoverFlowReflectionDownshiftRatio = 280f / 760f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
 // 唱片架整体（封面 + 倒影 + 信息条）相对垂直中心再往下移一点
@@ -827,8 +825,7 @@ private fun CoverFlowCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        // 倒影整体下移（按封面宽 760 下移 280 等比缩放），本体位置不动
-                        .offset(y = coverSize + coverSize * CoverFlowReflectionDownshiftRatio)
+                        .offset(y = coverSize)
                         .fillMaxWidth()
                         .height(coverSize * reflectionRatio)
                         .graphicsLayer {

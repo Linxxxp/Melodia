@@ -822,8 +822,7 @@ internal fun FullPlayerQueuePage(
                                 if (sharedReflectionComposed) {
                                     Box(
                                         modifier = Modifier
-                                            // 倒影整体下移（按封面宽 760 下移 280 等比缩放），本体位置不动
-                                            .offset(y = coverSize + coverSize * CoverFlowReflectionDownshiftRatio)
+                                            .offset(y = coverSize)
                                             .fillMaxWidth()
                                             .height(coverSize * CoverFlowReflectionRatio)
                                             .graphicsLayer {
