@@ -1000,6 +1000,8 @@ private fun QueueLyricsStageMorph(
         sweepFrameLoop = progress > 0.001f,
         // 译/音译辅助行随同一进度显现，唱片架态行高与透明度均为 0，不挤占迷你行位置
         secondaryReveal = progress,
+        // 沉浸稳定态才启用歌词竖列表滚动，并让锚点从迷你整块居中过渡到当前句居中
+        immersiveProgressProvider = morphProgress,
         lyricClickEnabled = false
     )
 }
