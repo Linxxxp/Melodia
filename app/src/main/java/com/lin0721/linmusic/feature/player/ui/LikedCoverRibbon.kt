@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
@@ -17,9 +18,10 @@ import kotlin.math.sqrt
 
 // 已红心封面右上角的斜向角标丝带：
 // 靠外的那条长边（贴着封面右上边框的那条）落在封面边框内沿，带身整体朝封面内侧展开；
-// 是「外侧长边接边」而不是丝带的中心线压在封面边缘上，长度也收紧到常见角标比例
+// 两端分别接到顶边与右边，并沿边框内沿被切断（端头贴边、不留空隙也不探出裁切区），
+// 是「外侧长边接边」而不是丝带的中心线压在封面边缘上
 internal const val LIKED_RIBBON_WIDTH_RATIO = 0.085f
-internal const val LIKED_RIBBON_SPAN_RATIO = 0.24f
+internal const val LIKED_RIBBON_SPAN_RATIO = 0.14f
 internal const val LIKED_RIBBON_ANIM_MS = 280
 // 封面描边宽 1dp：丝带外侧长边落在描边内沿以内，避免压住描边
 private const val LIKED_RIBBON_FRAME_INSET_DP = 1f
@@ -27,10 +29,16 @@ private val LikedRibbonRed = Color(0xFFD8332C)
 private val LikedRibbonHighlight = Color.White.copy(alpha = 0.16f)
 
 internal data class LikedRibbonGeometry(
+    // 外侧长边：从顶边框内沿走到右边框内沿
     val outerStartX: Float,
     val outerStartY: Float,
     val outerEndX: Float,
     val outerEndY: Float,
+    // 内侧长边：同样落在顶边/右边框内沿上，端头因此被边框切齐
+    val innerStartX: Float,
+    val innerStartY: Float,
+    val innerEndX: Float,
+    val innerEndY: Float,
     // 从外侧长边指向封面内侧的单位法向
     val inwardNormalX: Float,
     val inwardNormalY: Float,
@@ -38,8 +46,9 @@ internal data class LikedRibbonGeometry(
 )
 
 // 丝带几何：外侧长边是一条与封面右上角 45° 斜切的线段，两端分别落在顶边与右边缘的
-// 边框内沿上；外沿两端距角点不小于圆角半径（不压圆角），也不越过短边（不探出裁切区）。
-// 带身沿法向只向封面内侧展开指定宽度，内外顶点都被约束在边框内沿以内。
+// 边框内沿上；带身沿法向只向封面内侧展开指定宽度，内侧长边与顶边/右边框内沿相交出
+// 两个端头，使丝带两端正好被封面边框切断（沿边框内沿铺满、不探出裁切区）。
+// 外沿两端距角点不小于圆角半径（不压圆角、端头落在直边上），并被短边可用空间钳制。
 // 返回坐标基于封面画布像素。
 internal fun computeLikedRibbonGeometry(
     width: Float,
@@ -55,7 +64,8 @@ internal fun computeLikedRibbonGeometry(
     val inset = frameInsetPx.coerceIn(0f, minSide / 4f)
     val radius = cornerRadiusPx.coerceIn(0f, minSide / 2f)
     // 外沿两端沿顶边/右边距封面右上角的距离：
-    // 下界取圆角半径（避开圆角，并与边框内缩一起保证外沿斜向声明成立），
+    // 下界取圆角半径（避开圆角，让两个端头落在直边上而不是圆角弧里），
+    // 比例值 0.14 小于该下界时以「两端刚好落在边框内沿」的最小值兜底；
     // 上界取短边扣除内缩后的可用长度（外沿端点在封面裁切区内）
     val maxSpan = (minSide - inset).coerceAtLeast(inset)
     val minSpan = max(radius, inset).coerceAtMost(maxSpan)
@@ -71,16 +81,36 @@ internal fun computeLikedRibbonGeometry(
     val nx = -dy / length
     val ny = dx / length
     if (nx >= 0f || ny <= 0f) return null
-    // 带身宽度同时受四条边框内沿约束，保证两条长边的四个顶点都不越过边框内沿 / 裁切区
-    val maxBandFromStartX = (outerStart.x - inset) / -nx
-    val maxBandFromEndY = ((height - inset) - outerEnd.y) / ny
-    val bandWidth = min(side * widthRatio, min(maxBandFromStartX, maxBandFromEndY))
+    // 沿丝带走向的单位方向
+    val dirX = dx / length
+    val dirY = dy / length
+    // 带身宽度受两条端头不越过边框内沿约束：
+    // 内侧长边与顶边框内沿的交点 x >= inset，与右边框内沿的交点 y <= height - inset
+    val maxBandFromTop = (outerStart.x - inset) * dirY
+    val maxBandFromRight = ((height - inset) - outerEnd.y) * dirX
+    val bandWidth = min(side * widthRatio, min(maxBandFromTop, maxBandFromRight))
     if (bandWidth <= 0f) return null
+    // 内侧长边两端：从外沿两端向内侧法向平移带身宽度，并各自沿走向退/进一个带宽，
+    // 使端头分别落在顶边框内沿 (y = inset) 与右边框内沿 (x = width - inset) 上，
+    // 两端因此紧贴边框内沿并与边框切齐（不悬空、不探出）
+    val innerStart = Offset(
+        outerStart.x + nx * bandWidth - dirX * bandWidth,
+        outerStart.y + ny * bandWidth - dirY * bandWidth
+    )
+    val innerEnd = Offset(
+        outerEnd.x + nx * bandWidth + dirX * bandWidth,
+        outerEnd.y + ny * bandWidth + dirY * bandWidth
+    )
+    if (innerStart.x < inset - 0.001f || innerEnd.y > height - inset + 0.001f) return null
     return LikedRibbonGeometry(
         outerStartX = outerStart.x,
         outerStartY = outerStart.y,
         outerEndX = outerEnd.x,
         outerEndY = outerEnd.y,
+        innerStartX = innerStart.x,
+        innerStartY = innerStart.y,
+        innerEndX = innerEnd.x,
+        innerEndY = innerEnd.y,
         inwardNormalX = nx,
         inwardNormalY = ny,
         bandWidth = bandWidth
@@ -112,31 +142,63 @@ internal fun LikedCoverRibbon(
             cornerRadiusPx = cornerRadiusPx,
             frameInsetPx = frameInsetPx
         ) ?: return@Canvas
-        val start = Offset(geometry.outerStartX, geometry.outerStartY)
-        val end = Offset(geometry.outerEndX, geometry.outerEndY)
+        val outerStart = Offset(geometry.outerStartX, geometry.outerStartY)
+        val outerEnd = Offset(geometry.outerEndX, geometry.outerEndY)
+        val innerStart = Offset(geometry.innerStartX, geometry.innerStartY)
+        val innerEnd = Offset(geometry.innerEndX, geometry.innerEndY)
         val nx = geometry.inwardNormalX
         val ny = geometry.inwardNormalY
         val bandWidth = geometry.bandWidth
-        val dx = end.x - start.x
-        val dy = end.y - start.y
-        val tip = Offset(start.x + dx * p, start.y + dy * p)
-        // 外侧长边贴边不动，带身从外侧长边朝封面内侧展开，动画沿外沿从顶边生长到右边缘
-        val path = Path().apply {
-            moveTo(start.x, start.y)
-            lineTo(tip.x, tip.y)
-            lineTo(tip.x + nx * bandWidth, tip.y + ny * bandWidth)
-            lineTo(start.x + nx * bandWidth, start.y + ny * bandWidth)
+        // 丝带整体：外侧长边贴边框内沿，两端沿顶边/右边框内沿切齐
+        val ribbonPath = Path().apply {
+            moveTo(innerStart.x, innerStart.y)
+            lineTo(outerStart.x, outerStart.y)
+            lineTo(outerEnd.x, outerEnd.y)
+            lineTo(innerEnd.x, innerEnd.y)
             close()
         }
-        drawPath(path = path, color = LikedRibbonRed)
-        val highlightWidth = bandWidth * 0.18f
-        // 高光仍贴带身内侧长边（距外沿 bandWidth - highlightWidth / 2），相对带身位置与基线一致
-        val offset = bandWidth - highlightWidth / 2f
-        drawLine(
-            color = LikedRibbonHighlight,
-            start = Offset(start.x + nx * offset, start.y + ny * offset),
-            end = Offset(tip.x + nx * offset, tip.y + ny * offset),
-            strokeWidth = highlightWidth
+        val dx = outerEnd.x - outerStart.x
+        val dy = outerEnd.y - outerStart.y
+        val length = sqrt(dx * dx + dy * dy)
+        if (length <= 0f) return@Canvas
+        val dirX = dx / length
+        val dirY = dy / length
+        // 动画仍沿外沿从顶边生长到右边缘：用垂直于走向的扫掠线渐进露出完整丝带，
+        // 已露出部分同样保持两端被边框切齐的形态，进出场方向与时长不变
+        val sweep = -bandWidth + p * (length + bandWidth * 2f)
+        val big = size.maxDimension * 2f
+        fun sweepPoint(along: Float, across: Float): Offset = Offset(
+            outerStart.x + dirX * along + nx * across,
+            outerStart.y + dirY * along + ny * across
         )
+        val sweepPath = Path().apply {
+            val a = sweepPoint(sweep - big, -big)
+            val b = sweepPoint(sweep, -big)
+            val c = sweepPoint(sweep, big)
+            val d = sweepPoint(sweep - big, big)
+            moveTo(a.x, a.y)
+            lineTo(b.x, b.y)
+            lineTo(c.x, c.y)
+            lineTo(d.x, d.y)
+            close()
+        }
+        clipPath(sweepPath) {
+            drawPath(path = ribbonPath, color = LikedRibbonRed)
+            val highlightWidth = bandWidth * 0.18f
+            // 高光仍贴带身内侧长边（距外沿 bandWidth - highlightWidth / 2），相对带身位置与基线一致
+            val offset = bandWidth - highlightWidth / 2f
+            drawLine(
+                color = LikedRibbonHighlight,
+                start = Offset(
+                    outerStart.x + dirX * -bandWidth + nx * offset,
+                    outerStart.y + dirY * -bandWidth + ny * offset
+                ),
+                end = Offset(
+                    outerStart.x + dirX * (length + bandWidth) + nx * offset,
+                    outerStart.y + dirY * (length + bandWidth) + ny * offset
+                ),
+                strokeWidth = highlightWidth
+            )
+        }
     }
 }
