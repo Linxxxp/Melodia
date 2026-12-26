@@ -17,16 +17,16 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 // 已红心封面右上角的斜向角标丝带：
-// 靠外的那条长边（贴着封面右上边框的那条）落在封面边框内沿，带身整体朝封面内侧展开；
-// 两端分别接到顶边与右边，并沿边框内沿被切断（端头贴边、不留空隙也不探出裁切区），
-// 是「外侧长边接边」而不是丝带的中心线压在封面边缘上
+// 靠外的那条长边直接贴合封面最外沿（覆盖边框描边外沿，不再内缩到边框内沿），带身整体朝封面内侧展开；
+// 两端分别接到顶边与右边，并沿封面外沿切齐
 internal const val LIKED_RIBBON_WIDTH_RATIO = 0.085f
 internal const val LIKED_RIBBON_SPAN_RATIO = 0.14f
 internal const val LIKED_RIBBON_ANIM_MS = 280
-// 封面描边宽 1dp：丝带外侧长边落在描边内沿以内，避免压住描边
-private const val LIKED_RIBBON_FRAME_INSET_DP = 1f
-private val LikedRibbonRed = Color(0xFFD8332C)
-private val LikedRibbonHighlight = Color.White.copy(alpha = 0.16f)
+// 丝带本身半透明，仍落在最外沿并叠在描边之上
+internal const val LIKED_RIBBON_FRAME_INSET_DP = 0f
+internal const val LIKED_RIBBON_ALPHA = 0.72f
+private val LikedRibbonRed = Color(0xFFD8332C).copy(alpha = LIKED_RIBBON_ALPHA)
+private val LikedRibbonHighlight = Color.White.copy(alpha = 0.10f)
 
 internal data class LikedRibbonGeometry(
     // 外侧长边：从顶边框内沿走到右边框内沿

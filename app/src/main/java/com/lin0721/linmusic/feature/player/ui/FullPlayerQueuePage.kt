@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -129,8 +130,12 @@ internal val QueueTopBarStartInset = FullPlayerTopBarVisualStart
 // 底栏预留 = 顶/底内边距 + 按钮高度（与底栏实际 padding 同步）
 private val QueueBottomBarReserve = 108.dp
 private val QueueLyricBlockCenter = 93.dp
+// 唱片架顶部迷你歌词占位高度（66dp 最小高 + 上下各 sm 内边距），全屏封面口径复用它计算与唱片架一致的可用高度
+private val QueueMiniLyricBlockHeight = 66.dp + MelodiaSpacing.sm * 2
 // 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
 private const val QueuePageIdleHideMs = QueueControlBarIdleHideMs
+// 后方唱片信息（非居中卡片）与触摸事件同源，最后一次触摸后静置 3 秒隐藏
+internal const val CardInfoIdleHideMs = 3_000L
 // 迷你歌词点击命中：只覆盖当前句文字本身的排版矩形，两侧与上下留白不响应
 // 宽度按实测文字左右各加 40dp，高度按整行 52dp（不铺满屏宽）
 private val MiniLyricClickToleranceX = 40.dp
@@ -223,6 +228,28 @@ internal fun FullPlayerQueuePage(
     val interactionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     // 顶栏与底栏独立计时：与唱片架静置回中同从最后一次触摸起算，互不阻塞
     val barInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+    // 后方唱片歌曲信息使用同一触摸事件源，静置 3 秒后隐藏；滑动封面期间事件持续重置计时
+    val cardInfoInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+    var cardInfoVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, lyricsMode) {
+        if (!visible) {
+            cardInfoVisible = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            cardInfoInteractionChannel.receive()
+            cardInfoVisible = true
+            while (true) {
+                val touchedAgain = withTimeoutOrNull(CardInfoIdleHideMs) {
+                    cardInfoInteractionChannel.receive()
+                }
+                if (touchedAgain == null) {
+                    cardInfoVisible = false
+                    break
+                }
+            }
+        }
+    }
     var localFloatingBarVisible by remember { mutableStateOf(true) }
     val floatingBarVisible = barVisible ?: localFloatingBarVisible
     val setFloatingBarVisible: (Boolean) -> Unit = { show ->
@@ -401,6 +428,7 @@ internal fun FullPlayerQueuePage(
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     interactionChannel.trySend(Unit)
                                     barInteractionChannel.trySend(Unit)
+                                    cardInfoInteractionChannel.trySend(Unit)
                                     val down = event.changes.firstOrNull { !it.previousPressed && it.pressed }
                                     if (down != null) {
                                         onControlsSideChange(down.position.x > size.width / 2f)
@@ -440,13 +468,11 @@ internal fun FullPlayerQueuePage(
                         val sidePadding = lerpDp(10.dp, 16.dp, wideProgress)
                         val coverGap = lerpDp(18.dp, 28.dp, wideProgress)
                         val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgress)
-                        // 全屏层：封面在面板停靠侧（左/右），歌词在另一侧
-                        val fullCoverCap = lerpDp(172.dp, 280.dp, wideProgress)
-                        val fullCoverSize = minOf(
-                            maxW * (0.26f + 0.01f * wideProgress),
-                            maxH * (0.40f + 0.12f * wideProgress),
-                            fullCoverCap
-                        ).coerceIn(90.dp, fullCoverCap)
+                        // 全屏层：封面尺寸直接复用唱片架封面同一口径（同一可用区域下与唱片架封面完全一致）
+                        val shelfFlowHeight = (
+                            maxH - QueueTopBarReserve - QueueMiniLyricBlockHeight - QueueBottomBarReserve
+                            ).coerceAtLeast(1.dp)
+                        val fullCoverSize = queueShelfCoverSize(maxW, shelfFlowHeight)
                         val fullCoverLeft = if (panelAtStart) {
                             coverLeftInset
                         } else {
@@ -468,20 +494,25 @@ internal fun FullPlayerQueuePage(
                             .coerceAtLeast(72.dp)
                         val topBarButtonsBottom = FullPlayerTopBarTopInset + FullPlayerTopBarButtonSize
                         val dockCoverTop = topBarButtonsBottom + MelodiaSpacing.md
+                        val dockLyricsTop = dockCoverTop + dockCoverSize + MelodiaSpacing.md
+                        val dockLyricsHeight = (maxH - dockLyricsTop - QueueBottomBarReserve)
+                            .coerceAtLeast(80.dp)
                         val dockLyricsWidth = (maxW - sidePadding * 2).coerceAtLeast(1.dp)
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
+                        // 全屏沉浸歌词盒仍占满内容高（垂直居中于封面中心，即满屏中轴）；
+                        // 字号推导仍使用「歌词块高度 = 封面高度 3/4」的固定口径
+                        val fullLyricsHeight = maxH
+                        val fullLyricsTop = alignedLyricsBoxTop(
+                            coverTargetTop = (maxH - fullCoverSize) / 2,
+                            coverSize = fullCoverSize,
+                            lyricsBoxHeight = fullLyricsHeight
+                        )
                         // 统一元素位置插值：封面、歌词、控制栏全部读取同一份 dockT 与连续宽度度量，
-                        // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为纯停靠几何
+                        // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为旧版「封面在上、歌词在下」布局
                         val geometryCoverSize = lerpDp(dockCoverSize, fullCoverSize, dockT)
                         val geometryCoverTop = lerpDp(dockCoverTop, (maxH - fullCoverSize) / 2, dockT)
-                        // 沉浸歌词块高度 = 封面高度的 3/4；封面尺寸随分辨率/横竖屏/侧边与全屏切换变化时同步重算
-                        val geometryLyricsHeight = immersiveLyricBlockHeight(geometryCoverSize)
-                        // 沉浸歌词块垂直中心对齐各自形态的封面垂直中心（全屏与侧边停靠共用同一公式）
-                        val geometryLyricsTop = alignedLyricsBoxTop(
-                            coverTargetTop = geometryCoverTop,
-                            coverSize = geometryCoverSize,
-                            lyricsBoxHeight = geometryLyricsHeight
-                        )
+                        val geometryLyricsHeight = lerpDp(dockLyricsHeight, fullLyricsHeight, dockT)
+                        val geometryLyricsTop = lerpDp(dockLyricsTop, fullLyricsTop, dockT)
                         val geometry: QueueLayerGeometry = QueueLayerGeometry(
                             coverSize = geometryCoverSize,
                             coverTargetLeft = lerpDp((maxW - dockCoverSize) / 2, fullCoverLeft, dockT),
@@ -520,19 +551,111 @@ internal fun FullPlayerQueuePage(
                                 )
                             }
                         }
-                        // 共享 Stage 始终按沉浸排版参数计算字号；唱片架态由同一进度把字号/行距连续插值到 22sp，
-                        // 两种形态共用同一个文本渲染节点与同一行距公式。
-                        // 沉浸字号按「歌词块高度 = 封面高度 3/4」推出的固定值：同一设备/分辨率/横竖屏/形态下恒定，
-                        // 不再逐句按文本宽度自适应；当前句字号固定为下一句的 1.8 倍。
-                        val bigMainFontSp = remember(lyricsBoxHeight, density) {
+                        val currentFullText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: ""
+                        val nextFullText: String? = (
+                            if (currentLyricIndex < 0) fullLyrics.firstOrNull()
+                            else fullLyrics.getOrNull(currentLyricIndex + 1)
+                            )?.text?.ifBlank { "♪" }
+                        val fontScale = lyricsStyle?.fontScale ?: 1f
+                        // 侧边停靠沉浸回归旧版布局：歌词在封面下方、占用剩余高度，字号按旧版文本宽度自适应；
+                        // 全屏沉浸保持按封面高度 3/4 推出的固定字号，并能与侧边态连续插值过渡
+                        val sideMainFontSp = remember(
+                            currentFullText,
+                            dockLyricsWidth,
+                            dockLyricsHeight,
+                            horizontalPadding,
+                            density,
+                            lyricMeasurer,
+                            lyricsFont,
+                            effectiveLyricTextSize,
+                            fontScale
+                        ) {
+                            computeSideLyricFontSize(
+                                text = currentFullText,
+                                visibleWidth = dockLyricsWidth,
+                                visibleHeight = dockLyricsHeight,
+                                horizontalPadding = horizontalPadding,
+                                density = density,
+                                measurer = lyricMeasurer,
+                                lyricsFont = lyricsFont,
+                                fontSizeSetting = effectiveLyricTextSize,
+                                fontScale = fontScale
+                            )
+                        }
+                        val sideNextOwnFontSp = remember(
+                            nextFullText,
+                            dockLyricsWidth,
+                            dockLyricsHeight,
+                            horizontalPadding,
+                            density,
+                            lyricMeasurer,
+                            lyricsFont,
+                            effectiveLyricTextSize,
+                            fontScale
+                        ) {
+                            nextFullText?.let { text ->
+                                computeSideLyricFontSize(
+                                    text = text,
+                                    visibleWidth = dockLyricsWidth,
+                                    visibleHeight = dockLyricsHeight,
+                                    horizontalPadding = horizontalPadding,
+                                    density = density,
+                                    measurer = lyricMeasurer,
+                                    lyricsFont = lyricsFont,
+                                    fontSizeSetting = effectiveLyricTextSize,
+                                    fontScale = fontScale
+                                )
+                            }
+                        }
+                        val sideNextFontSp = resolveSidePreviewLyricFontSize(sideMainFontSp, sideNextOwnFontSp)
+                        val fullFixedMainFontSp = remember(fullCoverSize, density) {
                             immersiveLyricMainFontSp(
-                                blockHeight = lyricsBoxHeight,
+                                blockHeight = immersiveLyricBlockHeight(fullCoverSize),
                                 fontScale = density.fontScale
                             )
                         }
-                        val bigNextFontSp = remember(bigMainFontSp) {
-                            immersiveLyricNextFontSp(bigMainFontSp)
+
+                        val fullContentWidthPx = remember(fullLyricsWidth, horizontalPadding, density) {
+                            with(density) {
+                                (fullLyricsWidth - horizontalPadding * 2)
+                                    .coerceAtLeast(1.dp)
+                                    .toPx()
+                            }
                         }
+                        // 全屏超长句：固定字号单行放不下先缩 2 个字号再试，仍放不下才换行
+                        val fullMainLayout = remember(
+                            currentFullText,
+                            fullFixedMainFontSp,
+                            fullContentWidthPx,
+                            lyricsFont,
+                            lyricMeasurer
+                        ) {
+                            chooseFullImmersiveLyricLayout(
+                                fixedFontSp = fullFixedMainFontSp,
+                                singleLineFitsAt = { fontSizeSp ->
+                                    val layout = lyricMeasurer.measure(
+                                        text = currentFullText.ifBlank { "♪" },
+                                        style = androidx.compose.ui.text.TextStyle(
+                                            fontSize = fontSizeSp.sp,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                            fontFamily = lyricsFont
+                                        ),
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                    layout.size.width <= fullContentWidthPx + 0.5f
+                                }
+                            )
+                        }
+                        val fullMainFontSp = fullMainLayout.fontSizeSp
+                        // 当前句 = 下一句 × 1.8（长句缩字号时两句同步保持同一比例）
+                        val fullNextFontSp = immersiveLyricNextFontSp(fullMainFontSp)
+                        val dockProgress = dockT.coerceIn(0f, 1f)
+                        val bigMainFontSp = sideMainFontSp + (fullMainFontSp - sideMainFontSp) * dockProgress
+                        val bigNextFontSp = sideNextFontSp +
+                            (fullNextFontSp - sideNextFontSp) * dockProgress
+                        val bigMainMaxLines = if (dockT >= 0.5f) fullMainLayout.maxLines else 1
 
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
                         val miniLyricLeft = MelodiaSpacing.xl
@@ -571,6 +694,8 @@ internal fun FullPlayerQueuePage(
                             shelfFontSp = MiniLyricFontSize.value,
                             immersiveFontSp = bigMainFontSp,
                             immersiveNextFontSp = bigNextFontSp,
+                            mainMaxLines = bigMainMaxLines,
+                            previewSecondaryEnabled = dockT >= 0.999f,
                             miniLeft = miniLyricLeft,
                             miniTop = miniLyricTop,
                             miniWidth = miniLyricWidth,
@@ -644,8 +769,10 @@ internal fun FullPlayerQueuePage(
                                     onInfoBarInteraction = {
                                         interactionChannel.trySend(Unit)
                                         barInteractionChannel.trySend(Unit)
+                                        cardInfoInteractionChannel.trySend(Unit)
                                         setFloatingBarVisible(true)
                                     },
+                                    cardInfoVisible = cardInfoVisible,
                                     onCurrentCenteredChange = { currentCoverCentered = it },
                                     centerBounds = coverCenterBounds,
                                     // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
@@ -750,31 +877,35 @@ internal fun FullPlayerQueuePage(
                                             shape = coverShape
                                             clip = true
                                         }
-                                        .drawWithContent {
-                                            drawContent()
-                                            val pres = presence.value.coerceIn(0f, 1f)
-                                            val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
-                                            val borderAlpha = coverMorphBorderAlpha(pres)
-                                            if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
-                                                val half = borderWidthPx / 2f
-                                                val radiusPx = CoverFlowCorner.toPx()
-                                                drawRoundRect(
-                                                    color = coverOutlineColor.copy(alpha = borderAlpha),
-                                                    topLeft = Offset(half, half),
-                                                    size = Size(
-                                                        (size.width - borderWidthPx).coerceAtLeast(0f),
-                                                        (size.height - borderWidthPx).coerceAtLeast(0f)
-                                                    ),
-                                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                                    style = Stroke(width = borderWidthPx)
-                                                )
-                                            }
-                                        }
                                 ) {
                                     AntiFlickerCoverImage(
                                         url = sharedCoverUrl,
                                         modifier = Modifier.fillMaxSize(),
                                         targetPx = sharedCoverTargetPx
+                                    )
+                                    // 描边先画、丝带后画：丝带外沿贴到封面最外沿并盖住描边外沿
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .drawBehind {
+                                                val pres = presence.value.coerceIn(0f, 1f)
+                                                val borderWidthPx = coverMorphBorderWidthDp(pres).dp.toPx()
+                                                val borderAlpha = coverMorphBorderAlpha(pres)
+                                                if (borderWidthPx > 0.01f && borderAlpha > 0.001f) {
+                                                    val half = borderWidthPx / 2f
+                                                    val radiusPx = CoverFlowCorner.toPx()
+                                                    drawRoundRect(
+                                                        color = coverOutlineColor.copy(alpha = borderAlpha),
+                                                        topLeft = Offset(half, half),
+                                                        size = Size(
+                                                            (size.width - borderWidthPx).coerceAtLeast(0f),
+                                                            (size.height - borderWidthPx).coerceAtLeast(0f)
+                                                        ),
+                                                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                                        style = Stroke(width = borderWidthPx)
+                                                    )
+                                                }
+                                            }
                                     )
                                     LikedCoverRibbon(
                                         liked = isLiked,
@@ -922,6 +1053,8 @@ private fun QueueLyricsStageMorph(
     shelfFontSp: Float,
     immersiveFontSp: Float,
     immersiveNextFontSp: Float,
+    mainMaxLines: Int,
+    previewSecondaryEnabled: Boolean,
     miniLeft: Dp,
     miniTop: Dp,
     miniWidth: Dp,
@@ -965,6 +1098,8 @@ private fun QueueLyricsStageMorph(
         plainLineProvider = { 1f - morphProgress() },
         wrapLines = 6,
         charsPerLine = 0,
+        mainMaxLines = mainMaxLines,
+        previewSecondaryEnabled = previewSecondaryEnabled,
         fixedMainFontSp = mainFontSp,
         fixedNextFontSp = nextFontSp,
         sweepFrameLoop = progress > 0.001f,

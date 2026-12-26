@@ -189,6 +189,13 @@ internal fun coverFlowReflectionBrush(strength: Float): Brush {
         1f to Color.Transparent
     )
 }
+// 唱片架封面统一尺寸口径：侧边/全屏沉浸封面也直接复用该函数，保证同一可用区域下与唱片架封面完全一致
+internal fun queueShelfCoverSize(availableWidth: Dp, availableHeight: Dp): Dp =
+    minOf(
+        availableWidth * 0.56f,
+        (availableHeight - CoverFlowLabelReserve) / COVER_FLOW_CARD_HEIGHT_RATIO * 0.98f
+    ).coerceIn(72.dp, 320.dp)
+
 // 当前播放曲目歌名前的小红点
 private val CurrentTrackDot = Color(0xFFFF453A)
 // 拖动阻力：卡位前半段完全跟手，越过大半个卡位后平滑加重阻尼直到最低灵敏度
@@ -233,6 +240,8 @@ internal fun PlayQueueCoverFlow(
     centerCardAlphaProvider: (() -> Float)? = null,
     // 过渡期间居中卡片倒影/信息条的淡入淡出（与形态进度同一条通道）
     centerRevealAlphaProvider: (() -> Float)? = null,
+    // 后方（非居中）卡片歌曲信息是否显示：与页面触摸计时同源，静置 3 秒/滑动结束 3 秒后隐藏
+    cardInfoVisible: Boolean = false,
     isLiked: Boolean = false,
     // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影
     centerReflectionVisible: Boolean = true,
@@ -254,8 +263,8 @@ internal fun PlayQueueCoverFlow(
     // 按下中的卡片槽位：整张唱片（含信息条）都在同一块命中区域里，按下时给对应卡片一点缩放反馈
     var pressedSlot by remember { mutableStateOf<Int?>(null) }
     val labelAlpha = remember { Animatable(0f) }
-    LaunchedEffect(browsing) {
-        labelAlpha.animateTo(if (browsing) 1f else 0f, tween(COVER_FLOW_LABEL_FADE_MS))
+    LaunchedEffect(cardInfoVisible) {
+        labelAlpha.animateTo(if (cardInfoVisible) 1f else 0f, tween(COVER_FLOW_LABEL_FADE_MS))
     }
 
     // 播放/暂停时整排封面轻微缩放：幅度很小，短过渡，避免跳动感
@@ -285,10 +294,7 @@ internal fun PlayQueueCoverFlow(
                 .onGloballyPositioned { flowOrigin = it.positionInRoot() }
         ) {
             // 先扣掉信息条的高度，保证「封面 + 倒影 + 两行信息」整块落在视口内，不会被底栏裁掉
-            val coverSize = minOf(
-                maxWidth * 0.56f,
-                (maxHeight - CoverFlowLabelReserve) / COVER_FLOW_CARD_HEIGHT_RATIO * 0.98f
-            ).coerceIn(72.dp, 320.dp)
+            val coverSize = queueShelfCoverSize(maxWidth, maxHeight)
             val density = LocalDensity.current
             val coverPx = with(density) { coverSize.toPx() }
             val cardTop = (
@@ -775,12 +781,17 @@ private fun CoverFlowCard(
                     .align(Alignment.TopCenter)
                     .size(coverSize)
                     .clip(shape)
-                    .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
             ) {
                 AntiFlickerCoverImage(
                     url = coverUrl,
                     modifier = Modifier.fillMaxSize(),
                     targetPx = coverTargetPx
+                )
+                // 描边先画、丝带后画：丝带外沿贴到最外沿并盖住描边外沿
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
                 )
                 LikedCoverRibbon(
                     liked = liked,

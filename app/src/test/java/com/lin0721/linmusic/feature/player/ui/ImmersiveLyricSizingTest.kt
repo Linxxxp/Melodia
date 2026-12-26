@@ -43,6 +43,45 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
+    fun `full immersive long line shrinks two font sizes before wrapping`() {
+        val fixed = 68f
+        // 默认能单行放下：保持固定字号、不换行
+        assertEquals(
+            FullImmersiveLyricLayout(fontSizeSp = fixed, maxLines = 1),
+            chooseFullImmersiveLyricLayout(fixed) { true }
+        )
+        // 固定字号放不下、缩 2 个字号后能放下：使用缩小后字号、仍单行
+        val shrunkFit = chooseFullImmersiveLyricLayout(fixed) { it <= fixed - 2f }
+        assertEquals(fixed - 2f, shrunkFit.fontSizeSp, 0.001f)
+        assertEquals(1, shrunkFit.maxLines)
+        // 缩小 2 个字号后仍放不下：保留缩小后字号并换行
+        val wrapped = chooseFullImmersiveLyricLayout(fixed) { false }
+        assertEquals(fixed - 2f, wrapped.fontSizeSp, 0.001f)
+        assertEquals(ImmersiveLyricWrapMaxLines, wrapped.maxLines)
+    }
+
+    @Test
+    fun `side adaptive font shrinks on wide text and stops at minimum`() {
+        val result = fitImmersiveLyricSize(
+            text = "超长歌词测试",
+            contentWidthPx = 100f,
+            maxFontSp = 48f,
+            minFontSp = 20f,
+            measureSingleLineWidthPx = { _, size -> size * 4f }
+        )
+        assertEquals(25f, result.fontSizeSp, 0.01f)
+        val minResult = fitImmersiveLyricSize(
+            text = "超长歌词测试",
+            contentWidthPx = 20f,
+            maxFontSp = 48f,
+            minFontSp = 20f,
+            measureSingleLineWidthPx = { _, size -> size * 4f }
+        )
+        assertEquals(20f, minResult.fontSizeSp, 0.001f)
+        assertEquals(false, minResult.fitsSingleLine)
+    }
+
+    @Test
     fun `marquee stays static when line fits`() {
         assertEquals(0f, lyricMarqueeOffsetPx(0L, 0f, 100f), 0.001f)
         assertEquals(0f, lyricMarqueeOffsetPx(1234L, 0f, 100f), 0.001f)

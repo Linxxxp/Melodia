@@ -165,6 +165,25 @@ class LikedRibbonGeometryTest {
     }
 
     @Test
+    fun `ribbon outer edge is flush with cover outer border and semi transparent`() {
+        val side = 900f
+        val g = computeLikedRibbonGeometry(
+            width = side,
+            height = side,
+            side = side,
+            cornerRadiusPx = 42f,
+            frameInsetPx = LIKED_RIBBON_FRAME_INSET_DP
+        )!!
+        // 外侧长边贴到封面最外沿（含描边外沿），不再内缩到边框内沿
+        assertEquals(0f, g.outerStartY, 0.001f)
+        assertEquals(side, g.outerEndX, 0.001f)
+        assertEquals(0f, g.innerStartY, 0.001f)
+        assertEquals(side, g.innerEndX, 0.001f)
+        // 丝带半透明
+        assertTrue(LIKED_RIBBON_ALPHA in 0.1f..0.95f)
+    }
+
+    @Test
     fun `degenerate size returns null`() {
         assertNull(computeLikedRibbonGeometry(0f, 300f, 0f, 42f, 3f))
         assertNull(computeLikedRibbonGeometry(300f, 0f, 0f, 42f, 3f))
