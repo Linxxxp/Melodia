@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.core.player
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaRoute2Info
 import android.media.MediaRoute2ProviderService
 import android.media.RoutingSessionInfo
@@ -12,6 +15,24 @@ import org.koin.android.ext.android.inject
 // 系统媒体路由提供服务：将已连接的局域网桌面端作为远程输出设备暴露给系统（API 30+）
 @RequiresApi(Build.VERSION_CODES.R)
 class LanLinkMediaRoute2ProviderService : MediaRoute2ProviderService(), LanLinkMediaRouteCoordinator.ProviderBridge {
+
+    companion object {
+        // 局域网联动默认关闭；关闭时禁用提供者组件，避免系统媒体路由在开机/扫描时绑定本服务
+        fun setEnabled(context: Context, enabled: Boolean) {
+            runCatching {
+                val component = ComponentName(context, LanLinkMediaRoute2ProviderService::class.java)
+                val target = if (enabled) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                }
+                val manager = context.packageManager
+                if (manager.getComponentEnabledSetting(component) != target) {
+                    manager.setComponentEnabledSetting(component, target, PackageManager.DONT_KILL_APP)
+                }
+            }
+        }
+    }
 
     private val coordinator: LanLinkMediaRouteCoordinator by inject()
 

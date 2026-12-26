@@ -2,6 +2,7 @@ package com.lin0721.linmusic.core.player
 
 import android.Manifest
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,24 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 class BluetoothReceiver : BroadcastReceiver(), KoinComponent {
+
+    companion object {
+        // 仅在用户开启车机模式时启用清单接收器，避免未使用车机模式仍被蓝牙广播唤醒进程
+        fun setEnabled(context: Context, enabled: Boolean) {
+            runCatching {
+                val component = ComponentName(context, BluetoothReceiver::class.java)
+                val target = if (enabled) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                }
+                val manager = context.packageManager
+                if (manager.getComponentEnabledSetting(component) != target) {
+                    manager.setComponentEnabledSetting(component, target, PackageManager.DONT_KILL_APP)
+                }
+            }
+        }
+    }
 
     private val playerManager: PlayerManager by inject()
     private val settingsPreferences: SettingsPreferences by inject()

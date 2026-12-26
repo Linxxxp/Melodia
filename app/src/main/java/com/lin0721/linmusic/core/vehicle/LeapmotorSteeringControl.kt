@@ -40,7 +40,11 @@ class LeapmotorSteeringControl(
         }
     }
 
+    @Volatile
+    private var registered = false
+
     fun register() {
+        if (registered) return
         // 自定义 action 来自别的进程，targetSdk>=34 必须显式 EXPORTED
         ContextCompat.registerReceiver(
             context,
@@ -48,7 +52,14 @@ class LeapmotorSteeringControl(
             IntentFilter(LeapmotorProtocol.ACTION_STEERING),
             ContextCompat.RECEIVER_EXPORTED
         )
+        registered = true
         AppLogger.i(TAG, "方控接收器已注册（${LeapmotorProtocol.ACTION_STEERING}）")
+    }
+
+    fun unregister() {
+        if (!registered) return
+        registered = false
+        runCatching { context.unregisterReceiver(receiver) }
     }
 
     private fun dispatch(key: SteeringKey) {

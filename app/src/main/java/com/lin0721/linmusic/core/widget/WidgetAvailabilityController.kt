@@ -32,7 +32,12 @@ class WidgetAvailabilityController(
     private suspend fun apply(loggedIn: Boolean) {
         setDailyEnabled(loggedIn)
         if (loggedIn) {
-            DailyWidgetRefreshWorker.schedulePeriodic(context)
+            // 未放置日推小组件时不挂 24h 周期任务，避免用户不用组件仍被 WorkManager 定时唤醒
+            if (isWidgetPlaced(context, DailyWidgetReceiver::class.java)) {
+                DailyWidgetRefreshWorker.schedulePeriodic(context)
+            } else {
+                DailyWidgetRefreshWorker.cancel(context)
+            }
             dailyUpdater.refreshIfStale()
         } else {
             DailyWidgetRefreshWorker.cancel(context)

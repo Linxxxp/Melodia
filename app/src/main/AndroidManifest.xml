@@ -200,6 +200,7 @@
 
         <service
             android:name=".core.player.LanLinkMediaRoute2ProviderService"
+            android:enabled="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.media.MediaRoute2ProviderService" />
@@ -262,8 +263,8 @@
 
         <receiver
             android:name=".core.player.BluetoothReceiver"
-            android:enabled="true"
-            android:exported="true">
+            android:enabled="false"
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
             </intent-filter>

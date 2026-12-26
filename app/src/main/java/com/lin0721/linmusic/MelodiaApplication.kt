@@ -25,6 +25,9 @@ import com.lin0721.linmusic.core.lanlink.AndroidLanNetworkMonitor
 import com.lin0721.linmusic.core.lanlink.LanLinkAndroidClient
 import com.lin0721.linmusic.core.lanlink.LanLinkPreferences
 import com.lin0721.linmusic.core.lanlink.LanLinkRemoteCoordinator
+import com.lin0721.linmusic.core.player.AndroidVolumeBridge
+import com.lin0721.linmusic.core.player.BluetoothReceiver
+import com.lin0721.linmusic.core.player.LanLinkMediaRoute2ProviderService
 import com.lin0721.linmusic.core.player.LanLinkMediaRouteCoordinator
 import com.lin0721.linmusic.core.player.MelodiaPlaybackService
 import com.lin0721.linmusic.core.player.PlayerManager
@@ -61,6 +64,7 @@ import com.lin0721.linmusic.feature.recognition.service.RecognitionTileService
 import com.lin0721.linmusic.feature.source.plugin.LxPluginEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -86,6 +90,7 @@ class MelodiaApplication : Application() {
     private val lxPluginEngine: LxPluginEngine by inject()
     private val lanLinkAndroidClient: LanLinkAndroidClient by inject()
     private val lanLinkPreferences: LanLinkPreferences by inject()
+    private val androidVolumeBridge: AndroidVolumeBridge by inject()
     private val androidLanNetworkMonitor: AndroidLanNetworkMonitor by inject()
     private val remoteCoordinator: LanLinkRemoteCoordinator by inject()
     private val mediaRouteCoordinator: LanLinkMediaRouteCoordinator by inject()
@@ -183,10 +188,24 @@ class MelodiaApplication : Application() {
         // 依赖 WorkManager，须在其初始化之后
         widgetAvailabilityController.start()
 
-        // 零跑车机方向盘：必须进程级注册，任何入口启动都要生效
+        // 零跑车机方向盘：仅零跑车机或车机模式开启时注册动态广播；蓝牙自动恢复接收器同源启停
         val mediaClaim = LeapmotorMediaClaim(this, localPlayerManager, settingsPreferences)
         mediaClaim.start()
-        LeapmotorSteeringControl(this, localPlayerManager, onKeyReceived = mediaClaim::publishNow).register()
+        val steeringControl = LeapmotorSteeringControl(
+            this,
+            localPlayerManager,
+            onKeyReceived = mediaClaim::publishNow
+        )
+        appScope.launch {
+            settingsPreferences.carMode.distinctUntilChanged().collect { carMode ->
+                BluetoothReceiver.setEnabled(this@MelodiaApplication, carMode)
+                if (carMode || mediaClaim.isLeapmotorHost) {
+                    steeringControl.register()
+                } else {
+                    steeringControl.unregister()
+                }
+            }
+        }
 
         // 延迟几秒后台检查更新，避开启动关键路径；进程生命周期内只检查这一次
         CoroutineScope(Dispatchers.IO).launch {
@@ -194,48 +213,72 @@ class MelodiaApplication : Application() {
             delay(3000)
             updateChecker.checkForUpdate(manual = false)
         }
-        // 启动局域网联动客户端、Wi-Fi 监听、双向遥控协调器与系统输出路由协调器（开关关闭时保持静默）
-        lanLinkAndroidClient.start()
-        androidLanNetworkMonitor.start()
-        remoteCoordinator.start()
-        mediaRouteCoordinator.start()
+        // DLNA 投放提示收集独立于局域网联动，保留原有产品行为
         CoroutineScope(Dispatchers.IO).launch {
-            launch { lanLinkAndroidClient.messages.collect(ToastManager::showToast) }
-            launch { remoteCoordinator.messages.collect(ToastManager::showToast) }
-            launch { dlnaCastManager.messages.collect(ToastManager::showToast) }
-            launch {
-                remoteCoordinator.activeTarget.collect { target ->
-                    if (target is com.lin0721.linmusic.core.lanlink.PlaybackTarget.Remote &&
-                        dlnaCastManager.target.value is com.lin0721.linmusic.core.dlna.DlnaCastManager.CastTarget.Dlna
-                    ) {
-                        dlnaCastManager.stopCasting()
+            dlnaCastManager.messages.collect(ToastManager::showToast)
+        }
+        // 局域网联动默认关闭：只有用户开启后才启动客户端、Wi-Fi 监听、遥控/路由协调器与音量监听，
+        // 关闭时彻底停止运行时任务与系统路由提供者组件，避免默认状态下常驻回调与协程
+        var lanLinkRuntimeJob: Job? = null
+        var lanLinkStarted = false
+        appScope.launch {
+            settingsPreferences.lanLinkEnabled.distinctUntilChanged().collect { enabled ->
+                LanLinkMediaRoute2ProviderService.setEnabled(this@MelodiaApplication, enabled)
+                if (enabled) {
+                    androidVolumeBridge.start()
+                    lanLinkAndroidClient.start()
+                    androidLanNetworkMonitor.start()
+                    remoteCoordinator.start()
+                    mediaRouteCoordinator.start()
+                    lanLinkStarted = true
+                    if (lanLinkRuntimeJob == null) {
+                        lanLinkRuntimeJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                            launch { lanLinkAndroidClient.messages.collect(ToastManager::showToast) }
+                            launch { remoteCoordinator.messages.collect(ToastManager::showToast) }
+                            launch {
+                                remoteCoordinator.activeTarget.collect { target ->
+                                    if (target is com.lin0721.linmusic.core.lanlink.PlaybackTarget.Remote &&
+                                        dlnaCastManager.target.value is com.lin0721.linmusic.core.dlna.DlnaCastManager.CastTarget.Dlna
+                                    ) {
+                                        dlnaCastManager.stopCasting()
+                                    }
+                                }
+                            }
+                            launch {
+                                combine(
+                                    settingsPreferences.lanLinkEnabled,
+                                    settingsPreferences.lanLinkBackgroundKeepalive,
+                                    lanLinkPreferences.pairedDevices
+                                ) { on, keepalive, paired ->
+                                    on && keepalive && paired.isNotEmpty()
+                                }.distinctUntilChanged().collect { shouldWake ->
+                                    if (shouldWake) {
+                                        MelodiaPlaybackService.wakeForLanLink(this@MelodiaApplication)
+                                    }
+                                }
+                            }
+                            launch {
+                                combine(
+                                    lanLinkAndroidClient.enabled,
+                                    settingsPreferences.lanLinkBackgroundKeepalive,
+                                    lanLinkAndroidClient.connectedDevice
+                                ) { enabled, keepalive, peer ->
+                                    enabled && keepalive && peer != null
+                                }.distinctUntilChanged().collect { connected ->
+                                    if (connected) {
+                                        MelodiaPlaybackService.startForLanLinkKeepalive(this@MelodiaApplication)
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-            }
-            launch {
-                combine(
-                    settingsPreferences.lanLinkEnabled,
-                    settingsPreferences.lanLinkBackgroundKeepalive,
-                    lanLinkPreferences.pairedDevices
-                ) { on, keepalive, paired ->
-                    on && keepalive && paired.isNotEmpty()
-                }.distinctUntilChanged().collect { shouldWake ->
-                    if (shouldWake) {
-                        MelodiaPlaybackService.wakeForLanLink(this@MelodiaApplication)
-                    }
-                }
-            }
-            launch {
-                combine(
-                    lanLinkAndroidClient.enabled,
-                    settingsPreferences.lanLinkBackgroundKeepalive,
-                    lanLinkAndroidClient.connectedDevice
-                ) { enabled, keepalive, peer ->
-                    enabled && keepalive && peer != null
-                }.distinctUntilChanged().collect { connected ->
-                    if (connected) {
-                        MelodiaPlaybackService.startForLanLinkKeepalive(this@MelodiaApplication)
-                    }
+                } else if (lanLinkStarted) {
+                    lanLinkStarted = false
+                    lanLinkRuntimeJob?.cancel()
+                    lanLinkRuntimeJob = null
+                    androidLanNetworkMonitor.stop()
+                    lanLinkAndroidClient.stop()
+                    androidVolumeBridge.stop()
                 }
             }
         }

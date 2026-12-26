@@ -140,8 +140,9 @@ private const val COVER_FLOW_DRAG_RESIST_MIN = 0.5f
 private const val COVER_FLOW_DRAG_CHUNK_SLOTS = 0.12f
 private const val COVER_FLOW_DRAG_MAX_CHUNKS = 12
 
-// 浏览时每张唱片下方的信息条：两行（歌名 + 歌手），高度按实际文字撑开，不设固定高度免得被裁
-private const val COVER_FLOW_LABEL_FADE_MS = 160
+// 后方唱片信息条：触摸淡入，静置隐藏时与底栏一致平滑淡出（两行歌名 + 歌手，高度按文字撑开）
+private const val COVER_FLOW_LABEL_FADE_IN_MS = 160
+private const val COVER_FLOW_LABEL_FADE_OUT_MS = 240
 // 居中卡片的信息条常驻；其余项只在浏览时淡入
 private const val COVER_FLOW_LABEL_MAX_DISTANCE = 2.4f
 // 交接（转盘式旋入旋出）用到的曲线参数：旋转先转、位移先让、中点小幅收缩与淡出
@@ -264,7 +265,16 @@ internal fun PlayQueueCoverFlow(
     var pressedSlot by remember { mutableStateOf<Int?>(null) }
     val labelAlpha = remember { Animatable(0f) }
     LaunchedEffect(cardInfoVisible) {
-        labelAlpha.animateTo(if (cardInfoVisible) 1f else 0f, tween(COVER_FLOW_LABEL_FADE_MS))
+        labelAlpha.animateTo(
+            targetValue = if (cardInfoVisible) 1f else 0f,
+            animationSpec = motion.tween(
+                durationMillis = if (cardInfoVisible) {
+                    COVER_FLOW_LABEL_FADE_IN_MS
+                } else {
+                    COVER_FLOW_LABEL_FADE_OUT_MS
+                }
+            )
+        )
     }
 
     // 播放/暂停时整排封面轻微缩放：幅度很小，短过渡，避免跳动感

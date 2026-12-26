@@ -699,6 +699,10 @@ private fun SweepLyricLine(
         )
     }
     val height = with(LocalDensity.current) { model.blockHeight.toDp() }
+    // 逐帧绘制复用采样结果与行偏移数组，避免每帧为每个字形分配临时对象（数值与分配版完全一致）
+    val lineLeftBuffer = remember(model) { FloatArray(model.lineCount) }
+    val sweepSample = remember(model) { SweepSample() }
+    val emphasisFrame = remember(model) { EmphasisSampleModel() }
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(height)
     ) {
@@ -736,10 +740,11 @@ private fun SweepLyricLine(
                     val k = inkAlpha().coerceIn(0f, 1f)
                     // 单行横向缓滚：仅超宽行生效；逐字扫光/绘制坐标仍按文本流，整体平移不改变行高与高亮进度
                     val marqueeElapsedMs = marqueeTick()
-                    val lineLeft = FloatArray(model.lineCount) { index ->
+                    val lineLeft = lineLeftBuffer
+                    for (index in 0 until model.lineCount) {
                         val lineWidth = model.lineWidths[index]
                         val overflow = lineWidth - size.width
-                        if (overflow > 0.5f) {
+                        lineLeft[index] = if (overflow > 0.5f) {
                             -lyricMarqueeOffsetPx(
                                 elapsedMs = marqueeElapsedMs,
                                 overflowPx = overflow,
@@ -781,12 +786,13 @@ private fun SweepLyricLine(
 
                     // 以下逐字扫光/强调/辉光逻辑与基线 0e0b6c7d 保持一致；进度轴使用文本流坐标，
                     // 超宽行通过 lineLeft 整体横向平移，行内按 lineLeft 摆放，高亮进度不变。
-                    val sample = if (motionEnabled) model.track?.sample(elapsedMs.toLong()) else null
+                    val hasSample = motionEnabled &&
+                        model.track?.sampleInto(elapsedMs.toLong(), sweepSample) == true
                     val feather = model.featherPx
                     val halfFeather = feather * 0.5f
                     val center = when {
                         !motionEnabled -> model.flowWidth + feather
-                        sample != null -> sample.distance + sample.featherOffset * feather
+                        hasSample -> sweepSample.distance + sweepSample.featherOffset * feather
                         else -> model.flowWidth + feather
                     }
                     val fadeLeft = center - halfFeather
@@ -815,7 +821,8 @@ private fun SweepLyricLine(
                                 lineElapsedMs = elapsedMs,
                                 timing = timing,
                                 characterIndex = glyph.charIndexInGroup,
-                                totalCharacters = group.count
+                                totalCharacters = group.count,
+                                out = emphasisFrame
                             )
                             if (frame.glowAlpha <= 0.001f || frame.radiusFraction <= 0.001f) continue
                             val radius = em * frame.glowRadiusEm
@@ -863,7 +870,8 @@ private fun SweepLyricLine(
                                     lineElapsedMs = elapsedMs,
                                     timing = group.timing,
                                     characterIndex = glyph.charIndexInGroup,
-                                    totalCharacters = group.count
+                                    totalCharacters = group.count,
+                                    out = emphasisFrame
                                 )
                                 scale = 1f + (frame.scale - 1f) * emphasisWeight
                                 tx = glyph.x + glyph.width * 0.5f * (1f - scale) +
@@ -1551,7 +1559,7 @@ private class TokenModel(
     val durationMs: Long get() = (endMs - beginMs).coerceAtLeast(0L)
 }
 
-private class EmphasisTimingModel(
+internal class EmphasisTimingModel(
     val amount: Float,
     val blur: Float,
     val durationMs: Double,
@@ -1568,28 +1576,32 @@ private class EmphasisGroupModel(
     val count: Int
 )
 
-private class EmphasisSampleModel(
-    val scale: Float,
-    val translateXEm: Float,
-    val translateYEm: Float,
-    val glowRadiusEm: Float,
-    val glowAlpha: Float,
-    val floatYEm: Float,
-    val radiusFraction: Float
-)
+internal class EmphasisSampleModel {
+    var scale: Float = 1f
+    var translateXEm: Float = 0f
+    var translateYEm: Float = 0f
+    var glowRadiusEm: Float = 0f
+    var glowAlpha: Float = 0f
+    var floatYEm: Float = 0f
+    var radiusFraction: Float = 0f
+}
 
-private class SweepStep(val start: Double, val end: Double, val from: Float, val to: Float) {
+internal class SweepStep(val start: Double, val end: Double, val from: Float, val to: Float) {
     fun fraction(time: Double): Float =
         ((time - start) / (end - start)).coerceIn(0.0, 1.0).toFloat()
 }
 
-private class SweepSample(val distance: Float, val featherOffset: Float)
+internal class SweepSample {
+    var distance: Float = 0f
+    var featherOffset: Float = 0f
+}
 
-private class SweepTrack(private val steps: List<SweepStep>) {
+internal class SweepTrack(private val steps: List<SweepStep>) {
     private val opening = steps.first()
     private val closing = steps.last()
 
-    fun sample(timeMs: Long): SweepSample {
+    fun sampleInto(timeMs: Long, out: SweepSample): Boolean {
+        if (steps.isEmpty()) return false
         val time = timeMs.toDouble()
         var lo = 0
         var hi = steps.size
@@ -1598,15 +1610,13 @@ private class SweepTrack(private val steps: List<SweepStep>) {
             if (steps[mid].end <= time) lo = mid + 1 else hi = mid
         }
         val step = steps.getOrNull(lo)
-        val distance = if (step == null) closing.to else {
+        out.distance = if (step == null) closing.to else {
             step.from + (step.to - step.from) * step.fraction(time)
         }
         val openingProgress = opening.fraction(time)
         val closingProgress = closing.fraction(time)
-        return SweepSample(
-            distance = distance,
-            featherOffset = -1.5f * (1f - openingProgress) + 0.5f * closingProgress
-        )
+        out.featherOffset = -1.5f * (1f - openingProgress) + 0.5f * closingProgress
+        return true
     }
 }
 
@@ -2058,11 +2068,12 @@ private fun emphasisTiming(
     )
 }
 
-private fun emphasisSample(
+internal fun emphasisSample(
     lineElapsedMs: Double,
     timing: EmphasisTimingModel,
     characterIndex: Int,
-    totalCharacters: Int
+    totalCharacters: Int,
+    out: EmphasisSampleModel
 ): EmphasisSampleModel {
     val wordElapsed = (lineElapsedMs - timing.delayForCharacter(characterIndex)).coerceAtLeast(0.0)
     val progress = (wordElapsed / timing.durationMs).coerceIn(0.0, 1.0)
@@ -2081,15 +2092,14 @@ private fun emphasisSample(
 
     val maxGlowRadiusEm = min(.3, timing.blur * .3)
     val radiusFraction = min(frame, 1.0)
-    return EmphasisSampleModel(
-        scale = lerpDouble(scaleAt(lower), scaleAt(upper), fraction).toFloat(),
-        translateXEm = (-eased * .03 * timing.amount * (totalCharacters / 2.0 - characterIndex)).toFloat(),
-        translateYEm = (-eased * .025 * timing.amount).toFloat(),
-        glowRadiusEm = (maxGlowRadiusEm * radiusFraction).toFloat(),
-        glowAlpha = (eased * timing.blur).toFloat(),
-        floatYEm = up.toFloat(),
-        radiusFraction = radiusFraction.toFloat()
-    )
+    out.scale = lerpDouble(scaleAt(lower), scaleAt(upper), fraction).toFloat()
+    out.translateXEm = (-eased * .03 * timing.amount * (totalCharacters / 2.0 - characterIndex)).toFloat()
+    out.translateYEm = (-eased * .025 * timing.amount).toFloat()
+    out.glowRadiusEm = (maxGlowRadiusEm * radiusFraction).toFloat()
+    out.glowAlpha = (eased * timing.blur).toFloat()
+    out.floatYEm = up.toFloat()
+    out.radiusFraction = radiusFraction.toFloat()
+    return out
 }
 
 // 普通上浮：词开始后至少 1s 内 easeOut 上浮到 -0.05em 并保持（olbyine 原样）

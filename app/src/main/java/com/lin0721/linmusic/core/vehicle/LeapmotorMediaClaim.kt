@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -32,13 +33,15 @@ class LeapmotorMediaClaim(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resolver = context.contentResolver
     private val packageName = context.packageName
-    private val isLeapmotorHost = Settings.Global.getString(resolver, LeapmotorProtocol.SETTING_TOP_ACTIVITY) != null
+    val isLeapmotorHost = Settings.Global.getString(resolver, LeapmotorProtocol.SETTING_TOP_ACTIVITY) != null
 
     @Volatile private var active = false
     private var selfOnTop = false
     private var topActivity = ""
     private var sent = 0
     private var skipped = 0
+
+    private val selfOnTopState = MutableStateFlow(false)
 
     private val topObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -65,20 +68,33 @@ class LeapmotorMediaClaim(
             launch {
                 combine(player.playWhenReady, player.nowPlaying) { playing, np -> playing to np }
                     .distinctUntilChanged()
-                    .collectLatest { publishNow() }
+                    .collectLatest {
+                        refreshTop()
+                        publishNow()
+                    }
             }
-            var tick = 0
-            while (isActive) {
-                // 心跳里也刷新一次前台状态，防 ContentObserver 漏事件；源会被系统或别的 App 抢走，需持续重推
-                refreshTop()
-                publishNow()
-                if (++tick % 10 == 0) {
-                    AppLogger.i(TAG, "广播声明sent=$sent skipped=$skipped 自己在前台=$selfOnTop top=$topActivity")
+            launch {
+                // 只有需要声明媒体源（自己在前台或正在播放）时才跑 1s 心跳；空闲时挂起等待状态变化，
+                // 避免车机进程常驻后每秒读取 Settings.Global 增加功耗
+                combine(player.playWhenReady, selfOnTopState) { playing, onTop ->
+                    shouldClaimMediaSource(onTop, playing)
+                }.distinctUntilChanged().collectLatest { shouldClaim ->
+                    if (!shouldClaim) return@collectLatest
+                    var tick = 0
+                    while (isActive) {
+                        // 心跳里也刷新一次前台状态，防 ContentObserver 漏事件；源会被系统或别的 App 抢走，需持续重推
+                        refreshTop()
+                        publishNow()
+                        if (++tick % 10 == 0) {
+                            AppLogger.i(TAG, "广播声明sent=$sent skipped=$skipped 自己在前台=$selfOnTop top=$topActivity")
+                        }
+                        delay(LeapmotorProtocol.CLAIM_HEARTBEAT_MS)
+                    }
                 }
-                delay(LeapmotorProtocol.CLAIM_HEARTBEAT_MS)
             }
         } finally {
             active = false
+            selfOnTopState.value = false
             resolver.unregisterContentObserver(topObserver)
         }
     }
@@ -86,6 +102,7 @@ class LeapmotorMediaClaim(
     private fun refreshTop() {
         topActivity = Settings.Global.getString(resolver, LeapmotorProtocol.SETTING_TOP_ACTIVITY).orEmpty()
         selfOnTop = isSelfOnTop(topActivity, packageName)
+        selfOnTopState.value = selfOnTop
     }
 
     fun publishNow() {

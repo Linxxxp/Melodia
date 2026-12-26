@@ -96,11 +96,12 @@ val playerModule = module {
     }
     single<PlaybackController> { get<RoutingPlaybackController>() }
     single {
-        val coordinator = get<LanLinkRemoteCoordinator>()
+        val koinScope = this
         DlnaCastManager(
             streamOpener = AndroidDlnaStreamOpener(androidContext()),
             multicastHook = AndroidDlnaMulticastHook(androidContext()),
             beforeCastStart = {
+                val coordinator = koinScope.get<LanLinkRemoteCoordinator>()
                 if (coordinator.activeTarget.value is PlaybackTarget.Remote) {
                     withContext(Dispatchers.Main.immediate) {
                         coordinator.switchToLocal()

@@ -82,6 +82,16 @@ class DailyWidget : GlanceAppWidget(), KoinComponent {
 
 class DailyWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = DailyWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        DailyWidgetRefreshWorker.schedulePeriodic(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        DailyWidgetRefreshWorker.cancel(context)
+    }
 }
 
 @Composable

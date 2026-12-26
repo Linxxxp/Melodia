@@ -31,13 +31,28 @@ class AndroidVolumeBridge(context: Context) : RemoteVolumeBridge {
         }
     }
 
-    init {
+    private var observerRegistered = false
+
+    // 只有局域网联动启用时才需要系统音量监听，避免默认关闭状态下常驻 ContentObserver
+    fun start() {
+        if (observerRegistered) return
+        observerRegistered = true
         runCatching {
             appContext.contentResolver.registerContentObserver(
                 Settings.System.CONTENT_URI,
                 true,
                 observer
             )
+        }.onFailure {
+            observerRegistered = false
+        }
+    }
+
+    fun stop() {
+        if (!observerRegistered) return
+        observerRegistered = false
+        runCatching {
+            appContext.contentResolver.unregisterContentObserver(observer)
         }
     }
 
