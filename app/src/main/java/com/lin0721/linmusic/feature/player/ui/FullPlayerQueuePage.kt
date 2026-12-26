@@ -696,9 +696,6 @@ internal fun FullPlayerQueuePage(
                         val sharedCoverUrl = remember(coverUrl, sharedCoverTargetPx) {
                             coverUrlForSize(coverUrl, sharedCoverTargetPx)
                         }
-                        val vinylReflectionExtraPx = remember(coverSwipeHeightPx, density) {
-                            vinylReflectionExtraOffsetPx(coverSwipeHeightPx, density.density)
-                        }
                         var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
                         Box(
                             modifier = Modifier
@@ -846,34 +843,31 @@ internal fun FullPlayerQueuePage(
                                                 }
                                             }
                                     ) {
-                                        // 镜像黑胶整体再往下挪 D/3 + 3dp
+                                        // 黑胶与封面作为整体一起镜像：以封面底边为「地」翻转，不做单独偏移
                                         Box(
                                             modifier = Modifier
+                                                .align(Alignment.TopCenter)
                                                 .requiredSize(coverSize)
-                                                .graphicsLayer {
-                                                    scaleY = -1f
-                                                    translationY = vinylReflectionExtraPx
-                                                }
+                                                .graphicsLayer { scaleY = -1f }
                                         ) {
                                             CoverVinylLayer(
                                                 coverSize = coverSize,
                                                 frameProvider = { queueCoverSwipeState.frame(coverSwipeHeightPx) }
                                             )
-                                        }
-                                        // 镜像封面：本体上移时倒影向下离开「地」
-                                        Box(
-                                            modifier = Modifier
-                                                .requiredSize(coverSize)
-                                                .graphicsLayer {
-                                                    translationY = queueCoverSwipeState.frame(coverSwipeHeightPx).coverOffsetPx
-                                                    scaleY = -1f
-                                                }
-                                        ) {
-                                            AntiFlickerCoverImage(
-                                                url = sharedCoverUrl,
-                                                modifier = Modifier.fillMaxSize(),
-                                                targetPx = sharedCoverTargetPx
-                                            )
+                                            // 镜像封面：本体上移时倒影向下离开「地」
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        translationY = -queueCoverSwipeState.frame(coverSwipeHeightPx).coverOffsetPx
+                                                    }
+                                            ) {
+                                                AntiFlickerCoverImage(
+                                                    url = sharedCoverUrl,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    targetPx = sharedCoverTargetPx
+                                                )
+                                            }
                                         }
                                     }
                                 }

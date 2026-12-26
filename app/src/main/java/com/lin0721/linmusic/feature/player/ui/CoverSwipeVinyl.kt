@@ -81,10 +81,6 @@ internal fun coverSwipeProgressFromDrag(dragUpPx: Float, coverHeightPx: Float): 
 internal fun isCoverSwipeTriggered(progress: Float): Boolean =
     progress.coerceIn(0f, 1f) >= COVER_SWIPE_TRIGGER_PROGRESS
 
-// 倒影里的黑胶整体再往下挪黑胶直径的 1/3 再加 3dp（本体位置不动）
-internal fun vinylReflectionExtraOffsetPx(coverSizePx: Float, density: Float): Float =
-    coverSizePx * COVER_VINYL_DIAMETER_RATIO / 3f + 3f * density
-
 internal data class CoverSwipeFrame(
     val progress: Float,
     val coverOffsetPx: Float,

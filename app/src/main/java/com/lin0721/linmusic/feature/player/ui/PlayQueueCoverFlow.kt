@@ -414,10 +414,9 @@ internal fun PlayQueueCoverFlow(
                     .distinctBy { modulo(it, size) }
             }
             val centerTargetPx = remember(coverPx) { quantizedCoverTargetPx(coverPx) }
-            // 只有封面临近落位时才显示居中卡镜像倒影，切换过程中不叠两份
-            val centerReflectionSettled by remember {
-                derivedStateOf { abs(page - page.roundToInt()) < 0.05f }
-            }
+            // 接近中心的卡片提前切到高清档：升级点落在可见窗口外一格（alpha < 0.15 基本不可见），
+            // 避免卡片滑到中心时才换 URL/缓存键造成可见重载
+            val highResDistance = baseVisibleRange + 1f
             // 自远向近绘制，离连续中心最近的项最后画、压住后方卡片；半格区间内距离次序恒定
             val drawOrder = remember(visibleSlots, orderTick) {
                 val centerRef = (orderTick + 0.5f) / 2f
@@ -682,7 +681,8 @@ internal fun PlayQueueCoverFlow(
                             centerRevealAlphaProvider = centerRevealAlphaProvider,
                             centerSlot = centerSlot,
                             centerTargetPx = centerTargetPx,
-                            centerReflectionVisible = centerReflectionVisible && centerReflectionSettled,
+                            highResDistance = highResDistance,
+                            centerReflectionVisible = centerReflectionVisible,
                             swipeState = centerSwipeState,
                             modifier = Modifier.offset(x = centeredLeft, y = cardTop)
                         )
@@ -714,25 +714,25 @@ private fun CoverFlowCard(
     centerRevealAlphaProvider: (() -> Float)?,
     centerSlot: Int,
     centerTargetPx: Int,
+    highResDistance: Float,
     centerReflectionVisible: Boolean,
     swipeState: CoverSwipeState,
     modifier: Modifier = Modifier
 ) {
     val rawCoverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
     val isCenterCard = slot == centerSlot
-    val coverTargetPx = if (isCenterCard) centerTargetPx else CoverSizeEdge
+    // 接近中心的卡提前切到高清档，并保持到离开可见窗口外一格才降回 240，
+    // 避免滑到中心时才换 URL/缓存键造成可见重载
+    val nearCenter by remember(slot, highResDistance) {
+        derivedStateOf { abs(slot - pageProvider()) < highResDistance }
+    }
+    val coverTargetPx = if (nearCenter) centerTargetPx else CoverSizeEdge
     val coverUrl = remember(rawCoverUrl, coverTargetPx) {
         coverUrlForSize(rawCoverUrl, coverTargetPx)
-    }
-    val reflectionUrl = remember(rawCoverUrl, isCenterCard, coverUrl) {
-        if (isCenterCard) coverUrl else coverUrlForSize(rawCoverUrl, CoverSizeEdge)
     }
     val shape = RoundedCornerShape(CoverFlowCorner)
     val density = LocalDensity.current
     val coverHeightPx = with(density) { coverSize.toPx() }
-    val vinylReflectionExtraPx = remember(coverHeightPx, density) {
-        vinylReflectionExtraOffsetPx(coverHeightPx, density.density)
-    }
     // 只有居中且正在播放的那张卡接受手势并绘制黑胶；两侧卡始终零进度
     val cardSwipeFrame: () -> CoverSwipeFrame = {
         if (isCurrent && abs(slot - pageProvider()) < 0.5f) {
@@ -813,38 +813,10 @@ private fun CoverFlowCard(
                         targetPx = coverTargetPx
                     )
                 }
-                // 非中心卡恢复原样：倒影跟随卡片本身，使用 240 低清并关闭 crossfade
-                if (!isCenterCard) {
-                    Box(
-                        modifier = Modifier
-                            .offset(y = coverSize)
-                            .fillMaxWidth()
-                            .height(coverSize * reflectionRatio)
-                            .graphicsLayer {
-                                alpha = centerReveal()
-                                this.shape = shape
-                                clip = true
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
-                            }
-                    ) {
-                        AntiFlickerCoverImage(
-                            url = reflectionUrl,
-                            modifier = Modifier
-                                .requiredSize(coverSize)
-                                .graphicsLayer { scaleY = -1f },
-                            targetPx = CoverSizeEdge,
-                            crossfadeEnabled = false
-                        )
-                    }
-                }
             }
-            // 居中卡：以「地」（封面底边）为 pivot 做物理镜像，封面往上倒影往下，
-            // 倒影里的黑胶整体再往下挪 D/3 + 3dp；临近落位才组合，切换中不叠两份
-            if (isCenterCard && centerReflectionVisible) {
+            // 倒影：所有卡片共用同一个镜像层，以封面底边为「地」上下对称贴着本体；
+            // 居中卡把黑胶与封面当成一个整体一起镜像，不做单独偏移；拖动切换过程中也保持可见
+            if (!isCenterCard || centerReflectionVisible) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -862,36 +834,33 @@ private fun CoverFlowCard(
                             drawRect(brush = CoverFlowReflectionFade, blendMode = BlendMode.DstIn)
                         }
                 ) {
-                    // 镜像黑胶在镜像封面之下，并额外向下偏移 D/3 + 3dp（本体位置不动）
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .requiredSize(coverSize)
-                            .graphicsLayer {
-                                scaleY = -1f
-                                translationY = vinylReflectionExtraPx
-                            }
+                            .graphicsLayer { scaleY = -1f }
                     ) {
-                        CoverVinylLayer(
-                            coverSize = coverSize,
-                            frameProvider = cardSwipeFrame
-                        )
-                    }
-                    // 镜像封面：封面上移 lift 时倒影整体向下离开「地」
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .requiredSize(coverSize)
-                            .graphicsLayer {
-                                translationY = cardSwipeFrame().coverOffsetPx
-                                scaleY = -1f
-                            }
-                    ) {
-                        AntiFlickerCoverImage(
-                            url = coverUrl,
-                            modifier = Modifier.fillMaxSize(),
-                            targetPx = centerTargetPx
-                        )
+                        if (isCenterCard) {
+                            CoverVinylLayer(
+                                coverSize = coverSize,
+                                frameProvider = cardSwipeFrame
+                            )
+                        }
+                        // 镜像封面：封面上移 lift 时倒影整体向下离开「地」
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationY = -cardSwipeFrame().coverOffsetPx
+                                }
+                        ) {
+                            AntiFlickerCoverImage(
+                                url = coverUrl,
+                                modifier = Modifier.fillMaxSize(),
+                                targetPx = coverTargetPx,
+                                crossfadeEnabled = false
+                            )
+                        }
                     }
                 }
             }
