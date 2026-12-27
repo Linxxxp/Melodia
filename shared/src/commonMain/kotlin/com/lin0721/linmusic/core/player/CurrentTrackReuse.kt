@@ -9,10 +9,13 @@ fun canReuseLoadedTrack(
     isPendingSwitch: Boolean,
     target: QueueItem?,
     playContext: String?,
-    startPositionMs: Long
+    startPositionMs: Long,
+    // 点击队列页当前曲目时私人FM也要复用已加载音轨，只切换播放/暂停而不重新取链重置进度；
+    // 替换队列等流程保持默认 false，继续走完整取链流程
+    allowPersonalFm: Boolean = false
 ): Boolean {
     if (!isLoaded || isPendingSwitch || target == null || loadedItem == null) return false
-    if (playContext == PlaybackController.CONTEXT_PERSONAL_FM) return false
+    if (!allowPersonalFm && playContext == PlaybackController.CONTEXT_PERSONAL_FM) return false
     // 播客从节目页带记忆进度点击正在播的同一期时应直接复用，避免重载回退进度
     if (startPositionMs > 0L && playContext != PlaybackController.CONTEXT_PODCAST) return false
     if (loadedMediaId == null || loadedMediaId != target.songId.toString()) return false
@@ -26,10 +29,12 @@ fun isSamePendingTrack(
     pendingItem: QueueItem?,
     target: QueueItem?,
     playContext: String?,
-    startPositionMs: Long
+    startPositionMs: Long,
+    // 同 canReuseLoadedTrack：当前曲目重复点击场景允许私人FM暂停/恢复
+    allowPersonalFm: Boolean = false
 ): Boolean {
     if (!isPendingSwitch || pendingItem == null || target == null) return false
-    if (playContext == PlaybackController.CONTEXT_PERSONAL_FM) return false
+    if (!allowPersonalFm && playContext == PlaybackController.CONTEXT_PERSONAL_FM) return false
     if (startPositionMs > 0L && playContext != PlaybackController.CONTEXT_PODCAST) return false
     return pendingItem.songId == target.songId && pendingItem.effectiveTrackId == target.effectiveTrackId
 }

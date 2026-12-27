@@ -1010,7 +1010,8 @@ class PlayerManager(
                     isPendingSwitch = pendingSkipFromIndex != null,
                     target = targetItem,
                     playContext = playContext,
-                    startPositionMs = 0L
+                    startPositionMs = 0L,
+                    allowPersonalFm = true
                 )
             ) {
                 toggleCurrentTrackPlayback()
@@ -1021,7 +1022,8 @@ class PlayerManager(
                     pendingItem = currentItem,
                     target = targetItem,
                     playContext = playContext,
-                    startPositionMs = 0L
+                    startPositionMs = 0L,
+                    allowPersonalFm = true
                 )
             ) {
                 pause()

@@ -142,7 +142,7 @@ private const val COVER_FLOW_DRAG_MAX_CHUNKS = 12
 
 // 后方唱片信息条：触摸淡入，静置隐藏时与底栏一致平滑淡出（两行歌名 + 歌手，高度按文字撑开）
 private const val COVER_FLOW_LABEL_FADE_IN_MS = 160
-private const val COVER_FLOW_LABEL_FADE_OUT_MS = 240
+internal const val COVER_FLOW_LABEL_FADE_OUT_MS = 240
 // 居中卡片的信息条常驻；其余项只在浏览时淡入
 private const val COVER_FLOW_LABEL_MAX_DISTANCE = 2.4f
 // 交接（转盘式旋入旋出）用到的曲线参数：旋转先转、位移先让、中点小幅收缩与淡出
@@ -241,7 +241,7 @@ internal fun PlayQueueCoverFlow(
     centerCardAlphaProvider: (() -> Float)? = null,
     // 过渡期间居中卡片倒影/信息条的淡入淡出（与形态进度同一条通道）
     centerRevealAlphaProvider: (() -> Float)? = null,
-    // 后方（非居中）卡片歌曲信息是否显示：与页面触摸计时同源，静置 3 秒/滑动结束 3 秒后隐藏
+    // 后方（非居中）卡片歌曲信息是否显示：与页面触摸计时同源，播放中静置 5 秒/滑动结束 5 秒后隐藏，暂停时常显
     cardInfoVisible: Boolean = false,
     isLiked: Boolean = false,
     // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影

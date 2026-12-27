@@ -137,8 +137,8 @@ private val QueueLyricBlockCenter = 93.dp
 private val QueueMiniLyricBlockHeight = 66.dp + MelodiaSpacing.sm * 2
 // 唱片架/纯歌词形态里顶栏与底栏按钮组统一静置 5 秒自动隐藏
 private const val QueuePageIdleHideMs = QueueControlBarIdleHideMs
-// 后方唱片信息（非居中卡片）与触摸事件同源，最后一次触摸后静置 3 秒隐藏
-internal const val CardInfoIdleHideMs = 3_000L
+// 后方唱片信息（非居中卡片）与控制按钮共用 5 秒静置时长；播放中先隐藏信息、淡出完成后再隐藏按钮
+internal const val CardInfoIdleHideMs = QueueControlBarIdleHideMs
 // 迷你歌词点击命中：只覆盖当前句文字本身的排版矩形，两侧与上下留白不响应
 // 宽度按实测文字左右各加 40dp，高度按整行 52dp（不铺满屏宽）
 private val MiniLyricClickToleranceX = 40.dp
@@ -229,30 +229,9 @@ internal fun FullPlayerQueuePage(
     var currentCoverCentered by remember { mutableStateOf(false) }
     // 整页任意触摸（拖动、点击、控制条操作）都往这里投递一次，供唱片架静置计时重新起算
     val interactionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
-    // 顶栏与底栏独立计时：与唱片架静置回中同从最后一次触摸起算，互不阻塞
+    // 顶栏/底栏与后方歌曲信息共用同一触摸事件源，静置计时统一从这里起算
     val barInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
-    // 后方唱片歌曲信息使用同一触摸事件源，静置 3 秒后隐藏；滑动封面期间事件持续重置计时
-    val cardInfoInteractionChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     var cardInfoVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(visible, lyricsMode) {
-        if (!visible) {
-            cardInfoVisible = false
-            return@LaunchedEffect
-        }
-        while (true) {
-            cardInfoInteractionChannel.receive()
-            cardInfoVisible = true
-            while (true) {
-                val touchedAgain = withTimeoutOrNull(CardInfoIdleHideMs) {
-                    cardInfoInteractionChannel.receive()
-                }
-                if (touchedAgain == null) {
-                    cardInfoVisible = false
-                    break
-                }
-            }
-        }
-    }
     var localFloatingBarVisible by remember { mutableStateOf(true) }
     val floatingBarVisible = barVisible ?: localFloatingBarVisible
     val setFloatingBarVisible: (Boolean) -> Unit = { show ->
@@ -261,10 +240,19 @@ internal fun FullPlayerQueuePage(
     var lastResetKey by remember { mutableIntStateOf(visibilityResetKey) }
     // 侧边停靠层（侧边唱片架/侧边沉浸）控制栏始终显示；只有全屏两种形态参与 5 秒静置隐藏
     val panelSideDocked = onToggleSidebarFullscreen != null && !isSidebarFullscreen
-    // 暂停或侧边停靠时左上角按钮组与底栏控制组保持可见，不参与自动隐藏计时；恢复播放/进入全屏后重新开始计时
-    LaunchedEffect(visible, isPlaying, visibilityResetKey, panelSideDocked) {
-        if (!visible) return@LaunchedEffect
-        if (panelSideDocked || !isPlaying) {
+    // 静置隐藏顺序：播放中歌曲信息先淡出，淡出完成后再隐藏按钮；暂停时信息与按钮保持可见，恢复播放后回到 5 秒规则
+    LaunchedEffect(visible, lyricsMode, isPlaying, visibilityResetKey, panelSideDocked) {
+        if (!visible) {
+            cardInfoVisible = false
+            return@LaunchedEffect
+        }
+        // 重启（暂停/恢复/切形态）时清掉旧触摸缓存，避免恢复播放后多延迟一个计时周期
+        while (barInteractionChannel.tryReceive().isSuccess) { }
+        if (panelSideDocked) {
+            setFloatingBarVisible(true)
+        }
+        if (!isPlaying) {
+            cardInfoVisible = true
             setFloatingBarVisible(true)
             return@LaunchedEffect
         }
@@ -273,12 +261,32 @@ internal fun FullPlayerQueuePage(
             setFloatingBarVisible(true)
         }
         while (true) {
-            val touched = withTimeoutOrNull(QueuePageIdleHideMs) { barInteractionChannel.receive() }
-            if (touched == null) {
-                setFloatingBarVisible(false)
-                barInteractionChannel.receive()
+            var idle = false
+            while (!idle) {
+                val touched = withTimeoutOrNull(QueuePageIdleHideMs) { barInteractionChannel.receive() }
+                if (touched == null) {
+                    idle = true
+                } else {
+                    cardInfoVisible = true
+                    if (!panelSideDocked) setFloatingBarVisible(true)
+                }
             }
-            setFloatingBarVisible(true)
+            if (cardInfoVisible) {
+                cardInfoVisible = false
+                // 等信息淡出完成后再隐藏按钮；淡出期间再次触摸则恢复信息并重新计时
+                val touched = withTimeoutOrNull(COVER_FLOW_LABEL_FADE_OUT_MS.toLong()) {
+                    barInteractionChannel.receive()
+                }
+                if (touched != null) {
+                    cardInfoVisible = true
+                    if (!panelSideDocked) setFloatingBarVisible(true)
+                    continue
+                }
+            }
+            if (!panelSideDocked) setFloatingBarVisible(false)
+            barInteractionChannel.receive()
+            cardInfoVisible = true
+            if (!panelSideDocked) setFloatingBarVisible(true)
         }
     }
     // 形态切换进度：0 = 唱片架，1 = 沉浸歌词。只由这里驱动，绘制期读取，不逐帧重组
@@ -431,7 +439,6 @@ internal fun FullPlayerQueuePage(
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     interactionChannel.trySend(Unit)
                                     barInteractionChannel.trySend(Unit)
-                                    cardInfoInteractionChannel.trySend(Unit)
                                     val down = event.changes.firstOrNull { !it.previousPressed && it.pressed }
                                     if (down != null) {
                                         onControlsSideChange(down.position.x > size.width / 2f)
@@ -632,15 +639,12 @@ internal fun FullPlayerQueuePage(
                             }
                         }
                         val sideNextFontSp = resolveSidePreviewLyricFontSize(sideMainFontSp, sideNextOwnFontSp)
-                        val fullFixedMainFontSp = remember(isPortrait, sideMainFontSp, fullCoverSize, density) {
-                            if (isPortrait) {
-                                sideMainFontSp
-                            } else {
-                                immersiveLyricMainFontSp(
-                                    blockHeight = immersiveLyricBlockHeight(fullCoverSize),
-                                    fontScale = density.fontScale
-                                )
-                            }
+                        // 全屏沉浸固定字号：歌词块高 = 封面高 × 3/4，只在封面尺寸/分辨率/横竖屏变化时重算
+                        val fullFixedMainFontSp = remember(fullCoverSize, density, isPortrait) {
+                            immersiveLyricMainFontSp(
+                                blockHeight = immersiveLyricBlockHeight(fullCoverSize),
+                                fontScale = density.fontScale
+                            )
                         }
 
                         val fullContentWidthPx = remember(fullLyricsWidthRel, horizontalPadding, density) {
@@ -650,7 +654,7 @@ internal fun FullPlayerQueuePage(
                                     .toPx()
                             }
                         }
-                        // 全屏超长句：固定字号单行放不下先缩 2 个字号再试，仍放不下才换行
+                        // 全屏超长句：固定字号单行放不下先缩 3 个字号再试，仍放不下保持单行横向缓滚
                         val fullMainLayout = remember(
                             currentFullText,
                             fullFixedMainFontSp,
@@ -676,15 +680,16 @@ internal fun FullPlayerQueuePage(
                                 }
                             )
                         }
-                        // 竖屏全屏沿用侧边自适应字号与单行规则，不切到横屏全屏的固定字号口径
-                        val fullMainFontSp = if (isPortrait) sideMainFontSp else fullMainLayout.fontSizeSp
+                        // 全屏（横竖屏一致）固定字号 + 单行；侧边停靠仍由 sideMainFontSp 自适应
+                        val fullMainFontSp = fullMainLayout.fontSizeSp
                         // 当前句 = 下一句 × 1.8（长句缩字号时两句同步保持同一比例）
-                        val fullNextFontSp = if (isPortrait) sideNextFontSp else immersiveLyricNextFontSp(fullMainFontSp)
+                        val fullNextFontSp = immersiveLyricNextFontSp(fullMainFontSp)
                         val dockProgress = dockT.coerceIn(0f, 1f)
                         val bigMainFontSp = sideMainFontSp + (fullMainFontSp - sideMainFontSp) * dockProgress
                         val bigNextFontSp = sideNextFontSp +
                             (fullNextFontSp - sideNextFontSp) * dockProgress
-                        val bigMainMaxLines = if (!isPortrait && dockT >= 0.5f) fullMainLayout.maxLines else 1
+                        // 侧边沉浸保持旧版自适应排版，不启用横向缓滚；全屏沉浸与唱片架迷你歌词启用
+                        val mainMarqueeEnabled = !(hostSideDocked && lyricsMode)
 
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
                         val miniLyricLeft = layoutLeft + MelodiaSpacing.xl
@@ -724,7 +729,7 @@ internal fun FullPlayerQueuePage(
                             shelfFontSp = MiniLyricFontSize.value,
                             immersiveFontSp = bigMainFontSp,
                             immersiveNextFontSp = bigNextFontSp,
-                            mainMaxLines = bigMainMaxLines,
+                            marqueeEnabled = mainMarqueeEnabled,
                             previewSecondaryEnabled = !isPortrait && dockT >= 0.999f,
                             miniLeft = miniLyricLeft,
                             miniTop = miniLyricTop,
@@ -801,7 +806,6 @@ internal fun FullPlayerQueuePage(
                                     onInfoBarInteraction = {
                                         interactionChannel.trySend(Unit)
                                         barInteractionChannel.trySend(Unit)
-                                        cardInfoInteractionChannel.trySend(Unit)
                                         setFloatingBarVisible(true)
                                     },
                                     cardInfoVisible = cardInfoVisible,
@@ -1087,7 +1091,7 @@ private fun QueueLyricsStageMorph(
     shelfFontSp: Float,
     immersiveFontSp: Float,
     immersiveNextFontSp: Float,
-    mainMaxLines: Int,
+    marqueeEnabled: Boolean,
     previewSecondaryEnabled: Boolean,
     miniLeft: Dp,
     miniTop: Dp,
@@ -1132,14 +1136,14 @@ private fun QueueLyricsStageMorph(
         plainLineProvider = { 1f - morphProgress() },
         wrapLines = 6,
         charsPerLine = 0,
-        mainMaxLines = mainMaxLines,
         previewSecondaryEnabled = previewSecondaryEnabled,
         fixedMainFontSp = mainFontSp,
         fixedNextFontSp = nextFontSp,
         sweepFrameLoop = progress > 0.001f,
         // 译/音译辅助行随同一进度显现，唱片架态行高与透明度均为 0，不挤占迷你行位置
         secondaryReveal = progress,
-        lyricClickEnabled = false
+        lyricClickEnabled = false,
+        marqueeEnabled = marqueeEnabled
     )
 }
 

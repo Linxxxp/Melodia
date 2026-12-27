@@ -17,8 +17,18 @@ class CurrentTrackReuseTest {
         isPendingSwitch: Boolean = false,
         target: QueueItem? = item(100),
         playContext: String? = null,
-        startPositionMs: Long = 0L
-    ) = canReuseLoadedTrack(loadedMediaId, loadedItem, isLoaded, isPendingSwitch, target, playContext, startPositionMs)
+        startPositionMs: Long = 0L,
+        allowPersonalFm: Boolean = false
+    ) = canReuseLoadedTrack(
+        loadedMediaId,
+        loadedItem,
+        isLoaded,
+        isPendingSwitch,
+        target,
+        playContext,
+        startPositionMs,
+        allowPersonalFm
+    )
 
     @Test
     fun `same loaded track is reused`() {
@@ -50,6 +60,27 @@ class CurrentTrackReuseTest {
     }
 
     @Test
+    fun `personal fm current cover click can reuse loaded track to toggle pause and resume`() {
+        assertTrue(reuse(playContext = PlaybackController.CONTEXT_PERSONAL_FM, allowPersonalFm = true))
+        assertTrue(samePending(playContext = PlaybackController.CONTEXT_PERSONAL_FM, allowPersonalFm = true))
+        // 仍必须是同一首已加载曲目，且不能带显式续播进度
+        assertFalse(
+            reuse(
+                playContext = PlaybackController.CONTEXT_PERSONAL_FM,
+                allowPersonalFm = true,
+                target = item(101)
+            )
+        )
+        assertFalse(
+            reuse(
+                playContext = PlaybackController.CONTEXT_PERSONAL_FM,
+                allowPersonalFm = true,
+                startPositionMs = 5_000L
+            )
+        )
+    }
+
+    @Test
     fun `missing loaded item or target is not reused`() {
         assertFalse(reuse(loadedItem = null))
         assertFalse(reuse(target = null))
@@ -61,8 +92,9 @@ class CurrentTrackReuseTest {
         pendingItem: QueueItem? = item(100),
         target: QueueItem? = item(100),
         playContext: String? = null,
-        startPositionMs: Long = 0L
-    ) = isSamePendingTrack(isPendingSwitch, pendingItem, target, playContext, startPositionMs)
+        startPositionMs: Long = 0L,
+        allowPersonalFm: Boolean = false
+    ) = isSamePendingTrack(isPendingSwitch, pendingItem, target, playContext, startPositionMs, allowPersonalFm)
 
     @Test
     fun `same pending track is detected`() {

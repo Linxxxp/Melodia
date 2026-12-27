@@ -122,8 +122,6 @@ internal fun FullScreenLyricsStage(
     // 单行不折行；wrapLines/charsPerLine 仅为调用兼容保留，超长句在行内横向缓滚
     wrapLines: Int = 6,
     charsPerLine: Int = 0,
-    // 当前句最大行数：全屏沉浸超长句缩字号后仍放不下时允许换行，其余场景固定单行
-    mainMaxLines: Int = 1,
     // 全屏沉浸有翻译时，预览句译文仅在能完整显示时展示
     previewSecondaryEnabled: Boolean = false,
     // 唱片架迷你歌词固定字号：不参与宽度/高度自适应，避免随歌词长短时大时小
@@ -137,7 +135,9 @@ internal fun FullScreenLyricsStage(
     secondaryReveal: Float = 1f,
     // 队列页里点击进入沉浸由页面按文字排版矩形单独铺命中区，Stage 自身不挂点击，
     // 避免全屏覆盖层的内部行拦截下层命中区（侧边停靠层曾因此完全进不了沉浸歌词）
-    lyricClickEnabled: Boolean = true
+    lyricClickEnabled: Boolean = true,
+    // 超宽行横向缓滚：仅全屏沉浸与唱片架迷你歌词启用；侧边停靠沉浸保持旧版自适应排版不启用
+    marqueeEnabled: Boolean = true
 ) {
     val motion = LocalUiMotion.current
     val motionEnabled = motion.enabled
@@ -172,7 +172,7 @@ internal fun FullScreenLyricsStage(
             lyricsFont = lyricsFont,
             fontSizeSetting = fontSize,
             fontScale = fontScale,
-            maxLines = mainMaxLines,
+            maxLines = 1,
             charsPerLine = 0,
             fixedMainFontSp = fixedMainFontSp
         )
@@ -226,7 +226,7 @@ internal fun FullScreenLyricsStage(
                 text = raw?.ifBlank { "♪" },
                 style = mainStyle,
                 layoutWidthPx = layoutWidthPx,
-                maxLines = mainMaxLines,
+                maxLines = 1,
                 measurer = measurer
             )
         }
@@ -383,7 +383,7 @@ internal fun FullScreenLyricsStage(
                             text = current?.text?.ifBlank { "♪" } ?: "♪",
                             style = mainStyle,
                             layoutWidthPx = layoutWidthPx,
-                            maxLines = mainMaxLines,
+                            maxLines = 1,
                             measurer = measurer
                         )
                         val currentSecondaryPx = if (current != null) {
@@ -507,9 +507,10 @@ internal fun FullScreenLyricsStage(
                                 positionProvider = { positionState.value() },
                                 inkAlpha = { inkAlphaAnim.value },
                                 layoutWidthPx = layoutWidthPx,
-                                maxLines = mainMaxLines,
+                                maxLines = 1,
                                 maxCharsPerLine = 0,
                                 plainProvider = plainLineProvider,
+                                marqueeEnabled = marqueeEnabled,
                                 modifier = if (lyricClickEnabled) {
                                     Modifier.pressable(MelodiaPress.None) { onLyricClick(current) }
                                 } else {
@@ -607,6 +608,7 @@ internal fun FullScreenLyricsStage(
                                 },
                                 textWidthPx = nextTextWidthPx,
                                 motionEnabled = motionEnabled,
+                                marqueeEnabled = marqueeEnabled,
                                 modifier = Modifier
                                     .graphicsLayer {
                                         scaleX = LineInactiveScale
@@ -674,6 +676,7 @@ private fun SweepLyricLine(
     maxLines: Int,
     maxCharsPerLine: Int,
     plainProvider: (() -> Float)?,
+    marqueeEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
     val text = line.text.ifBlank { "♪" }
@@ -707,19 +710,15 @@ private fun SweepLyricLine(
         modifier = modifier.fillMaxWidth().height(height)
     ) {
         val containerWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
-        val marqueeOverflowPx = ((model.lineWidths.maxOrNull() ?: 0f) - containerWidthPx)
+        val lineOverflowPx = ((model.lineWidths.maxOrNull() ?: 0f) - containerWidthPx)
             .coerceAtLeast(0f)
-        val marqueeTick = rememberMarqueeTick(
-            active = marqueeOverflowPx > 0.5f,
-            enabled = motionEnabled
-        )
         Spacer(
             modifier = Modifier
                 .matchParentSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                // 仅超宽横滚行裁剪横向到可用宽度，纵向留出强调字上浮/辉光空间；未超宽行保持基线不裁剪
+                // 仅超宽行裁剪横向到可用宽度，纵向留出强调字上浮/辉光空间；未超宽行保持基线不裁剪
                 .drawWithContent {
-                    if (marqueeOverflowPx > 0.5f) {
+                    if (lineOverflowPx > 0.5f) {
                         clipRect(
                             left = 0f,
                             top = -size.height,
@@ -738,23 +737,33 @@ private fun SweepLyricLine(
                     val tickRead = frameTick()
                     val plainness = (plainProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
                     val k = inkAlpha().coerceIn(0f, 1f)
-                    // 单行横向缓滚：仅超宽行生效；逐字扫光/绘制坐标仍按文本流，整体平移不改变行高与高亮进度
-                    val marqueeElapsedMs = marqueeTick()
+                    val positionMs = positionProvider()
+                    val elapsedMs = (positionMs - line.timeMs).toDouble()
+                    // 横向缓滚跟随当前句播放进度：播放推进时移动，暂停/关闭动效时停住
+                    val marqueeElapsedMs = lyricMarqueeElapsedMs(
+                        positionMs = positionMs,
+                        lineStartMs = line.timeMs,
+                        motionEnabled = motionEnabled,
+                        marqueeEnabled = marqueeEnabled
+                    )
                     val lineLeft = lineLeftBuffer
                     for (index in 0 until model.lineCount) {
                         val lineWidth = model.lineWidths[index]
                         val overflow = lineWidth - size.width
                         lineLeft[index] = if (overflow > 0.5f) {
-                            -lyricMarqueeOffsetPx(
-                                elapsedMs = marqueeElapsedMs,
-                                overflowPx = overflow,
-                                speedPxPerSec = LyricMarqueeSpeed.toPx()
-                            )
+                            if (marqueeEnabled) {
+                                -lyricMarqueeOffsetPx(
+                                    elapsedMs = marqueeElapsedMs,
+                                    overflowPx = overflow,
+                                    speedPxPerSec = LyricMarqueeSpeed.toPx()
+                                )
+                            } else {
+                                0f
+                            }
                         } else {
                             centeredLyricLineLeft(size.width, lineWidth)
                         }
                     }
-                    val elapsedMs = (positionProvider() - line.timeMs).toDouble()
                     val darkInk = ink.copy(alpha = ink.alpha * UnsungAlpha)
                     val brightInk = ink.copy(
                         alpha = ink.alpha * (UnsungAlpha + (1f - UnsungAlpha) * k)
@@ -1087,7 +1096,7 @@ internal data class LyricFitResult(
     val fitsSingleLine: Boolean = true
 )
 
-// 侧边停靠沉浸沿用旧版按文本宽度/可用高度自适应字号（下限 20sp），超宽横向缓滚；
+// 侧边停靠沉浸沿用旧版按文本宽度/可用高度自适应字号（下限 20sp），不启用固定字号或横向缓滚；
 // 先按实测单行宽度逐步收缩到刚好放下的字号，不用经验系数
 internal fun fitImmersiveLyricSize(
     text: String,
@@ -1173,8 +1182,8 @@ internal data class FullImmersiveLyricLayout(
     val maxLines: Int
 )
 
-// 全屏沉浸固定字号：默认单行使用固定字号；单行放不下时先缩小 2 个字号再试；
-// 缩小后仍放不下才允许换行（最多 6 行）
+// 全屏沉浸固定字号：默认单行使用固定字号；单行放不下时先缩小 3 个字号再试；
+// 缩小后仍放不下保持单行，由行内跟随播放进度的横向缓滚展示（不折行、不加省略号）
 internal fun chooseFullImmersiveLyricLayout(
     fixedFontSp: Float,
     singleLineFitsAt: (fontSizeSp: Float) -> Boolean
@@ -1182,11 +1191,9 @@ internal fun chooseFullImmersiveLyricLayout(
     if (singleLineFitsAt(fixedFontSp)) {
         return FullImmersiveLyricLayout(fixedFontSp, 1)
     }
-    val shrunkFontSp = (fixedFontSp - ImmersiveLyricLongLineShrinkSp).coerceAtLeast(1f)
-    if (singleLineFitsAt(shrunkFontSp)) {
-        return FullImmersiveLyricLayout(shrunkFontSp, 1)
-    }
-    return FullImmersiveLyricLayout(shrunkFontSp, ImmersiveLyricWrapMaxLines)
+    val shrunkFontSp = (fixedFontSp - ImmersiveLyricLongLineShrinkSp)
+        .coerceAtLeast(ImmersiveLyricMinFontSp)
+    return FullImmersiveLyricLayout(shrunkFontSp, 1)
 }
 
 // 沉浸歌词字号不再逐句按文本宽度自适应：歌词块高度固定为封面高度的 3/4，
@@ -1208,9 +1215,20 @@ internal fun immersiveLyricNextFontSp(mainFontSp: Float): Float =
     mainFontSp / ImmersiveLyricNextFontRatio
 
 // 单行超长时的横向缓滚位移：0 起点停留 → 平移到行尾露全后半句 → 停留 → 回起点，循环。
-// elapsedMs 为独立循环时钟；未超宽或速度为 0 时恒为 0。纯函数便于单测循环/DPI 缩放。
+// elapsedMs 由当前句播放进度驱动；未超宽或速度为 0 时恒为 0。纯函数便于单测循环/DPI 缩放。
 internal const val LyricMarqueeHoldMs = 900L
 internal val LyricMarqueeSpeed = 36.dp
+
+// 横向缓滚时钟直接取当前句播放进度：播放推进时缓滚，暂停、关闭动效或侧边不启用时停在起点
+internal fun lyricMarqueeElapsedMs(
+    positionMs: Long,
+    lineStartMs: Long,
+    motionEnabled: Boolean,
+    marqueeEnabled: Boolean
+): Long {
+    if (!motionEnabled || !marqueeEnabled) return 0L
+    return (positionMs - lineStartMs).coerceAtLeast(0L)
+}
 
 internal fun lyricMarqueeOffsetPx(
     elapsedMs: Long,
@@ -1265,12 +1283,17 @@ private fun SingleLineLyricText(
     color: Color,
     textWidthPx: Float,
     motionEnabled: Boolean,
+    marqueeEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier = modifier.fillMaxWidth().clipToBounds()) {
         val containerWidthPx = with(density) { maxWidth.toPx() }
-        val overflowPx = (textWidthPx - containerWidthPx).coerceAtLeast(0f)
+        val overflowPx = if (marqueeEnabled) {
+            (textWidthPx - containerWidthPx).coerceAtLeast(0f)
+        } else {
+            0f
+        }
         val marqueeTick = rememberMarqueeTick(
             active = overflowPx > 0.5f,
             enabled = motionEnabled
@@ -1439,9 +1462,8 @@ private const val LineWrapperMs = 400
 private const val LyricShortLineMaxWidthFraction = 0.17f
 private const val LyricShortLineMaxHeightFraction = 0.105f
 private const val LyricMinFontSp = 12f
-// 全屏沉浸超长句：先缩 2 个字号再试，仍放不下换行（最多 6 行）
-internal const val ImmersiveLyricLongLineShrinkSp = 2f
-internal const val ImmersiveLyricWrapMaxLines = 6
+// 全屏沉浸超长句：先缩 3 个字号再试，仍放不下保持单行并启用跟随播放进度的横向缓滚
+internal const val ImmersiveLyricLongLineShrinkSp = 3f
 
 // 全屏沉浸歌词最小字号
 internal const val ImmersiveLyricMinFontSp = 20f

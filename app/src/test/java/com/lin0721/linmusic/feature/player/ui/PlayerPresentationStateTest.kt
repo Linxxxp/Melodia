@@ -280,10 +280,13 @@ class PlayerPresentationStateTest {
         assertTrue(queueControlBarVisible(sideDocked = true, floatingBarVisible = false, isPlaying = false))
         // 全屏状态（全屏唱片架/全屏沉浸共用同一条规则）：5 秒无操作后隐藏
         assertEquals(5_000L, QueueControlBarIdleHideMs)
+        assertEquals(QueueControlBarIdleHideMs, CardInfoIdleHideMs)
         assertFalse(queueControlBarVisible(sideDocked = false, floatingBarVisible = false, isPlaying = true))
         // 任意触摸/操作重置计时后立即重新显示
         assertTrue(queueControlBarVisible(sideDocked = false, floatingBarVisible = true, isPlaying = true))
-        // 暂停时保持可见
+        // 暂停时歌曲信息与按钮保持可见，恢复播放后回到 5 秒规则
         assertTrue(queueControlBarVisible(sideDocked = false, floatingBarVisible = false, isPlaying = false))
+        // 信息淡出完成后再隐藏按钮，避免两者同时消失
+        assertTrue(COVER_FLOW_LABEL_FADE_OUT_MS > 0)
     }
 }

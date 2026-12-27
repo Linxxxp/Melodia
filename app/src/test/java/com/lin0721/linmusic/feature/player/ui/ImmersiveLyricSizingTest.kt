@@ -43,21 +43,41 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
-    fun `full immersive long line shrinks two font sizes before wrapping`() {
+    fun `full immersive long line shrinks three font sizes and never wraps`() {
         val fixed = 68f
         // 默认能单行放下：保持固定字号、不换行
         assertEquals(
             FullImmersiveLyricLayout(fontSizeSp = fixed, maxLines = 1),
             chooseFullImmersiveLyricLayout(fixed) { true }
         )
-        // 固定字号放不下、缩 2 个字号后能放下：使用缩小后字号、仍单行
-        val shrunkFit = chooseFullImmersiveLyricLayout(fixed) { it <= fixed - 2f }
-        assertEquals(fixed - 2f, shrunkFit.fontSizeSp, 0.001f)
+        // 固定字号放不下、缩 3 个字号后能放下：使用缩小后字号、仍单行
+        val shrunkFit = chooseFullImmersiveLyricLayout(fixed) { it <= fixed - 3f }
+        assertEquals(fixed - 3f, shrunkFit.fontSizeSp, 0.001f)
         assertEquals(1, shrunkFit.maxLines)
-        // 缩小 2 个字号后仍放不下：保留缩小后字号并换行
-        val wrapped = chooseFullImmersiveLyricLayout(fixed) { false }
-        assertEquals(fixed - 2f, wrapped.fontSizeSp, 0.001f)
-        assertEquals(ImmersiveLyricWrapMaxLines, wrapped.maxLines)
+        // 缩小 3 个字号后仍放不下：保持缩小后字号与单行，交由跟随播放进度的横向缓滚
+        val stillOverflow = chooseFullImmersiveLyricLayout(fixed) { false }
+        assertEquals(fixed - 3f, stillOverflow.fontSizeSp, 0.001f)
+        assertEquals(1, stillOverflow.maxLines)
+        // 已到最小字号时不再低于下限，仍保持单行横向缓滚
+        val atMin = chooseFullImmersiveLyricLayout(ImmersiveLyricMinFontSp) { false }
+        assertEquals(ImmersiveLyricMinFontSp, atMin.fontSizeSp, 0.001f)
+        assertEquals(1, atMin.maxLines)
+    }
+
+    @Test
+    fun `marquee clock follows playback progress and stops when paused or disabled`() {
+        // 播放进度推进：横滚时钟随当前句进度推进
+        assertEquals(2_500L, lyricMarqueeElapsedMs(12_500L, 10_000L, motionEnabled = true, marqueeEnabled = true))
+        // 暂停时进度不再推进：同一位置得到同一横滚位置，不自行循环
+        assertEquals(
+            lyricMarqueeElapsedMs(12_500L, 10_000L, motionEnabled = true, marqueeEnabled = true),
+            lyricMarqueeElapsedMs(12_500L, 10_000L, motionEnabled = true, marqueeEnabled = true)
+        )
+        // 关闭动效或侧边不启用横滚：始终停在起点
+        assertEquals(0L, lyricMarqueeElapsedMs(12_500L, 10_000L, motionEnabled = false, marqueeEnabled = true))
+        assertEquals(0L, lyricMarqueeElapsedMs(12_500L, 10_000L, motionEnabled = true, marqueeEnabled = false))
+        // 尚未唱到当前句时钳制到起点
+        assertEquals(0L, lyricMarqueeElapsedMs(9_000L, 10_000L, motionEnabled = true, marqueeEnabled = true))
     }
 
     @Test
