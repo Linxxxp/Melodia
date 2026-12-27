@@ -146,7 +146,7 @@ private const val WideCrossfadeStart = 0.45f
 private const val WideCrossfadeEnd = 0.75f
 
 // 竖屏全屏时内容列占卡片宽度的比例
-private const val PortraitFullscreenColumnFraction = 0.62f
+internal const val PortraitFullscreenColumnFraction = 0.62f
 
 @Composable
 fun FullPlayerScreen(
