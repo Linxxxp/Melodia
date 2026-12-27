@@ -91,7 +91,7 @@ import kotlin.math.sqrt
 // 纯歌词页：对齐 olbyine-music LyricKt 的两句大字版式与逐字/逐词流光。
 // 只显示当前句与下一句：当前句按逐字/逐词时间轴推进扫光（词间 gap 停住、起止 feather 边缘补偿、
 // 未扫到 0.20 扫到 1.0），逐字有词开始后的轻上浮，长时值词/末词带 emphasis（放大、错位、上浮、同色辉光）。
-// 每行单行不折行：先按可用宽度缩字号（下限 20sp），仍超宽时该行在可用宽度内横向缓滚（端点停留后回起点循环）。
+// 每行单行不折行：先按可用宽度缩字号（下限 20sp），仍超宽时该行在可用宽度内横向缓滚（滚到行尾停在行尾，换句回起点）。
 // 换句保留 LyricKt 行滚动过阻尼弹簧、当前句 0.97→1.0 缩放弹簧、句透明度 400ms cubic-bezier 与墨色 300/450ms。
 // 逐字进度与逐字变换只在绘制阶段读取，帧循环仅在当前句演唱期间运行；UiMotion 关闭时全部 snap。
 @Composable
@@ -609,6 +609,7 @@ internal fun FullScreenLyricsStage(
                                 textWidthPx = nextTextWidthPx,
                                 motionEnabled = motionEnabled,
                                 marqueeEnabled = marqueeEnabled,
+                                resetKey = next.timeMs,
                                 modifier = Modifier
                                     .graphicsLayer {
                                         scaleX = LineInactiveScale
@@ -1211,11 +1212,29 @@ internal fun immersiveLyricMainFontSp(
         .coerceAtLeast(ImmersiveLyricMinFontSp)
 }
 
+// 沉浸固定字号同时受封面高度与可用宽度约束：高度推算保持手机/车机现有观感；
+// 仅在歌词区明显宽于歌词块（宽高比 >= 2，如平板）时再按可用宽度收一档，
+// 限制单行最多约 9.5 个当前字号字宽，让平板单行显示更多字；字号仍为固定值，不随歌词文本变化。
+internal fun immersiveLyricFixedFontSp(
+    blockHeight: Dp,
+    contentWidth: Dp,
+    fontScale: Float = 1f
+): Float {
+    val heightFontSp = immersiveLyricMainFontSp(blockHeight, fontScale)
+    if (blockHeight.value <= 0f || contentWidth.value <= 0f) return heightFontSp
+    if (contentWidth.value < blockHeight.value * ImmersiveLyricWidthConstraintMinAspect) {
+        return heightFontSp
+    }
+    val scale = fontScale.takeIf { it > 0f } ?: 1f
+    val widthFontSp = contentWidth.value / (scale * ImmersiveLyricMaxCharsPerLine)
+    return min(heightFontSp, widthFontSp).coerceAtLeast(ImmersiveLyricMinFontSp)
+}
+
 internal fun immersiveLyricNextFontSp(mainFontSp: Float): Float =
     mainFontSp / ImmersiveLyricNextFontRatio
 
-// 单行超长时的横向缓滚位移：0 起点停留 → 平移到行尾露全后半句 → 停留 → 回起点，循环。
-// elapsedMs 由当前句播放进度驱动；未超宽或速度为 0 时恒为 0。纯函数便于单测循环/DPI 缩放。
+// 单行超长时的横向缓滚位移：0 起点停留 → 平移到行尾露全后半句 → 停在行尾不再回滚。
+// elapsedMs 由当前句播放进度驱动（换句后从新句起点重新计时）；未超宽或速度为 0 时恒为 0。
 internal const val LyricMarqueeHoldMs = 900L
 internal val LyricMarqueeSpeed = 36.dp
 
@@ -1239,26 +1258,22 @@ internal fun lyricMarqueeOffsetPx(
     if (overflowPx <= 0.5f || speedPxPerSec <= 0f) return 0f
     val hold = holdMs.coerceAtLeast(0L)
     val moveMs = ((overflowPx / speedPxPerSec) * 1000f).toLong().coerceAtLeast(1L)
-    val cycleMs = 2L * (hold + moveMs)
-    val t = elapsedMs.coerceAtLeast(0L) % cycleMs
     val outboundStart = hold
     val outboundEnd = hold + moveMs
-    val returnStart = outboundEnd + hold
-    val returnEnd = returnStart + moveMs
+    val t = elapsedMs.coerceAtLeast(0L)
     return when {
         t < outboundStart -> 0f
         t < outboundEnd -> overflowPx * ((t - outboundStart).toFloat() / moveMs.toFloat())
-        t < returnStart -> overflowPx
-        t < returnEnd -> overflowPx * (1f - (t - returnStart).toFloat() / moveMs.toFloat())
-        else -> 0f
+        else -> overflowPx
     }
 }
 
-// 单行跑马灯时钟：仅超宽且未关闭动效时运行，读取只发生在绘制/图层阶段，不触发重组
+// 单行跑马灯时钟：仅超宽且未关闭动效时运行，读取只发生在绘制/图层阶段，不触发重组；
+// resetKey 变化（换到下一句）时从 0 重新计时，让新句从起点开始缓滚
 @Composable
-private fun rememberMarqueeTick(active: Boolean, enabled: Boolean): () -> Long {
+private fun rememberMarqueeTick(active: Boolean, enabled: Boolean, resetKey: Any? = null): () -> Long {
     val elapsed = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(active, enabled) {
+    LaunchedEffect(active, enabled, resetKey) {
         if (!active || !enabled) {
             elapsed.longValue = 0L
             return@LaunchedEffect
@@ -1284,6 +1299,7 @@ private fun SingleLineLyricText(
     textWidthPx: Float,
     motionEnabled: Boolean,
     marqueeEnabled: Boolean,
+    resetKey: Any? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -1296,7 +1312,8 @@ private fun SingleLineLyricText(
         }
         val marqueeTick = rememberMarqueeTick(
             active = overflowPx > 0.5f,
-            enabled = motionEnabled
+            enabled = motionEnabled,
+            resetKey = resetKey
         )
         if (overflowPx > 0.5f) {
             Text(
@@ -1467,6 +1484,10 @@ internal const val ImmersiveLyricLongLineShrinkSp = 3f
 
 // 全屏沉浸歌词最小字号
 internal const val ImmersiveLyricMinFontSp = 20f
+// 宽度约束生效阈值：可用宽度达到歌词块高度的 2 倍（手机竖屏约 1.8 倍，保持高度推算字号）
+internal const val ImmersiveLyricWidthConstraintMinAspect = 2f
+// 宽屏按可用宽度限制单行最多约 9.5 个当前字号字宽，平板单行显示更多字
+internal const val ImmersiveLyricMaxCharsPerLine = 9.5f
 internal const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L

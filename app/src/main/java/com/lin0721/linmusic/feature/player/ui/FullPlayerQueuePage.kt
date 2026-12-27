@@ -639,20 +639,20 @@ internal fun FullPlayerQueuePage(
                             }
                         }
                         val sideNextFontSp = resolveSidePreviewLyricFontSize(sideMainFontSp, sideNextOwnFontSp)
-                        // 全屏沉浸固定字号：歌词块高 = 封面高 × 3/4，只在封面尺寸/分辨率/横竖屏变化时重算
-                        val fullFixedMainFontSp = remember(fullCoverSize, density, isPortrait) {
-                            immersiveLyricMainFontSp(
+                        val fullContentWidth = (fullLyricsWidthRel - horizontalPadding * 2)
+                            .coerceAtLeast(1.dp)
+                        // 全屏沉浸固定字号：歌词块高 = 封面高 × 3/4，宽屏再按可用宽度收一档；
+                        // 只在封面尺寸/可用宽度/分辨率/横竖屏变化时重算
+                        val fullFixedMainFontSp = remember(fullCoverSize, fullContentWidth, density, isPortrait) {
+                            immersiveLyricFixedFontSp(
                                 blockHeight = immersiveLyricBlockHeight(fullCoverSize),
+                                contentWidth = fullContentWidth,
                                 fontScale = density.fontScale
                             )
                         }
 
-                        val fullContentWidthPx = remember(fullLyricsWidthRel, horizontalPadding, density) {
-                            with(density) {
-                                (fullLyricsWidthRel - horizontalPadding * 2)
-                                    .coerceAtLeast(1.dp)
-                                    .toPx()
-                            }
+                        val fullContentWidthPx = remember(fullContentWidth, density) {
+                            with(density) { fullContentWidth.toPx() }
                         }
                         // 全屏超长句：固定字号单行放不下先缩 3 个字号再试，仍放不下保持单行横向缓滚
                         val fullMainLayout = remember(

@@ -2,6 +2,7 @@ package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // 沉浸歌词字号固定按高度推算：歌词块高度 = 封面高度 3/4，当前句字号 = 下一句字号 × 1.8，
@@ -110,7 +111,7 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
-    fun `marquee pans to tail holds then returns to start and loops`() {
+    fun `marquee pans to tail then stays at tail without looping back`() {
         val overflow = 120f
         val speed = 100f // 100px/s → 单程 1200ms
         val hold = LyricMarqueeHoldMs
@@ -120,23 +121,69 @@ class ImmersiveLyricSizingTest {
         assertEquals(0f, lyricMarqueeOffsetPx(hold - 1L, overflow, speed), 0.001f)
         // 向行尾平移一半
         assertEquals(overflow / 2f, lyricMarqueeOffsetPx(hold + move / 2L, overflow, speed), 0.001f)
-        // 行尾停留
+        // 到达行尾后一直停在行尾，不再回滚到开头
         assertEquals(overflow, lyricMarqueeOffsetPx(hold + move, overflow, speed), 0.001f)
         assertEquals(overflow, lyricMarqueeOffsetPx(hold + move + hold / 2L, overflow, speed), 0.001f)
-        // 回程一半
+        assertEquals(overflow, lyricMarqueeOffsetPx(hold + move + hold + move, overflow, speed), 0.001f)
+        assertEquals(overflow, lyricMarqueeOffsetPx(10L * (hold + move), overflow, speed), 0.001f)
+    }
+
+    @Test
+    fun `marquee restarts from start when switching to next line`() {
+        val overflowAtTail = 120f
+        // 上一句已滚到行尾
+        val prevElapsed = lyricMarqueeElapsedMs(
+            positionMs = 15_000L,
+            lineStartMs = 10_000L,
+            motionEnabled = true,
+            marqueeEnabled = true
+        )
+        assertEquals(overflowAtTail, lyricMarqueeOffsetPx(prevElapsed, overflowAtTail, 100f), 0.001f)
+        // 切到下一句：新句时间轴从 0 开始，横滚回到该句起点
+        val nextElapsed = lyricMarqueeElapsedMs(
+            positionMs = 15_000L,
+            lineStartMs = 15_000L,
+            motionEnabled = true,
+            marqueeEnabled = true
+        )
+        assertEquals(0L, nextElapsed)
+        assertEquals(0f, lyricMarqueeOffsetPx(nextElapsed, overflowAtTail, 100f), 0.001f)
+    }
+
+    @Test
+    fun `width constraint keeps phone portrait and car sizes unchanged`() {
+        val blockHeight = 195.dp
+        val heightSp = immersiveLyricMainFontSp(blockHeight)
+        // 手机竖屏可用宽约 348dp（块高 1.78 倍）：不触发宽度约束，维持高度推算字号
+        assertEquals(heightSp, immersiveLyricFixedFontSp(blockHeight, 348.dp), 0.001f)
+        // 车机横屏 16:9：宽度约束算出的字号仍大于高度字号，不缩小
+        val carBlockHeight = 218.9.dp
+        val carWidth = 876.dp
         assertEquals(
-            overflow / 2f,
-            lyricMarqueeOffsetPx(hold + move + hold + move / 2L, overflow, speed),
+            immersiveLyricMainFontSp(carBlockHeight),
+            immersiveLyricFixedFontSp(carBlockHeight, carWidth),
             0.001f
         )
-        // 回起点并进入下一轮循环
-        val cycle = 2L * (hold + move)
-        assertEquals(0f, lyricMarqueeOffsetPx(cycle, overflow, speed), 0.001f)
-        assertEquals(
-            overflow / 2f,
-            lyricMarqueeOffsetPx(cycle + hold + move / 2L, overflow, speed),
-            0.001f
-        )
+    }
+
+    @Test
+    fun `tablet wide layout shrinks fixed font by available width and shows more chars`() {
+        val blockHeight = 195.dp
+        val heightSp = immersiveLyricMainFontSp(blockHeight)
+        val portraitWidth = 464.dp
+        val portraitSp = immersiveLyricFixedFontSp(blockHeight, portraitWidth)
+        assertEquals(portraitWidth.value / ImmersiveLyricMaxCharsPerLine, portraitSp, 0.01f)
+        assertTrue(portraitSp < heightSp)
+        assertTrue(portraitWidth.value / portraitSp > portraitWidth.value / heightSp)
+        // 横屏平板同样按可用宽度收紧，且仍是固定字号（与文本无关）
+        val landscapeBlock = 240.dp
+        val landscapeWidth = 848.dp
+        val landscapeSp = immersiveLyricFixedFontSp(landscapeBlock, landscapeWidth)
+        assertTrue(landscapeSp < immersiveLyricMainFontSp(landscapeBlock))
+        assertEquals(landscapeSp, immersiveLyricFixedFontSp(landscapeBlock, landscapeWidth), 0.0001f)
+        // 系统字号缩放时仍按同一物理宽度约束
+        val scaled = immersiveLyricFixedFontSp(blockHeight, portraitWidth, fontScale = 1.5f)
+        assertEquals(portraitSp / 1.5f, scaled, 0.01f)
     }
 
     @Test
