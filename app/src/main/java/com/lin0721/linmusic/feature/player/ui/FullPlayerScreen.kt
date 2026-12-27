@@ -600,32 +600,29 @@ private fun FullPlayerScreenContent(
     val commentsBackDismissState = rememberBackDismissState()
     val commentFloorBackDismissState = rememberBackDismissState()
 
-    // 全屏层的普通/唱片架/沉浸态：系统返回一律先退回侧边停靠态，保留当前形态直接回侧边，
-    // 不先逐级收起到全屏普通页；走与全屏切换按钮同一条进度动画，观感不变
-    BackHandler(enabled = isFullscreenPanel) {
+    // 层内返回路由：全屏三态一律先退回侧边停靠态（保留当前形态）；
+    // 侧边停靠层的唱片架/沉浸不注册返回处理器，事件继续向上分发给右侧页面/内容层，
+    // 侧边播放器不会因侧滑/返回收起或改形态，只有手动下滑才收起
+    val layerBackAction = resolvePlayerLayerBackAction(
+        isFullscreenPanel = isFullscreenPanel,
+        sideDockedLayer = sideDockedLayer,
+        showQueuePage = showQueuePage,
+        isLyricsFullScreen = isLyricsFullScreen
+    )
+    BackHandler(enabled = layerBackAction == PlayerLayerBackAction.FullscreenToSide) {
         onToggleSidebarFullscreen?.invoke()
-    }
-
-    // 侧边停靠层的唱片架/沉浸态无条件钉住：系统返回/侧滑什么都不做，形态保持不变，
-    // 只有手动下滑才收起；放在弹窗/选项面板处理器之前，保证浮层返回优先级不变
-    BackHandler(
-        enabled = sideDockedLayer && isPlayerVisible && (showQueuePage || isLyricsFullScreen)
-    ) {
-        // 消费返回事件，不改任何形态状态
     }
 
     BackHandler(enabled = showQueueSheet) {
         showQueueSheet = false
     }
 
-    BackHandler(
-        enabled = showQueuePage && !isLyricsFullScreen && !isFullscreenPanel && !sideDockedLayer
-    ) {
+    BackHandler(enabled = layerBackAction == PlayerLayerBackAction.ExitQueuePage) {
         updateQueuePage(false)
     }
 
     MelodiaDismissBackHandler(
-        enabled = isLyricsFullScreen && !isFullscreenPanel && !sideDockedLayer,
+        enabled = layerBackAction == PlayerLayerBackAction.ExitLyricsFullScreen,
         state = lyricsBackDismissState
     ) {
         closeLyricsFullScreen()

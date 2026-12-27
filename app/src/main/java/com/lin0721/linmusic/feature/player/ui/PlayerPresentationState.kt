@@ -92,6 +92,28 @@ internal fun PlayerLayerState.withContentLevelOf(source: PlayerLayerState): Play
         legacyLyricsFullScreen = source.legacyLyricsFullScreen
     )
 
+// 播放器层内系统返回的路由：全屏先退回侧边（保留当前形态）；
+// 侧边停靠层的唱片架/沉浸不消费返回，让右侧页面/内容层照常返回，侧边播放器形态保持不变
+internal enum class PlayerLayerBackAction {
+    FullscreenToSide,
+    ExitQueuePage,
+    ExitLyricsFullScreen,
+    PassThrough
+}
+
+internal fun resolvePlayerLayerBackAction(
+    isFullscreenPanel: Boolean,
+    sideDockedLayer: Boolean,
+    showQueuePage: Boolean,
+    isLyricsFullScreen: Boolean
+): PlayerLayerBackAction = when {
+    isFullscreenPanel -> PlayerLayerBackAction.FullscreenToSide
+    sideDockedLayer -> PlayerLayerBackAction.PassThrough
+    isLyricsFullScreen -> PlayerLayerBackAction.ExitLyricsFullScreen
+    showQueuePage -> PlayerLayerBackAction.ExitQueuePage
+    else -> PlayerLayerBackAction.PassThrough
+}
+
 // 只有全屏层的沉浸才允许面板铺满宽度并去系统栏 inset；侧边沉浸必须保持停靠面板尺寸
 internal fun panelUsesFullscreenEdgeToEdge(
     isPanelFullscreen: Boolean,

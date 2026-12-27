@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -155,6 +156,16 @@ private const val COVER_FLOW_PLAYING_SCALE = 1.02f
 private const val COVER_FLOW_PAUSED_SCALE = 0.97f
 private const val COVER_FLOW_PLAYBACK_SCALE_MS = 220
 
+// 队列整体替换（如顺序↔随机）分阶段动效：回中 → 后方旧唱片向当前唱片背后收拢 → 切换新列表 → 新唱片散开
+internal const val QUEUE_REPLACE_GATHER_MS = 300
+internal const val QUEUE_REPLACE_SPREAD_MS = 440
+// 越靠后的唱片起势略晚，形成由近及远的汇聚/散开层次；首尾进度仍严格落在 0/1
+internal const val QUEUE_REPLACE_MAX_STAGGER = 0.18f
+// 收拢终点缩放：小于居中卡（1.10），完全藏到当前播放唱片背后
+internal const val QUEUE_REPLACE_CONVERGE_SCALE = 0.78f
+private val QueueReplaceGatherEasing = CubicBezierEasing(0.25f, 0.8f, 0.3f, 1f)
+private val QueueReplaceSpreadEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+
 // 封面圆角唯一来源：唱片架中心卡、沉浸封面、普通播放页封面统一用这一个值
 internal val CoverFlowCorner = 14.dp
 // 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块
@@ -244,17 +255,30 @@ internal fun PlayQueueCoverFlow(
     isLiked: Boolean = false,
     // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影
     centerReflectionVisible: Boolean = true,
+    // 仅唱片架可见且处于稳定形态时启用队列整体替换分阶段动效；其他情况保持原即时刷新
+    animateQueueReplace: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val size = queue.size
-    if (size == 0) return
+    if (queue.isEmpty()) return
     val motion = LocalUiMotion.current
     val scope = rememberCoroutineScope()
+    // 实际渲染的队列/下标：整体替换时先保留旧列表播放收拢，收拢到位再切换成新列表
+    var displayedQueue by remember { mutableStateOf(queue) }
+    var displayedIndex by remember { mutableIntStateOf(currentIndex) }
+    val size = displayedQueue.size
     var page by remember { mutableFloatStateOf(currentIndex.coerceAtLeast(0).toFloat()) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
-    // 上一次的队列实例与当前下标：用来区分「真正的切歌」和「切随机/列表导致的队列重排」
-    var lastQueue by remember { mutableStateOf(queue) }
-    var lastIndex by remember { mutableIntStateOf(currentIndex) }
+    var replaceJob by remember { mutableStateOf<Job?>(null) }
+    var replaceActive by remember { mutableStateOf(false) }
+    // 0 = 正常散开位置，1 = 全部收拢到居中唱片背后；只由绘制期读取，不逐帧重组
+    val replaceConverge = remember { Animatable(0f) }
+    val replaceConvergeProvider: () -> Float = remember { { replaceConverge.value } }
+    // 上一次观测到的队列实例与当前下标：用来区分「真正的切歌」和「切随机/列表导致的队列重排」
+    var observedQueue by remember { mutableStateOf(queue) }
+    var observedIndex by remember { mutableIntStateOf(currentIndex) }
+    DisposableEffect(Unit) {
+        onDispose { replaceJob?.cancel() }
+    }
 
     // 浏览中（拖动或落位动画未结束）：每张可见唱片下方显示自己的歌名/歌手；
     // 落位后整体淡出，只留居中项的信息。开关只在拖动开始/落位结束时各切一次，不逐帧改
@@ -282,10 +306,10 @@ internal fun PlayQueueCoverFlow(
         label = "cover_flow_playback_scale"
     )
     // 当前播放歌曲封面是否已居中：只读快照，供页面层决定空白双击是回中还是切换红心
-    val currentCentered by remember(currentIndex, size) {
+    val currentCentered by remember(displayedIndex, size) {
         derivedStateOf {
-            if (size <= 0 || currentIndex !in 0 until size) return@derivedStateOf false
-            val target = currentIndex + ((page - currentIndex) / size).roundToInt() * size
+            if (size <= 0 || displayedIndex !in 0 until size) return@derivedStateOf false
+            val target = displayedIndex + ((page - displayedIndex) / size).roundToInt() * size
             abs(page - target) < 0.01f
         }
     }
@@ -362,34 +386,37 @@ internal fun PlayQueueCoverFlow(
                 }
             }
 
-            fun settleTo(target: Float, velocityPxPerSec: Float) {
-                settleJob?.cancel()
-                if (!motion.enabled) {
+            // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
+            suspend fun animatePageTo(target: Float, velocityPxPerSec: Float) {
+                if (!motion.enabled || abs(target - page) < 0.001f) {
                     page = target
-                    browsing = false
                     return
                 }
-                if (abs(target - page) < 0.001f) {
-                    page = target
-                    browsing = false
-                    return
-                }
-                // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
                 val velocitySlots = (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
                     .coerceIn(-COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS, COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS)
-                settleJob = scope.launch {
-                    animate(
-                        initialValue = page,
-                        targetValue = target,
-                        initialVelocity = velocitySlots,
-                        animationSpec = motion.spec(
-                            spring(
-                                dampingRatio = COVER_FLOW_SETTLE_DAMPING,
-                                stiffness = COVER_FLOW_SETTLE_STIFFNESS,
-                                visibilityThreshold = 0.001f
-                            )
+                animate(
+                    initialValue = page,
+                    targetValue = target,
+                    initialVelocity = velocitySlots,
+                    animationSpec = motion.spec(
+                        spring(
+                            dampingRatio = COVER_FLOW_SETTLE_DAMPING,
+                            stiffness = COVER_FLOW_SETTLE_STIFFNESS,
+                            visibilityThreshold = 0.001f
                         )
-                    ) { value, _ -> page = value }
+                    )
+                ) { value, _ -> page = value }
+            }
+
+            fun settleTo(target: Float, velocityPxPerSec: Float) {
+                settleJob?.cancel()
+                if (!motion.enabled || abs(target - page) < 0.001f) {
+                    page = target
+                    browsing = false
+                    return
+                }
+                settleJob = scope.launch {
+                    animatePageTo(target, velocityPxPerSec)
                     browsing = false
                 }
             }
@@ -439,10 +466,10 @@ internal fun PlayQueueCoverFlow(
                 visibleSlots.sortedByDescending { abs(it - centerRef) }
             }
             // 队列里同一首歌可能出现多次：按「songId + 第几次出现」给卡片做稳定 key，重排时复用而不是重建
-            val songOccurrences = remember(queue) {
+            val songOccurrences = remember(displayedQueue) {
                 val seen = HashMap<Long, Int>()
-                IntArray(queue.size) { i ->
-                    val id = queue[i].songId
+                IntArray(displayedQueue.size) { i ->
+                    val id = displayedQueue[i].songId
                     val occurrence = seen[id] ?: 0
                     seen[id] = occurrence + 1
                     occurrence
@@ -458,45 +485,146 @@ internal fun PlayQueueCoverFlow(
                 maxOf(centered, browsingAlpha)
             }
 
-            // 队列重排（切随机/列表、反转、插删）时不强制回正，只把重排前居中的那首歌原地保留在新队列的对应槽位；
-            // 真正的切歌（当前播放项变了）才平滑滑回它所在的槽位。打开页面时 page 已经对准当前项，不会触发任何动画
-            LaunchedEffect(queue, currentIndex, size) {
-                val queueChanged = queue !== lastQueue
-                val oldQueue = lastQueue
-                val oldIndex = lastIndex
-                lastQueue = queue
-                lastIndex = currentIndex
-                if (size == 0 || currentIndex !in 0 until size) return@LaunchedEffect
+            // 队列整体替换（切随机/列表、反转、整表替换等）：先回中当前播放项，再让旧唱片收拢到当前唱片背后，
+            // 收拢到位后切换成新列表，新唱片从当前唱片背后散开；普通切歌/拖动/增量增删仍走原即时逻辑
+            LaunchedEffect(queue, currentIndex, animateQueueReplace) {
+                val newQueue = queue
+                val newIndex = currentIndex
+                val sameObserved = newQueue === observedQueue && newIndex == observedIndex
+                if (!animateQueueReplace && replaceActive) {
+                    replaceJob?.cancel()
+                    replaceJob = null
+                    replaceConverge.snapTo(0f)
+                    replaceActive = false
+                    settleJob?.cancel()
+                    if (newQueue.isNotEmpty() && newIndex in newQueue.indices) {
+                        displayedQueue = newQueue
+                        displayedIndex = newIndex
+                        page = (
+                            newIndex + ((page - newIndex) / newQueue.size).roundToInt() * newQueue.size
+                            ).toFloat()
+                    }
+                    observedQueue = newQueue
+                    observedIndex = newIndex
+                    browsing = false
+                    return@LaunchedEffect
+                }
+                if (sameObserved) return@LaunchedEffect
+                val queueChanged = newQueue !== observedQueue
+                val indexChanged = newIndex != observedIndex
+                observedQueue = newQueue
+                observedIndex = newIndex
+                if (newQueue.isEmpty() || newIndex !in newQueue.indices) {
+                    replaceJob?.cancel()
+                    replaceJob = null
+                    replaceConverge.snapTo(0f)
+                    replaceActive = false
+                    settleJob?.cancel()
+                    displayedQueue = newQueue
+                    displayedIndex = newIndex
+                    browsing = false
+                    return@LaunchedEffect
+                }
+                if (replaceActive) {
+                    // 过渡途中队列又变：取消当前过渡并直接落到最新队列，避免旧新列表交叉错位
+                    replaceJob?.cancel()
+                    replaceJob = null
+                    replaceConverge.snapTo(0f)
+                    replaceActive = false
+                    settleJob?.cancel()
+                    displayedQueue = newQueue
+                    displayedIndex = newIndex
+                    page = (
+                        newIndex + ((page - newIndex) / newQueue.size).roundToInt() * newQueue.size
+                        ).toFloat()
+                    browsing = false
+                    return@LaunchedEffect
+                }
+                val oldQueue = displayedQueue
+                val oldIndex = displayedIndex
                 val oldSongId = oldQueue.getOrNull(oldIndex)?.songId
-                val newSongId = queue.getOrNull(currentIndex)?.songId
+                val newSongId = newQueue.getOrNull(newIndex)?.songId
+
+                if (queueChanged && animateQueueReplace && oldQueue.isNotEmpty() &&
+                    isWholesaleQueueChange(oldQueue, newQueue)
+                ) {
+                    settleJob?.cancel()
+                    replaceJob?.cancel()
+                    replaceActive = true
+                    replaceJob = scope.launch {
+                        try {
+                            // 1. 当前播放唱片未居中时先滑回居中，作为后续汇聚的锚点
+                            val oldSize = oldQueue.size
+                            val oldCurrentSlot = oldIndex +
+                                ((page - oldIndex) / oldSize).roundToInt() * oldSize
+                            if (abs(oldCurrentSlot - page) > 0.01f) {
+                                browsing = true
+                                animatePageTo(oldCurrentSlot.toFloat(), 0f)
+                                browsing = false
+                            }
+                            // 2. 后方原有唱片向当前播放唱片背后汇聚收拢
+                            replaceConverge.snapTo(0f)
+                            replaceConverge.animateTo(
+                                targetValue = 1f,
+                                animationSpec = motion.tween(
+                                    durationMillis = QUEUE_REPLACE_GATHER_MS,
+                                    easing = QueueReplaceGatherEasing
+                                )
+                            )
+                            // 3. 收拢到位后切换成新播放列表，新当前项落在居中锚点
+                            displayedQueue = newQueue
+                            displayedIndex = newIndex
+                            page = newIndex.toFloat()
+                            // 4. 新列表唱片从当前唱片背后散开回各自位置
+                            replaceConverge.animateTo(
+                                targetValue = 0f,
+                                animationSpec = motion.tween(
+                                    durationMillis = QUEUE_REPLACE_SPREAD_MS,
+                                    easing = QueueReplaceSpreadEasing
+                                )
+                            )
+                        } finally {
+                            replaceActive = false
+                        }
+                    }
+                    return@LaunchedEffect
+                }
 
                 if (queueChanged) {
                     settleJob?.cancel()
                     if (oldQueue.isNotEmpty()) {
                         val centerSlot = page.roundToInt()
                         val centerSongId = oldQueue[modulo(centerSlot, oldQueue.size)].songId
-                        val newIndex = queue.indexOfFirst { it.songId == centerSongId }
-                        if (newIndex >= 0) {
+                        val newSlot = newQueue.indexOfFirst { it.songId == centerSongId }
+                        if (newSlot >= 0) {
                             // 保留小数偏移与环形圈数，重排后画面不跳、不转整圈
-                            val wrap = ((page - newIndex) / size).roundToInt() * size
-                            page = newIndex + wrap + (page - centerSlot)
+                            val wrap = ((page - newSlot) / newQueue.size).roundToInt() * newQueue.size
+                            page = newSlot + wrap + (page - centerSlot)
+                        } else {
+                            page = newIndex.toFloat()
                         }
+                    } else {
+                        page = newIndex.toFloat()
                     }
+                    displayedQueue = newQueue
+                    displayedIndex = newIndex
+                } else if (indexChanged) {
+                    displayedIndex = newIndex
                 }
                 // 当前播放的歌曲真的换了：平滑滑回它（重排但歌曲不变、或原本就在居中时都不会动）
-                if (newSongId != oldSongId || (!queueChanged && currentIndex != oldIndex)) {
-                    val target = currentIndex + ((page - currentIndex) / size).roundToInt() * size
+                if (newSongId != oldSongId || (!queueChanged && indexChanged)) {
+                    val target = newIndex + ((page - newIndex) / newQueue.size).roundToInt() * newQueue.size
                     if (abs(target - page) > 0.01f) settleTo(target.toFloat(), 0f)
                 }
             }
 
             // 当前播放项所在的等价槽位（环形排布下取最近的等价位置，避免转整圈）
             fun currentSlot(): Float =
-                (currentIndex + ((page - currentIndex) / size).roundToInt() * size).toFloat()
+                (displayedIndex + ((page - displayedIndex) / size).roundToInt() * size).toFloat()
 
             // 唱片架页空白处双击：把正在播放的那张滑回居中，与手势层的双击回中同一套落位
             LaunchedEffect(recenterRequest) {
-                if (recenterRequest > 0 && currentIndex in 0 until size) {
+                if (recenterRequest > 0 && !replaceActive && displayedIndex in 0 until size) {
                     browsing = true
                     settleTo(currentSlot(), 0f)
                 }
@@ -504,13 +632,13 @@ internal fun PlayQueueCoverFlow(
 
             // 静置 7 秒没有任何交互（拖动/点击/控制条操作都会重置），自动把当前播放项滑回居中；
             // 切歌时也重新计时；已经居中则不做任何动画
-            LaunchedEffect(interactionChannel, currentIndex, size) {
-                if (currentIndex !in 0 until size) return@LaunchedEffect
+            LaunchedEffect(interactionChannel, displayedIndex, size) {
+                if (displayedIndex !in 0 until size) return@LaunchedEffect
                 while (true) {
                     val interacted = withTimeoutOrNull(COVER_FLOW_IDLE_RECENTER_MS) {
                         interactionChannel?.receive() ?: awaitCancellation()
                     }
-                    if (interacted == null) {
+                    if (interacted == null && !replaceActive) {
                         val target = currentSlot()
                         if (abs(target - page) > 0.01f) {
                             browsing = true
@@ -526,6 +654,7 @@ internal fun PlayQueueCoverFlow(
                     .draggable(
                         state = dragState,
                         orientation = Orientation.Horizontal,
+                        enabled = !replaceActive,
                         onDragStarted = {
                             settleJob?.cancel()
                             browsing = true
@@ -554,7 +683,18 @@ internal fun PlayQueueCoverFlow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(size, currentIndex, coverPx, baseVisibleRange, cardTopPx, labelReservePx, edgeFadeStart, edgeFadeEnd) {
+                        .pointerInput(
+                            size,
+                            displayedIndex,
+                            coverPx,
+                            baseVisibleRange,
+                            cardTopPx,
+                            labelReservePx,
+                            edgeFadeStart,
+                            edgeFadeEnd,
+                            replaceActive
+                        ) {
+                            if (replaceActive) return@pointerInput
                             // 用按下瞬间的几何快照（传入当时的 page，而不是滑动中的实时 page）判断点了哪张卡；
                             // 重叠区域只命中该点最上层（离中心最近）的卡，后方卡片不抢点击
                             fun hitSlotAt(x: Float, y: Float, pageSnapshot: Float): Int {
@@ -662,11 +802,11 @@ internal fun PlayQueueCoverFlow(
                     val itemIndex = modulo(slot, size)
                     // 用「歌曲 id + 同曲出现序号」做 key（不是槽位下标）：切随机/列表时队列重排，
                     // 卡片只是换位置，不会被销毁重建、图片也不会重新加载
-                    key(queue[itemIndex].songId, songOccurrences[itemIndex]) {
+                    key(displayedQueue[itemIndex].songId, songOccurrences[itemIndex]) {
                         CoverFlowCard(
-                            item = queue[itemIndex],
+                            item = displayedQueue[itemIndex],
                             slot = slot,
-                            isCurrent = itemIndex == currentIndex,
+                            isCurrent = itemIndex == displayedIndex,
                             isPressed = pressedSlot == slot,
                             pageProvider = pageProvider,
                             coverSize = coverSize,
@@ -680,7 +820,8 @@ internal fun PlayQueueCoverFlow(
                             centerTargetPx = centerTargetPx,
                             highResDistance = highResDistance,
                             centerReflectionVisible = centerReflectionVisible,
-                            liked = isLiked && itemIndex == currentIndex,
+                            liked = isLiked && itemIndex == displayedIndex,
+                            convergeProvider = replaceConvergeProvider,
                             onInfoBarInteraction = onInfoBarInteraction,
                             modifier = Modifier.offset(x = centeredLeft, y = cardTop)
                         )
@@ -693,6 +834,99 @@ internal fun PlayQueueCoverFlow(
 
 // 环形排布取模：负数也能落回 [0, size)
 private fun modulo(value: Int, size: Int): Int = ((value % size) + size) % size
+
+// 队列整体替换判定：同曲重排（切随机/列表、反转）或整表换成另一批曲目返回 true；
+// 增量追加/插播/移除/上滑清理与单曲拖动排序保持原即时逻辑，不触发分阶段动效
+internal fun isWholesaleQueueChange(old: List<QueueItem>, new: List<QueueItem>): Boolean {
+    if (old.isEmpty() || new.isEmpty()) return false
+    if (old === new) return false
+    val oldKeys = queueOccurrenceKeys(old)
+    val newKeys = queueOccurrenceKeys(new)
+    if (oldKeys == newKeys) return false
+    if (oldKeys.size == newKeys.size && oldKeys.toSet() == newKeys.toSet()) {
+        return !isSingleMove(oldKeys, newKeys)
+    }
+    if (newKeys.size > oldKeys.size && isSubsequence(oldKeys, newKeys)) return false
+    if (newKeys.size < oldKeys.size && isSubsequence(newKeys, oldKeys)) return false
+    return true
+}
+
+// 同一首歌可能出现多次：用「songId + 出现序号」作为稳定身份
+private fun queueOccurrenceKeys(queue: List<QueueItem>): List<Pair<Long, Int>> {
+    val seen = HashMap<Long, Int>()
+    return queue.map { item ->
+        val occurrence = seen[item.songId] ?: 0
+        seen[item.songId] = occurrence + 1
+        item.songId to occurrence
+    }
+}
+
+// 单次拖动排序：只在首尾不等的连续区间内整体平移一个元素
+private fun isSingleMove(
+    old: List<Pair<Long, Int>>,
+    new: List<Pair<Long, Int>>
+): Boolean {
+    if (old.size != new.size) return false
+    val n = old.size
+    var start = 0
+    while (start < n && old[start] == new[start]) start++
+    if (start == n) return false
+    var end = n - 1
+    while (end >= start && old[end] == new[end]) end--
+    val oldSegment = old.subList(start, end + 1)
+    val newSegment = new.subList(start, end + 1)
+    // 段尾元素被提前，或段首元素被后移
+    return (newSegment.drop(1) == oldSegment.dropLast(1) && newSegment.first() == oldSegment.last()) ||
+        (newSegment.dropLast(1) == oldSegment.drop(1) && newSegment.last() == oldSegment.first())
+}
+
+private fun isSubsequence(small: List<Pair<Long, Int>>, large: List<Pair<Long, Int>>): Boolean {
+    var i = 0
+    for (item in large) {
+        if (i < small.size && small[i] == item) i++
+    }
+    return i == small.size
+}
+
+// 逐卡汇聚进度：越靠后的唱片起势略晚形成层次，但全局 0/1 严格映射到 0/1，切换帧不会留下残差
+internal fun queueReplaceCardConverge(global: Float, distance: Float): Float {
+    val g = global.coerceIn(0f, 1f)
+    if (g <= 0f) return 0f
+    if (g >= 1f) return 1f
+    val delay = (minOf(distance, 4f) / 4f) * QUEUE_REPLACE_MAX_STAGGER
+    return ((g - delay) / (1f - delay)).coerceIn(0f, 1f)
+}
+
+internal data class CoverFlowConvergeTransform(
+    val offsetDp: Float,
+    val rotationDeg: Float,
+    val scale: Float,
+    val alphaFactor: Float
+)
+
+// 汇聚几何：按逐卡进度把水平位移/旋转收回中心、缩放收到居中卡背后并淡出；
+// progress=0 与既有静止几何完全一致，progress=1 时完全叠在居中卡背后且透明
+internal fun coverFlowConvergeTransform(
+    delta: Float,
+    coverSizeDp: Float,
+    converge: Float
+): CoverFlowConvergeTransform {
+    val normalOffset = coverFlowOffsetDp(delta, coverSizeDp)
+    val normalRotation = coverFlowRotationDeg(delta)
+    val normalScale = coverFlowScale(abs(delta))
+    val c = converge.coerceIn(0f, 1f)
+    if (c <= 0f) {
+        return CoverFlowConvergeTransform(normalOffset, normalRotation, normalScale, 1f)
+    }
+    val eased = c * c * (3f - 2f * c)
+    val targetScale = minOf(normalScale, QUEUE_REPLACE_CONVERGE_SCALE)
+    return CoverFlowConvergeTransform(
+        offsetDp = normalOffset * (1f - eased),
+        rotationDeg = normalRotation * (1f - eased),
+        scale = normalScale + (targetScale - normalScale) * eased,
+        alphaFactor = 1f - c * c
+    )
+}
 
 // 单张卡片：封面（3D 变换）+ 封面下方自己的歌名/歌手（不参与 3D 旋转）。
 // 居中项的信息常驻，其余项只在浏览时淡入淡出
@@ -715,6 +949,8 @@ private fun CoverFlowCard(
     highResDistance: Float,
     centerReflectionVisible: Boolean,
     liked: Boolean,
+    // 队列整体替换过渡进度：0 正常位置，1 收拢到居中唱片背后（居中卡自身恒为 0）
+    convergeProvider: () -> Float = { 0f },
     onInfoBarInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -759,20 +995,26 @@ private fun CoverFlowCard(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val delta = slot - pageProvider()
+                    val currentPage = pageProvider()
+                    val delta = slot - currentPage
                     val distance = abs(delta)
-                    val offsetDp = coverFlowOffsetDp(delta, coverSize.value)
-                    val scale = coverFlowScale(distance)
+                    val converge = if (slot == currentPage.roundToInt()) {
+                        0f
+                    } else {
+                        queueReplaceCardConverge(convergeProvider(), distance)
+                    }
+                    val transform = coverFlowConvergeTransform(delta, coverSize.value, converge)
+                    val normalOffsetDp = coverFlowOffsetDp(delta, coverSize.value)
 
-                    translationX = offsetDp * this@graphicsLayer.density
-                    rotationY = coverFlowRotationDeg(delta)
-                    scaleX = scale * playbackScale * handoffScale(distance) * pressScale
-                    scaleY = scale * playbackScale * handoffScale(distance) * pressScale
+                    translationX = transform.offsetDp * this@graphicsLayer.density
+                    rotationY = transform.rotationDeg
+                    scaleX = transform.scale * playbackScale * handoffScale(distance) * pressScale
+                    scaleY = transform.scale * playbackScale * handoffScale(distance) * pressScale
                     cameraDistance = coverSize.value * this@graphicsLayer.density *
                         COVER_FLOW_CAMERA_RATIO / COVER_FLOW_CAMERA_UNIT
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
-                        handoffAlpha(distance) * centerSuppress()
+                    alpha = coverFlowAlpha(distance, normalOffsetDp, edgeFadeStart, edgeFadeEnd) *
+                        handoffAlpha(distance) * centerSuppress() * transform.alphaFactor
                 }
         ) {
             Box(
@@ -845,19 +1087,25 @@ private fun CoverFlowCard(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val delta = slot - pageProvider()
+                    val currentPage = pageProvider()
+                    val delta = slot - currentPage
                     val distance = abs(delta)
-                    val offsetDp = coverFlowOffsetDp(delta, coverSize.value)
-                    val scale = coverFlowScale(distance)
-                    translationX = offsetDp * this@graphicsLayer.density
+                    val converge = if (slot == currentPage.roundToInt()) {
+                        0f
+                    } else {
+                        queueReplaceCardConverge(convergeProvider(), distance)
+                    }
+                    val transform = coverFlowConvergeTransform(delta, coverSize.value, converge)
+                    val normalOffsetDp = coverFlowOffsetDp(delta, coverSize.value)
+                    translationX = transform.offsetDp * this@graphicsLayer.density
                     // 越靠后的卡片信息抬高一点，与中心卡底部信息错开；两侧用 |slot-page| 同一比例，
                     // 左右对称保持同一高度，不偏向任一侧
                     translationY = -24.dp.toPx() * minOf(distance, 1f)
-                    scaleX = scale * playbackScale
-                    scaleY = scale * playbackScale
+                    scaleX = transform.scale * playbackScale
+                    scaleY = transform.scale * playbackScale
                     // 相邻卡信息按重叠程度淡出已由 labelAlphaProvider 统一处理，这里只跟随卡片本身
-                    alpha = coverFlowAlpha(distance, offsetDp, edgeFadeStart, edgeFadeEnd) *
-                        handoffAlpha(distance) * centerReveal()
+                    alpha = coverFlowAlpha(distance, normalOffsetDp, edgeFadeStart, edgeFadeEnd) *
+                        handoffAlpha(distance) * centerReveal() * transform.alphaFactor
                 }
         )
     }

@@ -296,6 +296,67 @@ class PlayerPresentationStateTest {
     }
 
     @Test
+    fun `side docked queue and immersive back passes through to right content`() {
+        // 侧边唱片架/侧边沉浸不消费系统返回，右侧页面/内容层照常返回，侧边播放器形态不变
+        assertEquals(
+            PlayerLayerBackAction.PassThrough,
+            resolvePlayerLayerBackAction(
+                isFullscreenPanel = false,
+                sideDockedLayer = true,
+                showQueuePage = true,
+                isLyricsFullScreen = false
+            )
+        )
+        assertEquals(
+            PlayerLayerBackAction.PassThrough,
+            resolvePlayerLayerBackAction(
+                isFullscreenPanel = false,
+                sideDockedLayer = true,
+                showQueuePage = true,
+                isLyricsFullScreen = true
+            )
+        )
+        assertEquals(
+            PlayerLayerBackAction.PassThrough,
+            resolvePlayerLayerBackAction(
+                isFullscreenPanel = false,
+                sideDockedLayer = true,
+                showQueuePage = false,
+                isLyricsFullScreen = false
+            )
+        )
+    }
+
+    @Test
+    fun `fullscreen back returns to side while queue and lyrics handlers keep priority`() {
+        // 全屏三态（普通/唱片架/沉浸）返回都先退回侧边停靠态
+        for ((queuePage, lyrics) in listOf(false to false, true to false, true to true)) {
+            assertEquals(
+                PlayerLayerBackAction.FullscreenToSide,
+                resolvePlayerLayerBackAction(
+                    isFullscreenPanel = true,
+                    sideDockedLayer = false,
+                    showQueuePage = queuePage,
+                    isLyricsFullScreen = lyrics
+                )
+            )
+        }
+        // 手机全屏（无侧边切换）仍按沉浸 → 唱片架逐级处理
+        assertEquals(
+            PlayerLayerBackAction.ExitLyricsFullScreen,
+            resolvePlayerLayerBackAction(false, false, true, true)
+        )
+        assertEquals(
+            PlayerLayerBackAction.ExitQueuePage,
+            resolvePlayerLayerBackAction(false, false, true, false)
+        )
+        assertEquals(
+            PlayerLayerBackAction.PassThrough,
+            resolvePlayerLayerBackAction(false, false, false, false)
+        )
+    }
+
+    @Test
     fun `side control bar always visible while fullscreen forms follow five second idle hide`() {
         // 侧边状态（侧边唱片架/侧边沉浸共用）：无论播放或静置都必须始终显示
         assertTrue(queueControlBarVisible(sideDocked = true, floatingBarVisible = false, isPlaying = true))

@@ -1,0 +1,87 @@
+package com.lin0721.linmusic.feature.player.ui
+
+import com.lin0721.linmusic.core.player.QueueItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+// 唱片架队列整体替换的分阶段动效：替换判定、逐卡汇聚进度与几何连续过渡
+class QueueReplaceAnimationTest {
+
+    private fun item(id: Long) = QueueItem(
+        songId = id,
+        title = "song-$id",
+        artist = "artist",
+        coverUrl = ""
+    )
+
+    private fun queue(vararg ids: Long) = ids.map(::item)
+
+    @Test
+    fun `wholesale queue replacement covers reorder and full swap but not incremental edits`() {
+        val original = queue(1, 2, 3, 4)
+        // 顺序 → 随机：同曲重排（非单次拖动）触发
+        assertTrue(isWholesaleQueueChange(original, queue(1, 4, 3, 2)))
+        // 反转同理触发
+        assertTrue(isWholesaleQueueChange(original, queue(4, 3, 2, 1)))
+        // 整表换成另一批曲目（如换歌单播放）触发
+        assertTrue(isWholesaleQueueChange(queue(1, 2, 3), queue(4, 5, 6)))
+
+        // 单次拖动排序不触发
+        assertFalse(isWholesaleQueueChange(original, queue(1, 3, 4, 2)))
+        // 追加 / 插播 / 移除 不触发
+        assertFalse(isWholesaleQueueChange(queue(1, 2), queue(1, 2, 3)))
+        assertFalse(isWholesaleQueueChange(queue(1, 2, 3), queue(1, 9, 2, 3)))
+        assertFalse(isWholesaleQueueChange(queue(1, 2, 3), queue(1, 3)))
+        // 空队列 / 相同引用不触发
+        assertFalse(isWholesaleQueueChange(emptyList(), queue(1, 2)))
+        assertFalse(isWholesaleQueueChange(original, original))
+    }
+
+    @Test
+    fun `staggered converge progress keeps exact endpoints and lags farther cards`() {
+        for (distance in listOf(1f, 2f, 3f, 4f, 8f)) {
+            assertEquals(0f, queueReplaceCardConverge(0f, distance), 0f)
+            assertEquals(1f, queueReplaceCardConverge(1f, distance), 0f)
+            var previous = 0f
+            for (step in 1..20) {
+                val value = queueReplaceCardConverge(step / 20f, distance)
+                assertTrue(value >= previous - 1e-6f)
+                assertTrue(value <= step / 20f + 1e-6f)
+                previous = value
+            }
+        }
+        // 同一全局进度下，越靠后的唱片起势越晚（进度越小）
+        val mid = 0.5f
+        assertTrue(queueReplaceCardConverge(mid, 4f) < queueReplaceCardConverge(mid, 1f))
+    }
+
+    @Test
+    fun `converge geometry stays continuous and collapses behind center without jump`() {
+        val delta = 1.6f
+        val coverSize = 260f
+        val start = coverFlowConvergeTransform(delta, coverSize, 0f)
+        assertEquals(1f, start.alphaFactor, 0f)
+        assertTrue(abs(start.offsetDp) > 1f)
+        var previous = start
+        for (step in 1..40) {
+            val cur = coverFlowConvergeTransform(delta, coverSize, step / 40f)
+            assertTrue(abs(cur.offsetDp) <= abs(previous.offsetDp) + 1e-4f)
+            assertTrue(abs(cur.rotationDeg) <= abs(previous.rotationDeg) + 1e-4f)
+            assertTrue(cur.scale <= previous.scale + 1e-4f)
+            assertTrue(cur.alphaFactor <= previous.alphaFactor + 1e-4f)
+            // 相邻帧位移/透明度变化有界，不出现瞬移或闪断
+            assertTrue(abs(cur.offsetDp - previous.offsetDp) <= coverSize * 0.12f)
+            assertTrue(previous.alphaFactor - cur.alphaFactor <= 0.06f)
+            previous = cur
+        }
+        assertEquals(0f, previous.offsetDp, 1e-4f)
+        assertEquals(0f, previous.rotationDeg, 1e-4f)
+        assertEquals(0f, previous.alphaFactor, 1e-4f)
+        assertTrue(previous.scale <= QUEUE_REPLACE_CONVERGE_SCALE + 1e-4f)
+        assertTrue(QUEUE_REPLACE_GATHER_MS > 0)
+        assertTrue(QUEUE_REPLACE_SPREAD_MS > 0)
+    }
+}

@@ -10,8 +10,9 @@ class VersionCodeResolverTest {
     @Test
     fun `正式版tag无后缀subCode为99`() {
         assertEquals(1020399, VersionCodeResolver.resolve("v1.2.3"))
-        // 仓库 3.5.1 tag 不带 v 前缀同样能推导出版本号
+        // 仓库 3.5.1/3.5.2 tag 不带 v 前缀同样能推导出版本号
         assertEquals(3050199, VersionCodeResolver.resolve("3.5.1"))
+        assertEquals(3050299, VersionCodeResolver.resolve("3.5.2"))
     }
 
     @Test

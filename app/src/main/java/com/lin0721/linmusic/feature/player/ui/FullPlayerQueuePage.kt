@@ -848,6 +848,8 @@ internal fun FullPlayerQueuePage(
                                         }
                                     },
                                     centerReflectionVisible = centerReflectionVisible,
+                                    // 仅唱片架可见时启用队列整体替换动效，沉浸/退场保持即时刷新
+                                    animateQueueReplace = visible && !lyricsMode,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
