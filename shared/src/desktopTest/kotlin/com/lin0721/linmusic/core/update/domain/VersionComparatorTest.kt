@@ -28,6 +28,15 @@ class VersionComparatorTest {
                 currentVersionCode = 3040000
             )
         )
+        // 3.5.0 安装包应识别 tag 3.5.1 的 Release 为可更新版本
+        assertTrue(
+            VersionComparator.isNewer(
+                candidateVersionName = "3.5.1",
+                candidateVersionCode = 3050199,
+                currentVersionName = "3.5.0",
+                currentVersionCode = 3050000
+            )
+        )
         assertFalse(
             VersionComparator.isNewer(
                 candidateVersionName = "v3.3.9",

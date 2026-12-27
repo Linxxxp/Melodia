@@ -1206,6 +1206,11 @@ internal fun chooseFullImmersiveLyricLayout(
 internal fun immersiveLyricBlockHeight(coverSize: Dp): Dp =
     coverSize * ImmersiveLyricBlockHeightRatio
 
+// 竖屏全屏沉浸专属：歌词块高度在通用 2/3 基础上再收一档到 1/2，
+// 固定字号随之降低一档；侧边/横屏/车机仍走上面的通用比例，不受影响
+internal fun portraitFullscreenImmersiveLyricBlockHeight(coverSize: Dp): Dp =
+    coverSize * PortraitFullscreenLyricBlockHeightRatio
+
 internal fun immersiveLyricMainFontSp(
     blockHeight: Dp,
     fontScale: Float = 1f
@@ -1502,6 +1507,8 @@ private const val LineGapRatio = 0.42f
 // 沉浸歌词块高度固定为封面高度的 2/3，再由「当前句 + 行距 + 下一句」的总高度反推当前句字号；
 // 当前句字号 = 下一句字号 × 1.8，与 Stage 内 main/next 样式 lineHeight 1.32 保持同一套比例
 internal const val ImmersiveLyricBlockHeightRatio = 2f / 3f
+// 竖屏全屏沉浸歌词块高度比例：在 2/3 基础上再收一档到 1/2
+internal const val PortraitFullscreenLyricBlockHeightRatio = 0.5f
 internal const val ImmersiveLyricNextFontRatio = 1.8f
 private const val LyricLineHeightRatio = 1.32f
 private const val ImmersiveLyricFontUnitRatio =

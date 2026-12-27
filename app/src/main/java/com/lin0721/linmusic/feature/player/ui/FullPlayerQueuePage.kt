@@ -523,21 +523,32 @@ internal fun FullPlayerQueuePage(
                         }
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
                         // 全屏沉浸歌词盒仍占满内容高（垂直居中于封面中心，即满屏中轴）；
-                        // 字号推导仍使用「歌词块高度 = 封面高度 2/3」的固定口径
-                        val fullLyricsHeight = if (isPortrait) dockLyricsHeight else maxH
+                        // 竖屏全屏沿用停靠竖排但封面整体下移，歌词盒随封面一起下移；
+                        // 字号推导：竖屏全屏用专属 1/2 比例，横屏/车机仍用通用 2/3
+                        val fullCoverTop = queueFullscreenCoverTop(
+                            isPortrait = isPortrait,
+                            maxHeight = maxH,
+                            fullCoverSize = fullCoverSize,
+                            dockCoverTop = dockCoverTop
+                        )
                         val fullLyricsTop = if (isPortrait) {
-                            dockLyricsTop
+                            dockLyricsTop + PortraitFullscreenImmersiveCoverShift
                         } else {
                             alignedLyricsBoxTop(
-                                coverTargetTop = (maxH - fullCoverSize) / 2,
+                                coverTargetTop = fullCoverTop,
                                 coverSize = fullCoverSize,
-                                lyricsBoxHeight = fullLyricsHeight
+                                lyricsBoxHeight = maxH
                             )
+                        }
+                        val fullLyricsHeight = if (isPortrait) {
+                            (maxH - fullLyricsTop - QueueBottomBarReserve).coerceAtLeast(80.dp)
+                        } else {
+                            maxH
                         }
                         // 统一元素位置插值：封面、歌词、控制栏全部读取同一份 dockT 与连续宽度度量，
                         // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为旧版「封面在上、歌词在下」布局
                         val geometryCoverSize = lerpDp(dockCoverSize, fullCoverSize, dockT)
-                        val geometryCoverTop = lerpDp(dockCoverTop, if (isPortrait) dockCoverTop else (maxH - fullCoverSize) / 2, dockT)
+                        val geometryCoverTop = lerpDp(dockCoverTop, fullCoverTop, dockT)
                         val geometryLyricsHeight = lerpDp(dockLyricsHeight, fullLyricsHeight, dockT)
                         val geometryLyricsTop = lerpDp(dockLyricsTop, fullLyricsTop, dockT)
                         val geometry: QueueLayerGeometry = QueueLayerGeometry(
@@ -641,11 +652,15 @@ internal fun FullPlayerQueuePage(
                         val sideNextFontSp = resolveSidePreviewLyricFontSize(sideMainFontSp, sideNextOwnFontSp)
                         val fullContentWidth = (fullLyricsWidthRel - horizontalPadding * 2)
                             .coerceAtLeast(1.dp)
-                        // 全屏沉浸固定字号：高度上限来自封面高 × 2/3，且不得低于可用宽度 ÷ 11；
-                        // 只在封面尺寸/可用宽度/分辨率/横竖屏变化时重算
+                        // 全屏沉浸固定字号：高度上限来自封面高（竖屏全屏为 1/2，横屏/车机为 2/3），
+                        // 且不得低于可用宽度 ÷ 11；只在封面尺寸/可用宽度/分辨率/横竖屏变化时重算
                         val fullFixedMainFontSp = remember(fullCoverSize, fullContentWidth, density, isPortrait) {
                             immersiveLyricFixedFontSp(
-                                blockHeight = immersiveLyricBlockHeight(fullCoverSize),
+                                blockHeight = if (isPortrait) {
+                                    portraitFullscreenImmersiveLyricBlockHeight(fullCoverSize)
+                                } else {
+                                    immersiveLyricBlockHeight(fullCoverSize)
+                                },
                                 contentWidth = fullContentWidth,
                                 fontScale = density.fontScale
                             )
@@ -664,6 +679,7 @@ internal fun FullPlayerQueuePage(
                         val fullMainLayout = remember(
                             currentFullText,
                             fullFixedMainFontSp,
+                            fullFixedMinFontSp,
                             fullContentWidthPx,
                             lyricsFont,
                             lyricMeasurer
@@ -1249,6 +1265,21 @@ internal fun queueLayoutLeft(
     layoutWidth: androidx.compose.ui.unit.Dp
 ): androidx.compose.ui.unit.Dp =
     if (isPortrait) ((maxWidth - layoutWidth) / 2).coerceAtLeast(0.dp) else 0.dp
+
+// 竖屏全屏沉浸：封面相对停靠竖排几何整体下移 32dp，给顶部留出更多呼吸空间；
+// 横屏仍按内容区垂直居中，侧边稳定态 dockT=0 仍退化为原停靠位置，不受影响
+internal val PortraitFullscreenImmersiveCoverShift = 32.dp
+
+internal fun queueFullscreenCoverTop(
+    isPortrait: Boolean,
+    maxHeight: Dp,
+    fullCoverSize: Dp,
+    dockCoverTop: Dp
+): Dp = if (isPortrait) {
+    dockCoverTop + PortraitFullscreenImmersiveCoverShift
+} else {
+    (maxHeight - fullCoverSize) / 2
+}
 
 // 共享封面倒影进度：只有封面临近落位（presence >= 0.85）才出现；
 // 进入沉浸歌词（morph -> 1）时归零，全屏和侧边都不显示倒影

@@ -187,6 +187,25 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
+    fun `portrait fullscreen lyric block is half cover and font shrinks one more notch`() {
+        val cover = 260.dp
+        val genericBlock = immersiveLyricBlockHeight(cover)
+        val portraitBlock = portraitFullscreenImmersiveLyricBlockHeight(cover)
+        assertEquals(0.5f, PortraitFullscreenLyricBlockHeightRatio, 0.0001f)
+        assertEquals(cover.value * 0.5f, portraitBlock.value, 0.01f)
+        assertTrue(portraitBlock < genericBlock)
+        val genericFont = immersiveLyricMainFontSp(genericBlock)
+        val portraitFont = immersiveLyricMainFontSp(portraitBlock)
+        assertEquals(genericFont * 0.75f, portraitFont, 0.01f)
+        // 宽度下限与最小字号仍生效
+        assertEquals(
+            maxOf(portraitFont, immersiveLyricWidthFloorSp(348.dp), ImmersiveLyricMinFontSp),
+            immersiveLyricFixedFontSp(portraitBlock, 348.dp),
+            0.001f
+        )
+    }
+
+    @Test
     fun `long line shrink never goes below width floor`() {
         val fixed = 54f
         val floor = 42f

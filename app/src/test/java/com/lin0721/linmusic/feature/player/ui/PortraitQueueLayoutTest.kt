@@ -72,6 +72,22 @@ class PortraitQueueLayoutTest {
     }
 
     @Test
+    fun `portrait fullscreen immersive cover shifts down while landscape stays centered`() {
+        val dockTop = 72.dp
+        val maxHeight = 800.dp
+        val cover = 260.dp
+        assertEquals(32.dp, PortraitFullscreenImmersiveCoverShift)
+        assertEquals(
+            dockTop + PortraitFullscreenImmersiveCoverShift,
+            queueFullscreenCoverTop(true, maxHeight, cover, dockTop)
+        )
+        assertEquals(
+            (maxHeight - cover) / 2,
+            queueFullscreenCoverTop(false, maxHeight, cover, dockTop)
+        )
+    }
+
+    @Test
     fun `portrait layout width never exceeds available width`() {
         val cases = listOf(
             300.dp to 380.dp,

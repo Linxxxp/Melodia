@@ -606,16 +606,26 @@ private fun FullPlayerScreenContent(
         onToggleSidebarFullscreen?.invoke()
     }
 
+    // 侧边停靠层的唱片架/沉浸态无条件钉住：系统返回/侧滑什么都不做，形态保持不变，
+    // 只有手动下滑才收起；放在弹窗/选项面板处理器之前，保证浮层返回优先级不变
+    BackHandler(
+        enabled = sideDockedLayer && isPlayerVisible && (showQueuePage || isLyricsFullScreen)
+    ) {
+        // 消费返回事件，不改任何形态状态
+    }
+
     BackHandler(enabled = showQueueSheet) {
         showQueueSheet = false
     }
 
-    BackHandler(enabled = showQueuePage && !isLyricsFullScreen && !isFullscreenPanel) {
+    BackHandler(
+        enabled = showQueuePage && !isLyricsFullScreen && !isFullscreenPanel && !sideDockedLayer
+    ) {
         updateQueuePage(false)
     }
 
     MelodiaDismissBackHandler(
-        enabled = isLyricsFullScreen && !isFullscreenPanel,
+        enabled = isLyricsFullScreen && !isFullscreenPanel && !sideDockedLayer,
         state = lyricsBackDismissState
     ) {
         closeLyricsFullScreen()
