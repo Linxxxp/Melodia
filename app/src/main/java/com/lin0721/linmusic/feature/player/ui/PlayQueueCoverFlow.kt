@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.CoverSizeEdge
+import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
@@ -157,10 +158,13 @@ private const val COVER_FLOW_PAUSED_SCALE = 0.97f
 private const val COVER_FLOW_PLAYBACK_SCALE_MS = 220
 
 // 队列整体替换（如顺序↔随机）分阶段动效：回中 → 后方旧唱片向当前唱片背后收拢 → 切换新列表 → 新唱片散开
-internal const val QUEUE_REPLACE_GATHER_MS = 300
-internal const val QUEUE_REPLACE_SPREAD_MS = 440
+// 节奏收紧：整体时长与后方错峰延迟都压短，起势更即时
+internal const val QUEUE_REPLACE_GATHER_MS = 180
+internal const val QUEUE_REPLACE_SPREAD_MS = 280
 // 越靠后的唱片起势略晚，形成由近及远的汇聚/散开层次；首尾进度仍严格落在 0/1
-internal const val QUEUE_REPLACE_MAX_STAGGER = 0.18f
+internal const val QUEUE_REPLACE_MAX_STAGGER = 0.06f
+// 起势前回中当前播放唱片用的弹簧：比常规落位更硬，缩短回中等待
+internal const val QUEUE_REPLACE_RECENTER_STIFFNESS = 260f
 // 收拢终点缩放：小于居中卡（1.10），完全藏到当前播放唱片背后
 internal const val QUEUE_REPLACE_CONVERGE_SCALE = 0.78f
 private val QueueReplaceGatherEasing = CubicBezierEasing(0.25f, 0.8f, 0.3f, 1f)
@@ -236,6 +240,8 @@ internal fun PlayQueueCoverFlow(
     currentIndex: Int,
     isPlaying: Boolean,
     onPlayAtIndex: (Int) -> Unit,
+    // 播放顺序模式：模式切换（如心动→随机）本身即代表整队重排，即使随机结果碰巧像单次拖动也触发替换动效
+    playMode: PlayMode = PlayMode.LIST_LOOP,
     // 外部（唱片架页）空白处双击时递增，用于把正在播放的那张滑回居中
     recenterRequest: Int = 0,
     // 整页任意触摸都会投递一次，用来重置静置计时
@@ -276,6 +282,8 @@ internal fun PlayQueueCoverFlow(
     // 上一次观测到的队列实例与当前下标：用来区分「真正的切歌」和「切随机/列表导致的队列重排」
     var observedQueue by remember { mutableStateOf(queue) }
     var observedIndex by remember { mutableIntStateOf(currentIndex) }
+    // 上一次观测到的播放模式：模式切换（心动→随机等）本身即整队重排信号
+    var observedPlayMode by remember { mutableStateOf(playMode) }
     DisposableEffect(Unit) {
         onDispose { replaceJob?.cancel() }
     }
@@ -387,7 +395,11 @@ internal fun PlayQueueCoverFlow(
             }
 
             // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
-            suspend fun animatePageTo(target: Float, velocityPxPerSec: Float) {
+            suspend fun animatePageTo(
+                target: Float,
+                velocityPxPerSec: Float,
+                stiffness: Float = COVER_FLOW_SETTLE_STIFFNESS
+            ) {
                 if (!motion.enabled || abs(target - page) < 0.001f) {
                     page = target
                     return
@@ -401,7 +413,7 @@ internal fun PlayQueueCoverFlow(
                     animationSpec = motion.spec(
                         spring(
                             dampingRatio = COVER_FLOW_SETTLE_DAMPING,
-                            stiffness = COVER_FLOW_SETTLE_STIFFNESS,
+                            stiffness = stiffness,
                             visibilityThreshold = 0.001f
                         )
                     )
@@ -487,10 +499,12 @@ internal fun PlayQueueCoverFlow(
 
             // 队列整体替换（切随机/列表、反转、整表替换等）：先回中当前播放项，再让旧唱片收拢到当前唱片背后，
             // 收拢到位后切换成新列表，新唱片从当前唱片背后散开；普通切歌/拖动/增量增删仍走原即时逻辑
-            LaunchedEffect(queue, currentIndex, animateQueueReplace) {
+            LaunchedEffect(queue, currentIndex, animateQueueReplace, playMode) {
                 val newQueue = queue
                 val newIndex = currentIndex
-                val sameObserved = newQueue === observedQueue && newIndex == observedIndex
+                val modeChanged = playMode != observedPlayMode
+                observedPlayMode = playMode
+                val sameObserved = newQueue === observedQueue && newIndex == observedIndex && !modeChanged
                 if (!animateQueueReplace && replaceActive) {
                     replaceJob?.cancel()
                     replaceJob = null
@@ -546,7 +560,7 @@ internal fun PlayQueueCoverFlow(
                 val newSongId = newQueue.getOrNull(newIndex)?.songId
 
                 if (queueChanged && animateQueueReplace && oldQueue.isNotEmpty() &&
-                    isWholesaleQueueChange(oldQueue, newQueue)
+                    isWholesaleQueueChange(oldQueue, newQueue, modeChanged)
                 ) {
                     settleJob?.cancel()
                     replaceJob?.cancel()
@@ -559,7 +573,11 @@ internal fun PlayQueueCoverFlow(
                                 ((page - oldIndex) / oldSize).roundToInt() * oldSize
                             if (abs(oldCurrentSlot - page) > 0.01f) {
                                 browsing = true
-                                animatePageTo(oldCurrentSlot.toFloat(), 0f)
+                                animatePageTo(
+                                    target = oldCurrentSlot.toFloat(),
+                                    velocityPxPerSec = 0f,
+                                    stiffness = QUEUE_REPLACE_RECENTER_STIFFNESS
+                                )
                                 browsing = false
                             }
                             // 2. 后方原有唱片向当前播放唱片背后汇聚收拢
@@ -835,14 +853,20 @@ internal fun PlayQueueCoverFlow(
 // 环形排布取模：负数也能落回 [0, size)
 private fun modulo(value: Int, size: Int): Int = ((value % size) + size) % size
 
-// 队列整体替换判定：同曲重排（切随机/列表、反转）或整表换成另一批曲目返回 true；
-// 增量追加/插播/移除/上滑清理与单曲拖动排序保持原即时逻辑，不触发分阶段动效
-internal fun isWholesaleQueueChange(old: List<QueueItem>, new: List<QueueItem>): Boolean {
+// 队列整体替换判定：整表替换或整体重排（心动↔随机、切列表、反转）返回 true；
+// 普通切歌（下标变化）、单曲拖动排序、增量追加/插播/移除/上滑清理保持原即时逻辑，不触发分阶段动效。
+// modeChanged：播放顺序模式切换（如心动→随机）本身即整队重排信号，即使小队列随机结果碰巧等同于单次拖动也触发
+internal fun isWholesaleQueueChange(
+    old: List<QueueItem>,
+    new: List<QueueItem>,
+    modeChanged: Boolean = false
+): Boolean {
     if (old.isEmpty() || new.isEmpty()) return false
     if (old === new) return false
     val oldKeys = queueOccurrenceKeys(old)
     val newKeys = queueOccurrenceKeys(new)
     if (oldKeys == newKeys) return false
+    if (modeChanged) return true
     if (oldKeys.size == newKeys.size && oldKeys.toSet() == newKeys.toSet()) {
         return !isSingleMove(oldKeys, newKeys)
     }

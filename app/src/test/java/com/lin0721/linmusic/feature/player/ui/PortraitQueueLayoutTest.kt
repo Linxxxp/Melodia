@@ -88,6 +88,18 @@ class PortraitQueueLayoutTest {
     }
 
     @Test
+    fun `side docked immersive cover shifts down without touching portrait fullscreen base`() {
+        // 侧边沉浸封面在停靠基准上再下移一点
+        assertEquals(16.dp, SideDockedImmersiveCoverShift)
+        val dockTop = 72.dp
+        // 竖屏全屏仍以原停靠基准 + 32dp 计算，不叠加侧边沉浸位移
+        assertEquals(
+            dockTop + PortraitFullscreenImmersiveCoverShift,
+            queueFullscreenCoverTop(true, 800.dp, 260.dp, dockTop)
+        )
+    }
+
+    @Test
     fun `portrait layout width never exceeds available width`() {
         val cases = listOf(
             300.dp to 380.dp,

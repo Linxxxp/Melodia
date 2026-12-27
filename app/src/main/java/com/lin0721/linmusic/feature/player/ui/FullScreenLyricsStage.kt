@@ -114,6 +114,8 @@ internal fun FullScreenLyricsStage(
     horizontalPadding: Dp = 24.dp,
     // 传入面板实际宽度后按宽度自适应字号：常见 7 字左右的当前句约铺满面板宽度的 2/3
     panelWidth: Dp? = null,
+    // 窗口尺寸变化信号（如分屏/窗口拉伸，即使 DPI 不变）：变化时强制重算字号与横滚排版
+    layoutKey: Any? = null,
     // 唱片架迷你歌词 ↔ 纯歌词大字共享同一元素时，下一句透明度随 morph 连续过渡
     nextLineAlphaMorphProvider: (() -> Float)? = null,
     // 唱片架迷你歌词：同一个 Stage 缩放绘制时置 1，整句单次绘制（无逐字流光/逐词强调/辉光/上浮），
@@ -174,7 +176,8 @@ internal fun FullScreenLyricsStage(
             fontScale = fontScale,
             maxLines = 1,
             charsPerLine = 0,
-            fixedMainFontSp = fixedMainFontSp
+            fixedMainFontSp = fixedMainFontSp,
+            layoutKey = layoutKey
         )
         val layoutWidthPx = layoutMetrics.wrapWidthPx
         val mainFontSize = layoutMetrics.fontSizeSp
@@ -507,6 +510,7 @@ internal fun FullScreenLyricsStage(
                                 positionProvider = { positionState.value() },
                                 inkAlpha = { inkAlphaAnim.value },
                                 layoutWidthPx = layoutWidthPx,
+                                layoutKey = layoutKey,
                                 maxLines = 1,
                                 maxCharsPerLine = 0,
                                 plainProvider = plainLineProvider,
@@ -674,6 +678,7 @@ private fun SweepLyricLine(
     positionProvider: () -> Long,
     inkAlpha: () -> Float,
     layoutWidthPx: Float,
+    layoutKey: Any? = null,
     maxLines: Int,
     maxCharsPerLine: Int,
     plainProvider: (() -> Float)?,
@@ -689,6 +694,7 @@ private fun SweepLyricLine(
         style,
         measurer,
         layoutWidthPx,
+        layoutKey,
         maxLines
     ) {
         buildLyricDrawModel(
@@ -1374,7 +1380,8 @@ private fun rememberLyricLayoutMetrics(
     fontScale: Float,
     maxLines: Int,
     charsPerLine: Int,
-    fixedMainFontSp: Float? = null
+    fixedMainFontSp: Float? = null,
+    layoutKey: Any? = null
 ): LyricLayoutMetrics = remember(
     visibleWidth,
     visibleHeight,
@@ -1386,7 +1393,8 @@ private fun rememberLyricLayoutMetrics(
     fontScale,
     maxLines,
     charsPerLine,
-    fixedMainFontSp
+    fixedMainFontSp,
+    layoutKey
 ) {
     computeLyricLayoutMetrics(
         text = text,

@@ -31,13 +31,39 @@ class QueueReplaceAnimationTest {
 
         // 单次拖动排序不触发
         assertFalse(isWholesaleQueueChange(original, queue(1, 3, 4, 2)))
-        // 追加 / 插播 / 移除 不触发
+        // 追加 / 插播 / 播放下一首插入 / 移除 不触发
         assertFalse(isWholesaleQueueChange(queue(1, 2), queue(1, 2, 3)))
         assertFalse(isWholesaleQueueChange(queue(1, 2, 3), queue(1, 9, 2, 3)))
+        assertFalse(isWholesaleQueueChange(queue(1, 2, 3), queue(1, 9, 10, 2, 3)))
         assertFalse(isWholesaleQueueChange(queue(1, 2, 3), queue(1, 3)))
         // 空队列 / 相同引用不触发
         assertFalse(isWholesaleQueueChange(emptyList(), queue(1, 2)))
         assertFalse(isWholesaleQueueChange(original, original))
+    }
+
+    @Test
+    fun `heart to shuffle triggers even when random order looks like a single move`() {
+        // 小队列从心动切随机：随机结果可能碰巧等同于单次拖动（如 1,3,2），
+        // 但播放模式切换本身是整队重排，必须触发
+        val heart = queue(1, 2, 3)
+        val shuffledLooksSingleMove = queue(1, 3, 2)
+        assertFalse(isWholesaleQueueChange(heart, shuffledLooksSingleMove))
+        assertTrue(isWholesaleQueueChange(heart, shuffledLooksSingleMove, modeChanged = true))
+        // 心动整表换成另一批曲目同样触发（无论模式是否变化）
+        assertTrue(isWholesaleQueueChange(queue(1, 2, 3), queue(1, 4, 5)))
+        // 模式切换但队列完全没变（如仅切单曲循环）仍不触发
+        val same = queue(1, 2, 3, 4)
+        assertFalse(isWholesaleQueueChange(same, queue(1, 2, 3, 4), modeChanged = true))
+        // 普通切歌只有下标变化：队列内容一致时不触发
+        assertFalse(isWholesaleQueueChange(same, queue(1, 2, 3, 4)))
+    }
+
+    @Test
+    fun `replace animation timing is tightened`() {
+        assertTrue(QUEUE_REPLACE_GATHER_MS in 120..220)
+        assertTrue(QUEUE_REPLACE_SPREAD_MS in 220..320)
+        assertTrue(QUEUE_REPLACE_MAX_STAGGER in 0.03f..0.10f)
+        assertTrue(QUEUE_REPLACE_RECENTER_STIFFNESS > 140f)
     }
 
     @Test
