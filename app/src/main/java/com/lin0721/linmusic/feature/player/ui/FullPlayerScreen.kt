@@ -411,6 +411,7 @@ private fun FullPlayerScreenContent(
     val showImmersiveLyrics = layerState.immersiveLyricsMode
     val showQueuePage = layerState.queuePageOpen
     val isLyricsFullScreen = layerState.lyricsFullScreen
+    val isFullscreenPanel = onToggleSidebarFullscreen != null && isSidebarFullscreen
     val sideDockedLayer = onToggleSidebarFullscreen != null && !isSidebarFullscreen
     val updateQueuePage: (Boolean) -> Unit = { open ->
         updateLayerState { current ->
@@ -599,16 +600,22 @@ private fun FullPlayerScreenContent(
     val commentsBackDismissState = rememberBackDismissState()
     val commentFloorBackDismissState = rememberBackDismissState()
 
+    // 全屏层的普通/唱片架/沉浸态：系统返回一律先退回侧边停靠态，保留当前形态直接回侧边，
+    // 不先逐级收起到全屏普通页；走与全屏切换按钮同一条进度动画，观感不变
+    BackHandler(enabled = isFullscreenPanel) {
+        onToggleSidebarFullscreen?.invoke()
+    }
+
     BackHandler(enabled = showQueueSheet) {
         showQueueSheet = false
     }
 
-    BackHandler(enabled = showQueuePage && !isLyricsFullScreen) {
+    BackHandler(enabled = showQueuePage && !isLyricsFullScreen && !isFullscreenPanel) {
         updateQueuePage(false)
     }
 
     MelodiaDismissBackHandler(
-        enabled = isLyricsFullScreen,
+        enabled = isLyricsFullScreen && !isFullscreenPanel,
         state = lyricsBackDismissState
     ) {
         closeLyricsFullScreen()

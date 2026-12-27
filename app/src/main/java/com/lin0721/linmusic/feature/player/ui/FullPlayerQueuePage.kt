@@ -523,7 +523,7 @@ internal fun FullPlayerQueuePage(
                         }
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
                         // 全屏沉浸歌词盒仍占满内容高（垂直居中于封面中心，即满屏中轴）；
-                        // 字号推导仍使用「歌词块高度 = 封面高度 3/4」的固定口径
+                        // 字号推导仍使用「歌词块高度 = 封面高度 2/3」的固定口径
                         val fullLyricsHeight = if (isPortrait) dockLyricsHeight else maxH
                         val fullLyricsTop = if (isPortrait) {
                             dockLyricsTop
@@ -589,7 +589,7 @@ internal fun FullPlayerQueuePage(
                             )?.text?.ifBlank { "♪" }
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         // 侧边停靠沉浸回归旧版布局：歌词在封面下方、占用剩余高度，字号按旧版文本宽度自适应；
-                        // 全屏沉浸保持按封面高度 3/4 推出的固定字号，并能与侧边态连续插值过渡
+                        // 全屏沉浸保持按封面高度 2/3 推出的固定字号（不低于可用宽度 ÷ 11），并能与侧边态连续插值过渡
                         val sideMainFontSp = remember(
                             currentFullText,
                             dockLyricsWidth,
@@ -641,7 +641,7 @@ internal fun FullPlayerQueuePage(
                         val sideNextFontSp = resolveSidePreviewLyricFontSize(sideMainFontSp, sideNextOwnFontSp)
                         val fullContentWidth = (fullLyricsWidthRel - horizontalPadding * 2)
                             .coerceAtLeast(1.dp)
-                        // 全屏沉浸固定字号：歌词块高 = 封面高 × 3/4，宽屏再按可用宽度收一档；
+                        // 全屏沉浸固定字号：高度上限来自封面高 × 2/3，且不得低于可用宽度 ÷ 11；
                         // 只在封面尺寸/可用宽度/分辨率/横竖屏变化时重算
                         val fullFixedMainFontSp = remember(fullCoverSize, fullContentWidth, density, isPortrait) {
                             immersiveLyricFixedFontSp(
@@ -650,11 +650,17 @@ internal fun FullPlayerQueuePage(
                                 fontScale = density.fontScale
                             )
                         }
+                        val fullFixedMinFontSp = remember(fullContentWidth, density, isPortrait) {
+                            maxOf(
+                                ImmersiveLyricMinFontSp,
+                                immersiveLyricWidthFloorSp(fullContentWidth, density.fontScale)
+                            )
+                        }
 
                         val fullContentWidthPx = remember(fullContentWidth, density) {
                             with(density) { fullContentWidth.toPx() }
                         }
-                        // 全屏超长句：固定字号单行放不下先缩 3 个字号再试，仍放不下保持单行横向缓滚
+                        // 全屏超长句：固定字号单行放不下先缩 3 个字号再试（不低于宽度下限），仍放不下保持单行横向缓滚
                         val fullMainLayout = remember(
                             currentFullText,
                             fullFixedMainFontSp,
@@ -664,6 +670,7 @@ internal fun FullPlayerQueuePage(
                         ) {
                             chooseFullImmersiveLyricLayout(
                                 fixedFontSp = fullFixedMainFontSp,
+                                minFontSp = fullFixedMinFontSp,
                                 singleLineFitsAt = { fontSizeSp ->
                                     val layout = lyricMeasurer.measure(
                                         text = currentFullText.ifBlank { "♪" },

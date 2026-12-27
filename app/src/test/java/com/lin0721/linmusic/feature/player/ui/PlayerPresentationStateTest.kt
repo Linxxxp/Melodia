@@ -175,6 +175,28 @@ class PlayerPresentationStateTest {
     }
 
     @Test
+    fun `fullscreen back returns to side docked keeping current form`() {
+        // 全屏普通 → 侧边普通
+        val sideNormal = PlayerLayerState().withContentLevelOf(PlayerLayerState())
+        assertFalse(sideNormal.queuePageOpen)
+        assertFalse(sideNormal.lyricsFullScreen)
+
+        // 全屏唱片架 → 侧边唱片架，不先掉回普通页
+        val sideShelf = PlayerLayerState().withContentLevelOf(PlayerLayerState().enterShelf())
+        assertTrue(sideShelf.queuePageOpen)
+        assertEquals(PlayerQueueMode.SHELF, sideShelf.queueMode)
+        assertEquals("shelf", sideShelf.persistedMode)
+
+        // 全屏沉浸 → 侧边沉浸，不先退回唱片架/普通页
+        val sideImmersive = PlayerLayerState().withContentLevelOf(
+            PlayerLayerState().enterShelf().enterImmersive()
+        )
+        assertTrue(sideImmersive.immersiveLyricsMode)
+        assertTrue(sideImmersive.lyricsFullScreen)
+        assertEquals("immersive", sideImmersive.persistedMode)
+    }
+
+    @Test
     fun `side immersive keeps docked container width while fullscreen immersive is edge to edge`() {
         val sideImmersive = PlayerLayerState().enterShelf().enterImmersive()
         assertFalse(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = false, sideImmersive))

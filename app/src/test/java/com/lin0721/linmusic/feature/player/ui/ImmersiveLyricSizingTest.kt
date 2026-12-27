@@ -5,14 +5,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 沉浸歌词字号固定按高度推算：歌词块高度 = 封面高度 3/4，当前句字号 = 下一句字号 × 1.8，
-// 不再逐句按文本宽度自适应；超宽句仍沿用单行横向缓滚
+// 沉浸歌词字号固定：高度上限来自歌词块（封面高度 2/3），当前句字号 = 下一句字号 × 1.8；
+// 宽度下限 = 可用宽度 ÷ 11（单行最多约 11 个当前字号宽汉字），不再逐句按文本宽度自适应；
+// 超宽句仍沿用单行横向缓滚
 class ImmersiveLyricSizingTest {
 
     @Test
-    fun `lyric block height is three quarters of cover height`() {
-        assertEquals(150.dp, immersiveLyricBlockHeight(200.dp))
-        assertEquals(105.dp, immersiveLyricBlockHeight(140.dp))
+    fun `lyric block height is two thirds of cover height`() {
+        assertEquals(200.dp.value * 2f / 3f, immersiveLyricBlockHeight(200.dp).value, 0.01f)
+        assertEquals(140.dp.value * 2f / 3f, immersiveLyricBlockHeight(140.dp).value, 0.01f)
+        assertEquals(2f / 3f, ImmersiveLyricBlockHeightRatio, 0.0001f)
     }
 
     @Test
@@ -151,12 +153,12 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
-    fun `width constraint keeps phone portrait and car sizes unchanged`() {
+    fun `width floor keeps phone portrait and car sizes at height derived font`() {
         val blockHeight = 195.dp
         val heightSp = immersiveLyricMainFontSp(blockHeight)
-        // 手机竖屏可用宽约 348dp（块高 1.78 倍）：不触发宽度约束，维持高度推算字号
+        // 手机竖屏可用宽约 348dp：宽度下限低于高度字号，维持高度上限
         assertEquals(heightSp, immersiveLyricFixedFontSp(blockHeight, 348.dp), 0.001f)
-        // 车机横屏 16:9：宽度约束算出的字号仍大于高度字号，不缩小
+        // 车机横屏 16:9：宽度下限仍低于高度字号，维持高度上限
         val carBlockHeight = 218.9.dp
         val carWidth = 876.dp
         assertEquals(
@@ -167,23 +169,35 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
-    fun `tablet wide layout shrinks fixed font by available width and shows more chars`() {
+    fun `wide layout never shrinks font below available width over eleven`() {
         val blockHeight = 195.dp
         val heightSp = immersiveLyricMainFontSp(blockHeight)
-        val portraitWidth = 464.dp
-        val portraitSp = immersiveLyricFixedFontSp(blockHeight, portraitWidth)
-        assertEquals(portraitWidth.value / ImmersiveLyricMaxCharsPerLine, portraitSp, 0.01f)
-        assertTrue(portraitSp < heightSp)
-        assertTrue(portraitWidth.value / portraitSp > portraitWidth.value / heightSp)
-        // 横屏平板同样按可用宽度收紧，且仍是固定字号（与文本无关）
-        val landscapeBlock = 240.dp
-        val landscapeWidth = 848.dp
-        val landscapeSp = immersiveLyricFixedFontSp(landscapeBlock, landscapeWidth)
-        assertTrue(landscapeSp < immersiveLyricMainFontSp(landscapeBlock))
-        assertEquals(landscapeSp, immersiveLyricFixedFontSp(landscapeBlock, landscapeWidth), 0.0001f)
-        // 系统字号缩放时仍按同一物理宽度约束
-        val scaled = immersiveLyricFixedFontSp(blockHeight, portraitWidth, fontScale = 1.5f)
-        assertEquals(portraitSp / 1.5f, scaled, 0.01f)
+        // 超宽可用宽：宽度下限高于高度上限，字号抬到 可用宽度 ÷ 11，单行最多约 11 字
+        val wideWidth = 1200.dp
+        val wideFloor = immersiveLyricWidthFloorSp(wideWidth)
+        val wideSp = immersiveLyricFixedFontSp(blockHeight, wideWidth)
+        assertTrue(wideFloor > heightSp)
+        assertEquals(wideFloor, wideSp, 0.001f)
+        assertEquals(ImmersiveLyricWidthFloorChars, wideWidth.value / wideSp, 0.0001f)
+        // 仍是固定字号，与歌词文本无关
+        assertEquals(wideSp, immersiveLyricFixedFontSp(blockHeight, wideWidth), 0.0001f)
+        // 系统字号缩放时按同一物理宽度换算下限
+        val scaled = immersiveLyricFixedFontSp(blockHeight, wideWidth, fontScale = 1.5f)
+        assertEquals(wideFloor / 1.5f, scaled, 0.01f)
+    }
+
+    @Test
+    fun `long line shrink never goes below width floor`() {
+        val fixed = 54f
+        val floor = 42f
+        // 缩 3 个字号后仍高于下限：使用缩小后字号
+        val shrunk = chooseFullImmersiveLyricLayout(fixed, minFontSp = floor, singleLineFitsAt = { false })
+        assertEquals(fixed - 3f, shrunk.fontSizeSp, 0.001f)
+        assertEquals(1, shrunk.maxLines)
+        // 固定字号已等于下限：不再继续缩小，保持下限并交由横向缓滚
+        val atFloor = chooseFullImmersiveLyricLayout(floor, minFontSp = floor, singleLineFitsAt = { false })
+        assertEquals(floor, atFloor.fontSizeSp, 0.001f)
+        assertEquals(1, atFloor.maxLines)
     }
 
     @Test

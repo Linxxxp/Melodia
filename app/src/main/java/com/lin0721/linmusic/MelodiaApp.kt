@@ -988,41 +988,8 @@ fun MelodiaApp() {
         }
     )
 
-    // 侧边 ↔ 全屏模式只能由用户显式点击全屏切换按钮改变；
-    // 返回/收起只在当前模式内逐级上收（沉浸→唱片架→普通页），不再写 isPanelFullscreen。
-    val riseBackSession = remember { object { var state = PanelBackSession.Undecided } }
-    // 侧栏未钉住时返回直接收起面板（含全屏态）；侧边栏等全局浮层先处理
-    MelodiaBackHandler(
-        enabled = isPanelVisible && !sidePlayerPinned && !sidebar.isOpen && !panelPresentation.queuePageOpen,
-        onProgress = { event ->
-            val canHandle = isPanelVisible && !sidePlayerPinned && !sidebar.isOpen
-            if (riseBackSession.state == PanelBackSession.Undecided) {
-                if (canHandle) {
-                    riseBackSession.state = PanelBackSession.Active
-                    riseBackProgress = event.progress
-                    riseBackPhase = PanelBackPhase.Seeking
-                } else {
-                    riseBackSession.state = PanelBackSession.Ignored
-                }
-            } else if (riseBackSession.state == PanelBackSession.Active && canHandle) {
-                riseBackProgress = event.progress
-            }
-        },
-        onCancel = {
-            val canHandle = isPanelVisible && !sidePlayerPinned && !sidebar.isOpen
-            val wasActive = riseBackSession.state == PanelBackSession.Active
-            riseBackSession.state = PanelBackSession.Undecided
-            if (wasActive && canHandle && riseBackPhase == PanelBackPhase.Seeking) {
-                riseBackPhase = PanelBackPhase.Canceling
-            }
-        },
-        onBack = {
-            riseBackSession.state = PanelBackSession.Undecided
-            riseBackPhase = PanelBackPhase.Idle
-            riseBackProgress = 0f
-            isPanelExpanded = false
-        }
-    )
+    // 侧边停靠态钉住：系统返回/侧滑返回不再收起侧边面板，只有用户手动下滑手势才收起；
+    // 全屏层的系统返回已由 FullPlayerScreen 统一退回侧边停靠态（保留当前形态）。
 
     // 面板停靠左侧时左边缘被面板占住，边缘拉出侧边栏会和面板内的拖动手势冲突
     val isEdgeSwipeBlocked = (usePanel && isPanelAtStart && isPanelShown) || coverPreviewState.current != null

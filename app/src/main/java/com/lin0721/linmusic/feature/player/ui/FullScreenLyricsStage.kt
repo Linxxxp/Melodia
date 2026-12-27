@@ -1183,22 +1183,25 @@ internal data class FullImmersiveLyricLayout(
     val maxLines: Int
 )
 
-// 全屏沉浸固定字号：默认单行使用固定字号；单行放不下时先缩小 3 个字号再试；
+// 全屏沉浸固定字号：默认单行使用固定字号；单行放不下时先缩小 3 个字号再试（不低于宽度下限）；
 // 缩小后仍放不下保持单行，由行内跟随播放进度的横向缓滚展示（不折行、不加省略号）
 internal fun chooseFullImmersiveLyricLayout(
     fixedFontSp: Float,
+    minFontSp: Float = ImmersiveLyricMinFontSp,
     singleLineFitsAt: (fontSizeSp: Float) -> Boolean
 ): FullImmersiveLyricLayout {
     if (singleLineFitsAt(fixedFontSp)) {
         return FullImmersiveLyricLayout(fixedFontSp, 1)
     }
+    val floor = maxOf(minFontSp, ImmersiveLyricMinFontSp)
     val shrunkFontSp = (fixedFontSp - ImmersiveLyricLongLineShrinkSp)
-        .coerceAtLeast(ImmersiveLyricMinFontSp)
+        .coerceAtLeast(floor)
     return FullImmersiveLyricLayout(shrunkFontSp, 1)
 }
 
-// 沉浸歌词字号不再逐句按文本宽度自适应：歌词块高度固定为封面高度的 3/4，
-// 再由当前句 + 行距 + 下一句的排版比例反推固定字号（当前句字号 = 下一句字号 × 1.8）。
+// 沉浸歌词字号不再逐句按文本宽度自适应：歌词块高度固定为封面高度的 2/3（当前句 + 行距 + 下一句），
+// 再由排版比例反推高度上限（当前句字号 = 下一句字号 × 1.8）。
+// 字号同时不得低于「可用宽度 ÷ 11」的宽度下限（单行最多约 11 个当前字号宽汉字），
 // 同一设备/分辨率/横竖屏/侧边或全屏形态下字号恒定，超宽句交由行内横向缓滚展示。
 internal fun immersiveLyricBlockHeight(coverSize: Dp): Dp =
     coverSize * ImmersiveLyricBlockHeightRatio
@@ -1212,9 +1215,17 @@ internal fun immersiveLyricMainFontSp(
         .coerceAtLeast(ImmersiveLyricMinFontSp)
 }
 
-// 沉浸固定字号同时受封面高度与可用宽度约束：高度推算保持手机/车机现有观感；
-// 仅在歌词区明显宽于歌词块（宽高比 >= 2，如平板）时再按可用宽度收一档，
-// 限制单行最多约 9.5 个当前字号字宽，让平板单行显示更多字；字号仍为固定值，不随歌词文本变化。
+// 宽度下限：字号不得小于「可用宽度 ÷ 11」，保证宽屏不会把字无限缩小、每行塞过多字
+internal fun immersiveLyricWidthFloorSp(
+    contentWidth: Dp,
+    fontScale: Float = 1f
+): Float {
+    val scale = fontScale.takeIf { it > 0f } ?: 1f
+    return contentWidth.value / (scale * ImmersiveLyricWidthFloorChars)
+}
+
+// 沉浸固定字号：上限来自高度（两句合计不超过封面高度 2/3），
+// 但不得低于宽度下限（可用宽度 ÷ 11）；字号仍为固定值，不随歌词文本变化。
 internal fun immersiveLyricFixedFontSp(
     blockHeight: Dp,
     contentWidth: Dp,
@@ -1222,12 +1233,8 @@ internal fun immersiveLyricFixedFontSp(
 ): Float {
     val heightFontSp = immersiveLyricMainFontSp(blockHeight, fontScale)
     if (blockHeight.value <= 0f || contentWidth.value <= 0f) return heightFontSp
-    if (contentWidth.value < blockHeight.value * ImmersiveLyricWidthConstraintMinAspect) {
-        return heightFontSp
-    }
-    val scale = fontScale.takeIf { it > 0f } ?: 1f
-    val widthFontSp = contentWidth.value / (scale * ImmersiveLyricMaxCharsPerLine)
-    return min(heightFontSp, widthFontSp).coerceAtLeast(ImmersiveLyricMinFontSp)
+    val widthFloorSp = immersiveLyricWidthFloorSp(contentWidth, fontScale)
+    return maxOf(heightFontSp, widthFloorSp, ImmersiveLyricMinFontSp)
 }
 
 internal fun immersiveLyricNextFontSp(mainFontSp: Float): Float =
@@ -1432,7 +1439,7 @@ internal fun computeLyricLayoutMetrics(
     val ignoredLegacyInputs = listOf(text, measurer, lyricsFont, fontSizeSetting, fontScale, maxLines, charsPerLine)
     val contentWidth = (visibleWidth - horizontalPadding * 2).coerceAtLeast(1.dp)
     val contentWidthPx = with(density) { contentWidth.toPx().coerceAtLeast(1f) }
-    // 唱片架迷你歌词/形态插值直接使用传入固定字号；沉浸态按自身盒高（= 封面高度 3/4）
+    // 唱片架迷你歌词/形态插值直接使用传入固定字号；沉浸态按自身盒高（= 封面高度 2/3）
     // 推出固定字号，不再随当前句/下一句文本宽度变化
     val fontSp = fixedMainFontSp ?: immersiveLyricMainFontSp(
         blockHeight = visibleHeight,
@@ -1484,19 +1491,17 @@ internal const val ImmersiveLyricLongLineShrinkSp = 3f
 
 // 全屏沉浸歌词最小字号
 internal const val ImmersiveLyricMinFontSp = 20f
-// 宽度约束生效阈值：可用宽度达到歌词块高度的 2 倍（手机竖屏约 1.8 倍，保持高度推算字号）
-internal const val ImmersiveLyricWidthConstraintMinAspect = 2f
-// 宽屏按可用宽度限制单行最多约 9.5 个当前字号字宽，平板单行显示更多字
-internal const val ImmersiveLyricMaxCharsPerLine = 9.5f
+// 宽度下限：字号不得小于「可用宽度 ÷ 11」，单行最多约 11 个当前字号宽汉字
+internal const val ImmersiveLyricWidthFloorChars = 11f
 internal const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L
 // 行间距与字号等比：16dp / 38sp ≈ 0.42，唱片架迷你歌词与沉浸大字共用同一公式，
 // 过渡中行距随插值字号按比例连续变化，不再有固定下限造成两端行距不一致
 private const val LineGapRatio = 0.42f
-// 沉浸歌词块高度固定为封面高度的 3/4，再由「当前句 + 行距 + 下一句」的总高度反推当前句字号；
+// 沉浸歌词块高度固定为封面高度的 2/3，再由「当前句 + 行距 + 下一句」的总高度反推当前句字号；
 // 当前句字号 = 下一句字号 × 1.8，与 Stage 内 main/next 样式 lineHeight 1.32 保持同一套比例
-internal const val ImmersiveLyricBlockHeightRatio = 0.75f
+internal const val ImmersiveLyricBlockHeightRatio = 2f / 3f
 internal const val ImmersiveLyricNextFontRatio = 1.8f
 private const val LyricLineHeightRatio = 1.32f
 private const val ImmersiveLyricFontUnitRatio =

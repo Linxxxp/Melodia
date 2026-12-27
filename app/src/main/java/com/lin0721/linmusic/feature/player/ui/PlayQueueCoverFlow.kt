@@ -99,8 +99,6 @@ private const val COVER_FLOW_STEP_GAP_RATIO = 0.28f
 // 可见窗口按 coverFlowAlpha >= 0.15 反推（手机稳定态约 5 张），拖动时多留一格低清
 internal const val COVER_FLOW_VISIBLE_ALPHA_THRESHOLD = 0.15f
 private const val COVER_FLOW_MAX_VISIBLE_RANGE = 12
-// 超过该槽位距离的跳转先落到目标邻格再走短弹簧，避免沿途逐槽请求
-internal const val COVER_FLOW_JUMP_THRESHOLD_SLOTS = 4.5f
 private const val COVER_FLOW_MAX_ROTATION_DEG = 62f
 private const val COVER_FLOW_CENTER_SCALE = 1.10f
 private const val COVER_FLOW_NEIGHBOR_SCALE = 0.82f
@@ -366,11 +364,6 @@ internal fun PlayQueueCoverFlow(
 
             fun settleTo(target: Float, velocityPxPerSec: Float) {
                 settleJob?.cancel()
-                val jumped = abs(target - page) > COVER_FLOW_JUMP_THRESHOLD_SLOTS
-                if (jumped) {
-                    // 远距离跳转先直接落到目标邻格，再只走一格短弹簧，不沿途逐槽加载
-                    page = coverFlowSettleStartPage(page, target)
-                }
                 if (!motion.enabled) {
                     page = target
                     browsing = false
@@ -381,13 +374,9 @@ internal fun PlayQueueCoverFlow(
                     browsing = false
                     return
                 }
-                // 松手速度直接作为弹簧初速：先快后慢收敛落位；远跳后改用 0 初速走短弹簧
-                val velocitySlots = if (jumped) {
-                    0f
-                } else {
-                    (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
-                        .coerceIn(-COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS, COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS)
-                }
+                // 松手速度直接作为弹簧初速：先快后慢收敛落位；静置回中同样走这条曲线（初速为 0）
+                val velocitySlots = (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
+                    .coerceIn(-COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS, COVER_FLOW_MAX_SETTLE_VELOCITY_SLOTS)
                 settleJob = scope.launch {
                     animate(
                         initialValue = page,
@@ -929,14 +918,6 @@ internal fun coverFlowVisibleRange(
     }
     return range.coerceAtLeast(1)
 }
-
-// 超过 4.5 槽位的跳转先落到目标邻格，再走一格短弹簧
-internal fun coverFlowSettleStartPage(page: Float, target: Float): Float =
-    if (abs(target - page) > COVER_FLOW_JUMP_THRESHOLD_SLOTS) {
-        target - if (target > page) 1f else -1f
-    } else {
-        page
-    }
 
 // 越远越淡；再按卡片中心到视口边缘的距离做一次二次淡出，避免卡片在屏幕边被硬切
 private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Float, edgeFadeEnd: Float): Float {
