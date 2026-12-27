@@ -1,12 +1,15 @@
 package com.lin0721.linmusic.core.update.data
 
+import com.lin0721.linmusic.core.update.domain.UpdateError
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,5 +70,101 @@ class UpdateRepositoryTest {
     @Test
     fun `响应异常时返回失败结果`() = withRepository("not json") { repo ->
         assertTrue(repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = true).isFailure)
+    }
+
+    @Test
+    fun `解析 APK 资产并忽略非 APK 文件`() = withRepository(
+        """
+        [{
+          "tag_name":"v3.5.0",
+          "body":"notes",
+          "html_url":"https://example.com/v3.5.0",
+          "assets":[
+            {"name":"notes.txt","browser_download_url":"https://example.com/notes.txt","size":12},
+            {"name":"Melodia-3.5.0.apk","browser_download_url":"https://example.com/Melodia-3.5.0.apk","size":123456},
+            {"name":"Melodia-3.5.0-arm64.apk","browser_download_url":"https://example.com/arm64.apk","size":999}
+          ]
+        }]
+        """.trimIndent()
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertEquals("v3.5.0", info?.versionName)
+        assertEquals("notes", info?.changelog)
+        assertEquals("https://example.com/Melodia-3.5.0.apk", info?.apkUrl)
+        assertEquals("Melodia-3.5.0.apk", info?.apkName)
+        assertEquals(123456L, info?.apkSize)
+        assertTrue(info?.hasApkAsset == true)
+    }
+
+    @Test
+    fun `release 缺少 APK 资产时标记为无资产`() = withRepository(
+        """[{"tag_name":"v3.5.0","assets":[{"name":"notes.txt","browser_download_url":"https://example.com/notes.txt"}]}]"""
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertFalse(info?.hasApkAsset == true)
+        assertNull(info?.apkUrl)
+    }
+
+    @Test
+    fun `相同 versionName 不提示更新`() = withRepository(
+        """[{"tag_name":"v3.4.0","html_url":"https://example.com/v3.4.0"}]"""
+    ) { repo ->
+        // 本地默认 versionCode 3040000 与 CI 推导的 3040099 不同，但 versionName 相同应视为已是最新
+        val info = repo.fetchLatestUpdate(
+            currentVersionCode = 3040000,
+            allowPrerelease = false,
+            currentVersionName = "3.4.0"
+        ).getOrThrow()
+        assertNull(info)
+    }
+
+    @Test
+    fun `versionName 更高时提示更新`() = withRepository(
+        """[{"tag_name":"v3.5.0","html_url":"https://example.com/v3.5.0"}]"""
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(
+            currentVersionCode = 3040000,
+            allowPrerelease = false,
+            currentVersionName = "3.4.0"
+        ).getOrThrow()
+        assertEquals("v3.5.0", info?.versionName)
+    }
+
+    @Test
+    fun `限流与网络异常分类`() = runTest {
+        MockWebServer().use { server ->
+            val json = Json { ignoreUnknownKeys = true }
+            val api = Retrofit.Builder()
+                .baseUrl(server.url("/"))
+                .client(OkHttpClient.Builder().retryOnConnectionFailure(false).build())
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(GithubReleaseApi::class.java)
+            val repo = UpdateRepository(api)
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(403)
+                    .setHeader("X-RateLimit-Remaining", "0")
+                    .setBody("""{"message":"API rate limit exceeded"}""")
+            )
+            val rateLimited = repo.fetchLatestUpdate(1, false).exceptionOrNull()
+            assertTrue(rateLimited is UpdateError.RateLimited)
+
+            server.enqueue(MockResponse().setResponseCode(404).setBody("{}"))
+            val httpError = repo.fetchLatestUpdate(1, false).exceptionOrNull()
+            assertEquals(404, (httpError as UpdateError.Http).code)
+
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            val networkError = repo.fetchLatestUpdate(1, false).exceptionOrNull()
+            assertTrue(networkError is UpdateError.Network)
+        }
+    }
+
+    @Test
+    fun `更新源为 Linxxxp 仓库`() {
+        assertEquals("Linxxxp", UpdateRepository.GITHUB_OWNER)
+        assertEquals("Melodia", UpdateRepository.GITHUB_REPO)
+        assertEquals("https://github.com/Linxxxp/Melodia/releases", UpdateRepository.RELEASES_URL)
     }
 }

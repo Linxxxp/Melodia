@@ -524,6 +524,19 @@ interface SettingsAccountAboutStrings {
     val updateGoDownload: String
     val updateIgnoreVersion: String
     val updateLater: String
+    val updateNoApkAsset: String
+    val updateDownloadNow: String
+    val updateDownloading: String
+    val updateDownloadFailed: String
+    val updateDownloadComplete: String
+    val updateCancelDownload: String
+    val updateRetry: String
+    val updateReinstall: String
+    val updateInstallPermissionTitle: String
+    val updateInstallPermissionMessage: String
+    val updateOpenPermissionSettings: String
+    val updateInstallLaunchFailed: String
+    fun updateDownloadingProgress(percent: Int): String
 
     // 开源致谢
     val creditsIntro: String

@@ -41,6 +41,8 @@ internal object EnCoreUiStrings : CoreUiStrings {
     override val updateDevUnsupportedToast = "Update checks are unavailable in dev builds"
     override val updateAlreadyLatestToast = "You're on the latest version"
     override val updateCheckFailedToast = "Failed to check for updates. Please try again later"
+    override val updateRateLimitedToast = "GitHub API rate limit exceeded. Please try again later"
+    override val updateNetworkErrorToast = "Network error. Check your connection and try again"
 
     override fun playlistSongCount(countText: String) =
         if (countText == "1") "1 song" else "$countText songs"

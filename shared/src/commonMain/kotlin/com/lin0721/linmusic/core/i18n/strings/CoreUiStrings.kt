@@ -43,6 +43,8 @@ interface CoreUiStrings {
     val updateDevUnsupportedToast: String
     val updateAlreadyLatestToast: String
     val updateCheckFailedToast: String
+    val updateRateLimitedToast: String
+    val updateNetworkErrorToast: String
 
     fun playlistSongCount(countText: String): String
     fun selectedCount(count: Int, unit: String): String

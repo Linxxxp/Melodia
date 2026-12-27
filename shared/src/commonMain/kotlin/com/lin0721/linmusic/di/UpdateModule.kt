@@ -16,16 +16,16 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
 
 private const val GITHUB_BASE_URL = "https://api.github.com/"
-private const val GITHUB_CLIENT = "github"
+const val GITHUB_HTTP_CLIENT = "github"
 
 /**
  * 软件更新检查（GitHub Releases）依赖注入模块
  *
  * GitHub API 与网易业务网络隔离，不经过加密拦截器；currentVersionCode 为 null 表示开发构建
  */
-fun updateModule(currentVersionCode: Int?): Module = module {
+fun updateModule(currentVersionCode: Int?, currentVersionName: String? = null): Module = module {
 
-    single(named(GITHUB_CLIENT)) {
+    single(named(GITHUB_HTTP_CLIENT)) {
         OkHttpClient.Builder()
             .addInterceptor(
                 HttpLoggingInterceptor().apply {
@@ -38,17 +38,24 @@ fun updateModule(currentVersionCode: Int?): Module = module {
             .build()
     }
 
-    single(named(GITHUB_CLIENT)) {
+    single(named(GITHUB_HTTP_CLIENT)) {
         val json: Json = get()
         Retrofit.Builder()
             .baseUrl(GITHUB_BASE_URL)
-            .client(get(named(GITHUB_CLIENT)))
+            .client(get(named(GITHUB_HTTP_CLIENT)))
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
     }
 
-    single<GithubReleaseApi> { get<Retrofit>(named(GITHUB_CLIENT)).create(GithubReleaseApi::class.java) }
+    single<GithubReleaseApi> { get<Retrofit>(named(GITHUB_HTTP_CLIENT)).create(GithubReleaseApi::class.java) }
 
     single { UpdateRepository(get()) }
-    single { UpdateChecker(updateRepository = get(), settingsPreferences = get(), currentVersionCode = currentVersionCode) }
+    single {
+        UpdateChecker(
+            updateRepository = get(),
+            settingsPreferences = get(),
+            currentVersionCode = currentVersionCode,
+            currentVersionName = currentVersionName
+        )
+    }
 }

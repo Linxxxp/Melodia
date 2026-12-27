@@ -992,7 +992,7 @@ class SettingsPreferences(
 
     // 启动时自动检查更新 Flow
     val autoCheckUpdateEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[KEY_AUTO_CHECK_UPDATE] ?: false
+        prefs[KEY_AUTO_CHECK_UPDATE] ?: true
     }
 
     suspend fun saveAutoCheckUpdateEnabled(enabled: Boolean) {

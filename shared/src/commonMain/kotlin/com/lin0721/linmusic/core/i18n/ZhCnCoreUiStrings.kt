@@ -41,6 +41,8 @@ internal object ZhCnCoreUiStrings : CoreUiStrings {
     override val updateDevUnsupportedToast = "开发版本不支持检查更新"
     override val updateAlreadyLatestToast = "当前已是最新版本"
     override val updateCheckFailedToast = "检查更新失败，请稍后重试"
+    override val updateRateLimitedToast = "GitHub API 请求过于频繁，请稍后再试"
+    override val updateNetworkErrorToast = "网络异常，请检查网络连接后重试"
 
     override fun playlistSongCount(countText: String) = "$countText 首歌曲"
     override fun selectedCount(count: Int, unit: String) = "已选 $count $unit"

@@ -59,6 +59,7 @@ import com.lin0721.linmusic.core.source.LxPluginManager
 import com.lin0721.linmusic.core.plugin.PluginHostInfo
 import com.lin0721.linmusic.core.plugin.PluginRepository
 import com.lin0721.linmusic.di.updateModule
+import com.lin0721.linmusic.di.apkUpdateModule
 import com.lin0721.linmusic.di.viewModelModule
 import com.lin0721.linmusic.feature.recognition.service.RecognitionTileService
 import com.lin0721.linmusic.feature.source.plugin.LxPluginEngine
@@ -138,7 +139,7 @@ class MelodiaApplication : Application() {
             androidContext(this@MelodiaApplication)
             modules(
                 networkModule, localModule, repositoryModule, kugouModule, sourceModule, lxPluginModule, viewModelModule, playerModule,
-                updateModule(BuildConfig.VERSION_CODE), downloadModule, localMusicModule, recognitionModule,
+                updateModule(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME), apkUpdateModule, downloadModule, localMusicModule, recognitionModule,
                 pluginModule { File(androidContext().filesDir, "plugins") },
                 listenTogetherModule(Dispatchers.Main), widgetModule
             )

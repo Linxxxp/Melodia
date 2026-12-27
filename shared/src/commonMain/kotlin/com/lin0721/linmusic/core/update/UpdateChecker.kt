@@ -3,6 +3,7 @@ package com.lin0721.linmusic.core.update
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.update.data.UpdateRepository
+import com.lin0721.linmusic.core.update.domain.UpdateError
 import com.lin0721.linmusic.core.update.domain.UpdateInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ class UpdateChecker(
     private val updateRepository: UpdateRepository,
     private val settingsPreferences: SettingsPreferences,
     private val currentVersionCode: Int?,
+    private val currentVersionName: String? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 ) {
     private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
@@ -58,7 +60,7 @@ class UpdateChecker(
             if (!manual && !settingsPreferences.autoCheckUpdateEnabled.first()) return@launch
 
             val allowPrerelease = settingsPreferences.allowPrereleaseChannel.first()
-            updateRepository.fetchLatestUpdate(versionCode, allowPrerelease)
+            updateRepository.fetchLatestUpdate(versionCode, allowPrerelease, currentVersionName)
                 .onSuccess { info ->
                     if (info == null) {
                         _availableUpdate.value = null
@@ -74,7 +76,15 @@ class UpdateChecker(
                 }
                 .onFailure { e ->
                     AppLogger.e(TAG, "检查更新失败", e)
-                    if (manual) _messages.tryEmit(com.lin0721.linmusic.core.i18n.AppI18n.current.coreUi.updateCheckFailedToast)
+                    if (manual) {
+                        val coreUi = com.lin0721.linmusic.core.i18n.AppI18n.current.coreUi
+                        val message = when (e) {
+                            is UpdateError.RateLimited -> coreUi.updateRateLimitedToast
+                            is UpdateError.Network -> coreUi.updateNetworkErrorToast
+                            else -> coreUi.updateCheckFailedToast
+                        }
+                        _messages.tryEmit(message)
+                    }
                 }
         }
     }
