@@ -116,6 +116,8 @@ internal fun FullScreenLyricsStage(
     panelWidth: Dp? = null,
     // 窗口尺寸变化信号（如分屏/窗口拉伸，即使 DPI 不变）：变化时强制重算字号与横滚排版
     layoutKey: Any? = null,
+    // 过渡期稳定目标盒高：形态过渡时传入目标端点盒高，布局度量与预览译文适配不随中间盒高逐帧重算
+    stableBoxHeight: Dp? = null,
     // 唱片架迷你歌词 ↔ 纯歌词大字共享同一元素时，下一句透明度随 morph 连续过渡
     nextLineAlphaMorphProvider: (() -> Float)? = null,
     // 唱片架迷你歌词：同一个 Stage 缩放绘制时置 1，整句单次绘制（无逐字流光/逐词强调/辉光/上浮），
@@ -146,7 +148,7 @@ internal fun FullScreenLyricsStage(
     val fontScale = lyricsStyle?.fontScale ?: 1f
     val ink = sungColor ?: MelodiaColors.TextPrimary
     val lyricsFont = LocalMelodiaFonts.current.lyrics
-    val measurer = rememberTextMeasurer(cacheSize = 16)
+    val measurer = rememberTextMeasurer(cacheSize = 96)
     val density = LocalDensity.current
 
     // 以当前实际可见宽高为唯一来源动态定字号：宽度变化（停靠/全屏、分屏、封面占位变化）当帧重算
@@ -164,10 +166,11 @@ internal fun FullScreenLyricsStage(
         } else {
             maxWidth
         }
+        val layoutVisibleHeight = stableBoxHeight ?: maxHeight
         val layoutMetrics = rememberLyricLayoutMetrics(
             text = currentText,
             visibleWidth = metricsVisibleWidth,
-            visibleHeight = maxHeight,
+            visibleHeight = layoutVisibleHeight,
             horizontalPadding = horizontalPadding,
             density = density,
             measurer = measurer,
@@ -363,7 +366,7 @@ internal fun FullScreenLyricsStage(
                     current?.text,
                     next?.text,
                     layoutWidthPx,
-                    maxHeight,
+                    layoutVisibleHeight,
                     density,
                     measurer
                 ) {
@@ -413,14 +416,13 @@ internal fun FullScreenLyricsStage(
                         } else {
                             0
                         }
-                        val boxHeightPx = with(density) { maxHeight.toPx() }
+                        val boxHeightPx = with(density) { layoutVisibleHeight.toPx() }
                         val totalHeightPx = currentMainPx + currentSecondaryPx + nextMainPx +
                             extraGapPx + layout.size.height
                         if (fitsLines && totalHeightPx <= boxHeightPx + 0.5f) layout.size.height else 0
                     }
                 }
                 val positionState = rememberUpdatedState(currentPositionProvider)
-                val frameTick = remember(shown) { mutableLongStateOf(0L) }
 
                 // 墨色 300ms 进入 / 450ms 退出；句透明度 400ms；全部用 Animatable 在绘制层读取，不逐帧重组
                 val inkAlphaAnim = remember(shown, current?.timeMs, current?.text) {
@@ -458,29 +460,6 @@ internal fun FullScreenLyricsStage(
                     }
                 }
 
-                LaunchedEffect(
-                    shown,
-                    current?.timeMs,
-                    lineDurationMs,
-                    isPlaying,
-                    motionEnabled,
-                    isCurrentSlot,
-                    sweepFrameLoop
-                ) {
-                    val line = current ?: return@LaunchedEffect
-                    if (!shouldRunLyricSweepFrameLoop(isCurrentSlot, isPlaying, motionEnabled, sweepFrameLoop)) {
-                        return@LaunchedEffect
-                    }
-                    val duration = lineDurationMs.takeIf { it > 0L } ?: DefaultSweepDurationMs
-                    while (true) {
-                        val finished = withFrameNanos { frameNanos ->
-                            frameTick.longValue = frameNanos
-                            positionState.value() - line.timeMs >= duration
-                        }
-                        if (finished) break
-                    }
-                }
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -506,7 +485,12 @@ internal fun FullScreenLyricsStage(
                                 ink = ink,
                                 emPx = emPx,
                                 motionEnabled = motionEnabled,
-                                frameTick = { frameTick.longValue },
+                                sweepFrameLoopActive = shouldRunLyricSweepFrameLoop(
+                                    isCurrentSlot = isCurrentSlot,
+                                    isPlaying = isPlaying,
+                                    motionEnabled = motionEnabled,
+                                    sweepFrameLoop = sweepFrameLoop
+                                ),
                                 positionProvider = { positionState.value() },
                                 inkAlpha = { inkAlphaAnim.value },
                                 layoutWidthPx = layoutWidthPx,
@@ -674,7 +658,7 @@ private fun SweepLyricLine(
     ink: Color,
     emPx: Float,
     motionEnabled: Boolean,
-    frameTick: () -> Long,
+    sweepFrameLoopActive: Boolean,
     positionProvider: () -> Long,
     inkAlpha: () -> Float,
     layoutWidthPx: Float,
@@ -713,12 +697,46 @@ private fun SweepLyricLine(
     val lineLeftBuffer = remember(model) { FloatArray(model.lineCount) }
     val sweepSample = remember(model) { SweepSample() }
     val emphasisFrame = remember(model) { EmphasisSampleModel() }
+    val frameTick = remember(model) { mutableLongStateOf(0L) }
+    val latestPositionProvider = rememberUpdatedState(positionProvider)
+    val resumed = rememberLifecycleResumed()
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(height)
     ) {
         val containerWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
         val lineOverflowPx = ((model.lineWidths.maxOrNull() ?: 0f) - containerWidthPx)
             .coerceAtLeast(0f)
+        // 帧循环按需：纯 LRC（无逐字时间轴）且无横滚时不需要逐帧刷新；
+        // 有逐字时间轴时结束点取「末 token 结束 + 尾段强调/上浮」与横滚终点的较大值
+        val marqueeSpeedPx = with(LocalDensity.current) { LyricMarqueeSpeed.toPx() }
+        val loopEndElapsedMs = remember(model, lineOverflowPx, marqueeEnabled, motionEnabled, marqueeSpeedPx) {
+            val sweepEndMs = model.frameLoopEndElapsedMs()
+            val marqueeEndMs = if (marqueeEnabled && motionEnabled) {
+                lyricMarqueeEndElapsedMs(lineOverflowPx, marqueeSpeedPx)
+            } else {
+                0L
+            }
+            maxOf(sweepEndMs, marqueeEndMs)
+        }
+        LaunchedEffect(
+            model,
+            line.timeMs,
+            sweepFrameLoopActive,
+            motionEnabled,
+            resumed,
+            loopEndElapsedMs
+        ) {
+            if (!sweepFrameLoopActive || !motionEnabled || !resumed || loopEndElapsedMs <= 0L) {
+                return@LaunchedEffect
+            }
+            while (true) {
+                val finished = withFrameNanos { frameNanos ->
+                    frameTick.longValue = frameNanos
+                    latestPositionProvider.value() - line.timeMs >= loopEndElapsedMs
+                }
+                if (finished) break
+            }
+        }
         Spacer(
             modifier = Modifier
                 .matchParentSize()
@@ -741,7 +759,7 @@ private fun SweepLyricLine(
                 .drawBehind {
                     // 每帧刷新只读心跳，保证绘制阶段按刷新率重算逐字进度，不触发重组
                     @Suppress("UNUSED_VARIABLE")
-                    val tickRead = frameTick()
+                    val tickRead = frameTick.longValue
                     val plainness = (plainProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
                     val k = inkAlpha().coerceIn(0f, 1f)
                     val positionMs = positionProvider()
@@ -1286,22 +1304,54 @@ internal fun lyricMarqueeOffsetPx(
     }
 }
 
-// 单行跑马灯时钟：仅超宽且未关闭动效时运行，读取只发生在绘制/图层阶段，不触发重组；
+// 横滚终点（到达行尾后停住，不再需要逐帧刷新）：未超宽或速度为 0 时返回 0
+internal fun lyricMarqueeEndElapsedMs(
+    overflowPx: Float,
+    speedPxPerSec: Float,
+    holdMs: Long = LyricMarqueeHoldMs
+): Long {
+    if (overflowPx <= 0.5f || speedPxPerSec <= 0f) return 0L
+    val hold = holdMs.coerceAtLeast(0L)
+    val moveMs = ((overflowPx / speedPxPerSec) * 1000f).toLong().coerceAtLeast(1L)
+    return hold + moveMs
+}
+
+// 单行跑马灯时钟：仅超宽、未关闭动效且前台 RESUMED 时运行，滚到行尾即停；读取只发生在绘制/图层阶段，不触发重组；
 // resetKey 变化（换到下一句）时从 0 重新计时，让新句从起点开始缓滚
 @Composable
-private fun rememberMarqueeTick(active: Boolean, enabled: Boolean, resetKey: Any? = null): () -> Long {
+private fun rememberMarqueeTick(
+    active: Boolean,
+    enabled: Boolean,
+    endElapsedMs: Long,
+    resetKey: Any? = null
+): () -> Long {
     val elapsed = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(active, enabled, resetKey) {
+    val resumed = rememberLifecycleResumed()
+    val lastResetKey = remember { arrayOfNulls<Any?>(1) }
+    LaunchedEffect(active, enabled, resumed, endElapsedMs, resetKey) {
         if (!active || !enabled) {
             elapsed.longValue = 0L
+            lastResetKey[0] = resetKey
             return@LaunchedEffect
         }
-        elapsed.longValue = 0L
-        val startNanos = withFrameNanos { it }
+        if (lastResetKey[0] != resetKey) {
+            elapsed.longValue = 0L
+            lastResetKey[0] = resetKey
+        }
+        if (!resumed || endElapsedMs <= 0L) return@LaunchedEffect
+        val startNanos = withFrameNanos { it } - elapsed.longValue * 1_000_000L
         while (true) {
-            withFrameNanos { now ->
-                elapsed.longValue = ((now - startNanos) / 1_000_000L).coerceAtLeast(0L)
+            val finished = withFrameNanos { now ->
+                val value = ((now - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                if (value >= endElapsedMs) {
+                    elapsed.longValue = endElapsedMs
+                    true
+                } else {
+                    elapsed.longValue = value
+                    false
+                }
             }
+            if (finished) break
         }
     }
     return remember { { elapsed.longValue } }
@@ -1328,9 +1378,11 @@ private fun SingleLineLyricText(
         } else {
             0f
         }
+        val marqueeSpeedPx = with(density) { LyricMarqueeSpeed.toPx() }
         val marqueeTick = rememberMarqueeTick(
             active = overflowPx > 0.5f,
             enabled = motionEnabled,
+            endElapsedMs = lyricMarqueeEndElapsedMs(overflowPx, marqueeSpeedPx),
             resetKey = resetKey
         )
         if (overflowPx > 0.5f) {
@@ -1348,7 +1400,7 @@ private fun SingleLineLyricText(
                         translationX = -lyricMarqueeOffsetPx(
                             elapsedMs = marqueeTick(),
                             overflowPx = overflowPx,
-                            speedPxPerSec = LyricMarqueeSpeed.toPx()
+                            speedPxPerSec = marqueeSpeedPx
                         )
                     }
             )
@@ -1422,14 +1474,26 @@ private fun lyricBlockHeightPx(
 ): Int {
     if (text == null) return 1
     val lineLimit = maxLines.coerceAtLeast(1)
-    return measurer.measure(
-        text = text,
-        style = style,
-        overflow = TextOverflow.Clip,
-        softWrap = lineLimit > 1,
-        maxLines = lineLimit,
-        constraints = Constraints(maxWidth = layoutWidthPx.toInt().coerceAtLeast(1))
-    ).size.height.coerceAtLeast(1)
+    // 单行测量与 buildLyricDrawModel 保持一致（不传宽度约束、softWrap=false），命中 TextMeasurer 缓存
+    val layout = if (lineLimit == 1) {
+        measurer.measure(
+            text = text,
+            style = style,
+            overflow = TextOverflow.Clip,
+            softWrap = false,
+            maxLines = 1
+        )
+    } else {
+        measurer.measure(
+            text = text,
+            style = style,
+            overflow = TextOverflow.Clip,
+            softWrap = true,
+            maxLines = lineLimit,
+            constraints = Constraints(maxWidth = layoutWidthPx.toInt().coerceAtLeast(1))
+        )
+    }
+    return layout.size.height.coerceAtLeast(1)
 }
 
 // 按当前可见宽度 + 当前句实际字宽算字号与单行内容宽：
@@ -1525,14 +1589,17 @@ private const val ImmersiveLyricFontUnitRatio =
 internal fun lyricLineGapDp(mainFontSp: Float, density: Density): Dp =
     with(density) { (mainFontSp * LineGapRatio).sp.toDp() }
 
-// 同一句歌词在唱片架/沉浸两种形态间的字号插值：过渡只按同一进度切换排版参数，不切换文本渲染节点
+// 同一句歌词在唱片架/沉浸两种形态间的字号插值：过渡只按同一进度切换排版参数，不切换文本渲染节点；
+// 过渡期字号量化到 0.5sp，使样式与逐字绘制模型稳定 1–3 帧再重建（端点保持精确目标值）
 internal fun lyricMorphFontSp(
     shelfFontSp: Float,
     immersiveFontSp: Float,
     morphProgress: Float
 ): Float {
     val p = morphProgress.coerceIn(0f, 1f)
-    return shelfFontSp + (immersiveFontSp - shelfFontSp) * p
+    val raw = shelfFontSp + (immersiveFontSp - shelfFontSp) * p
+    if (p <= 0f || p >= 1f) return raw
+    return (raw * 2f).roundToInt() / 2f
 }
 
 // 新旧整块（当前句+副行+行距+下一句）共享同一行程，保证任意进度下两块只相邻不重叠
@@ -1697,7 +1764,27 @@ private class LyricDrawModel(
     val lineWidths: FloatArray,
     val lineTops: FloatArray,
     val flowWidth: Float
-)
+) {
+    // 帧循环结束点（相对当前句起点）：纯 LRC（无逐字时间轴）返回 0 表示无需逐帧刷新；
+    // 有逐字时间轴时取末 token 结束与尾段强调/上浮动画结束的较大值
+    fun frameLoopEndElapsedMs(): Long {
+        if (tokens.isEmpty()) return 0L
+        var endMs = 0L
+        for (token in tokens) {
+            endMs = maxOf(endMs, token.endMs)
+            val group = token.emphasisGroup
+            if (group != null) {
+                val timing = group.timing
+                val lastCharDelayMs = timing.wordDelayMs +
+                    timing.spacingMs * (group.count - 1).coerceAtLeast(0)
+                endMs = maxOf(endMs, (lastCharDelayMs + timing.floatDurationMs).roundToLong())
+            } else {
+                endMs = maxOf(endMs, token.beginMs + maxOf(1_000L, token.durationMs))
+            }
+        }
+        return endMs
+    }
+}
 
 private fun buildLyricDrawModel(
     text: String,

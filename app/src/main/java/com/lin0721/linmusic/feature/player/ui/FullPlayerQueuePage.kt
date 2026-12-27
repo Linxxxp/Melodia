@@ -409,6 +409,28 @@ internal fun FullPlayerQueuePage(
     }
     val latestCurrentCoverCentered by rememberUpdatedState(currentCoverCentered)
     val latestOnToggleLike by rememberUpdatedState(onToggleLike)
+    // 传给唱片架的 lambda 固定身份：provider 内部读 State/Animatable，可变回调经 rememberUpdatedState 转发，
+    // 换句/重组时不再因 lambda 每次重建导致整棵唱片架重组
+    val latestSetFloatingBarVisible = rememberUpdatedState(setFloatingBarVisible)
+    val infoBarInteraction: () -> Unit = remember(interactionChannel, barInteractionChannel) {
+        {
+            interactionChannel.trySend(Unit)
+            barInteractionChannel.trySend(Unit)
+            latestSetFloatingBarVisible.value(true)
+        }
+    }
+    val latestOnPlayAtIndex = rememberUpdatedState(onPlayAtIndex)
+    val stableOnPlayAtIndex: (Int) -> Unit = remember { { latestOnPlayAtIndex.value(it) } }
+    val latestOnReplaceEventHandled = rememberUpdatedState<(Long) -> Unit>({ handledReplaceEventId = it })
+    val stableOnReplaceEventHandled: (Long) -> Unit = remember { { latestOnReplaceEventHandled.value(it) } }
+    val latestOnCurrentCenteredChange = rememberUpdatedState<(Boolean) -> Unit>({ currentCoverCentered = it })
+    val stableOnCurrentCenteredChange: (Boolean) -> Unit = remember { { latestOnCurrentCenteredChange.value(it) } }
+    val centerCardAlphaProvider: () -> Float = remember(morph, presence) {
+        { if (morph.value > 0.001f || presence.value < 0.999f) 0f else 1f }
+    }
+    val centerRevealAlphaProvider: () -> Float = remember(morph, presence) {
+        { if (presence.value < 0.999f) 0f else (1f - morph.value).coerceIn(0f, 1f) }
+    }
 
     if (pageRendered) {
         ImmersiveTheme(base = colors.base) {
@@ -517,6 +539,23 @@ internal fun FullPlayerQueuePage(
                         val sideImmersiveLyricsHeight =
                             (maxH - sideImmersiveLyricsTop - QueueBottomBarReserve).coerceAtLeast(80.dp)
                         val dockLyricsWidth = (layoutW - sidePadding * 2).coerceAtLeast(1.dp)
+                        // 侧边字号拟合使用稳定侧边端点几何（不随 dockT 过渡逐帧变化），避免过渡期每帧重跑字号拟合
+                        val sideLayoutW = queueLayoutWidth(isPortrait, maxW, sidebarWidth, 0f)
+                        val sideWideProgress = ((sideLayoutW - 560.dp) / 80.dp).coerceIn(0f, 1f)
+                        val sideHorizontalPadding = lerpDp(6.dp, 12.dp, sideWideProgress)
+                        val sideDockCoverSize = minOf(
+                            sideLayoutW - sideHorizontalPadding * 2,
+                            maxH * 0.36f,
+                            260.dp
+                        ).coerceAtLeast(72.dp)
+                        val sideImmersiveLyricsHeightStable = (
+                            maxH - (
+                                dockCoverTop + SideDockedImmersiveCoverShift +
+                                    sideDockCoverSize + MelodiaSpacing.md
+                                ) - QueueBottomBarReserve
+                            ).coerceAtLeast(80.dp)
+                        val dockLyricsWidthStable = (sideLayoutW - sideHorizontalPadding * 2)
+                            .coerceAtLeast(1.dp)
                         // 竖屏全屏沿用侧边竖排几何（封面在上、歌词在下），只随布局宽度放宽，不套用横屏左右分栏
                         val fullCoverSize = if (isPortrait) dockCoverSize else queueShelfCoverSize(layoutW, shelfFlowHeight)
                         val fullCoverLeftRel = if (isPortrait) {
@@ -622,47 +661,29 @@ internal fun FullPlayerQueuePage(
                             )?.text?.ifBlank { "♪" }
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         // 侧边停靠沉浸回归旧版布局：歌词在封面下方、占用剩余高度，字号按旧版文本宽度自适应；
-                        // 全屏沉浸保持按封面高度 2/3 推出的固定字号（不低于可用宽度 ÷ 11），并能与侧边态连续插值过渡
-                        val sideMainFontSp = remember(
+                        // 全屏沉浸保持按封面高度 2/3 推出的固定字号（不低于可用宽度 ÷ 11），并能与侧边态连续插值过渡。
+                        // 仅在 dockT < 0.999（侧边或过渡中）计算侧边字号；全屏稳定态直接取 full 字号，避免每句白算两次拟合
+                        val sideFontActive = dockT < 0.999f
+                        val sideMainFontSp: Float? = remember(
+                            sideFontActive,
                             currentFullText,
-                            dockLyricsWidth,
-                            sideImmersiveLyricsHeight,
-                            horizontalPadding,
+                            dockLyricsWidthStable,
+                            sideImmersiveLyricsHeightStable,
+                            sideHorizontalPadding,
                             density,
                             lyricMeasurer,
                             lyricsFont,
                             effectiveLyricTextSize,
                             fontScale
                         ) {
-                            computeSideLyricFontSize(
-                                text = currentFullText,
-                                visibleWidth = dockLyricsWidth,
-                                visibleHeight = sideImmersiveLyricsHeight,
-                                horizontalPadding = horizontalPadding,
-                                density = density,
-                                measurer = lyricMeasurer,
-                                lyricsFont = lyricsFont,
-                                fontSizeSetting = effectiveLyricTextSize,
-                                fontScale = fontScale
-                            )
-                        }
-                        val sideNextOwnFontSp = remember(
-                            nextFullText,
-                            dockLyricsWidth,
-                            sideImmersiveLyricsHeight,
-                            horizontalPadding,
-                            density,
-                            lyricMeasurer,
-                            lyricsFont,
-                            effectiveLyricTextSize,
-                            fontScale
-                        ) {
-                            nextFullText?.let { text ->
+                            if (!sideFontActive) {
+                                null
+                            } else {
                                 computeSideLyricFontSize(
-                                    text = text,
-                                    visibleWidth = dockLyricsWidth,
-                                    visibleHeight = sideImmersiveLyricsHeight,
-                                    horizontalPadding = horizontalPadding,
+                                    text = currentFullText,
+                                    visibleWidth = dockLyricsWidthStable,
+                                    visibleHeight = sideImmersiveLyricsHeightStable,
+                                    horizontalPadding = sideHorizontalPadding,
                                     density = density,
                                     measurer = lyricMeasurer,
                                     lyricsFont = lyricsFont,
@@ -671,7 +692,39 @@ internal fun FullPlayerQueuePage(
                                 )
                             }
                         }
-                        val sideNextFontSp = resolveSidePreviewLyricFontSize(sideMainFontSp, sideNextOwnFontSp)
+                        val sideNextOwnFontSp: Float? = remember(
+                            sideFontActive,
+                            nextFullText,
+                            dockLyricsWidthStable,
+                            sideImmersiveLyricsHeightStable,
+                            sideHorizontalPadding,
+                            density,
+                            lyricMeasurer,
+                            lyricsFont,
+                            effectiveLyricTextSize,
+                            fontScale
+                        ) {
+                            if (!sideFontActive) {
+                                null
+                            } else {
+                                nextFullText?.let { text ->
+                                    computeSideLyricFontSize(
+                                        text = text,
+                                        visibleWidth = dockLyricsWidthStable,
+                                        visibleHeight = sideImmersiveLyricsHeightStable,
+                                        horizontalPadding = sideHorizontalPadding,
+                                        density = density,
+                                        measurer = lyricMeasurer,
+                                        lyricsFont = lyricsFont,
+                                        fontSizeSetting = effectiveLyricTextSize,
+                                        fontScale = fontScale
+                                    )
+                                }
+                            }
+                        }
+                        val sideNextFontSp = sideMainFontSp?.let {
+                            resolveSidePreviewLyricFontSize(it, sideNextOwnFontSp)
+                        }
                         val fullContentWidth = (fullLyricsWidthRel - horizontalPadding * 2)
                             .coerceAtLeast(1.dp)
                         // 全屏沉浸固定字号：高度上限来自封面高（竖屏全屏为 1/2，横屏/车机为 2/3），
@@ -742,9 +795,16 @@ internal fun FullPlayerQueuePage(
                         // 当前句 = 下一句 × 1.8（长句缩字号时两句同步保持同一比例）
                         val fullNextFontSp = immersiveLyricNextFontSp(fullMainFontSp)
                         val dockProgress = dockT.coerceIn(0f, 1f)
-                        val bigMainFontSp = sideMainFontSp + (fullMainFontSp - sideMainFontSp) * dockProgress
-                        val bigNextFontSp = sideNextFontSp +
-                            (fullNextFontSp - sideNextFontSp) * dockProgress
+                        val bigMainFontSp = if (sideMainFontSp == null) {
+                            fullMainFontSp
+                        } else {
+                            sideMainFontSp + (fullMainFontSp - sideMainFontSp) * dockProgress
+                        }
+                        val bigNextFontSp = if (sideNextFontSp == null) {
+                            fullNextFontSp
+                        } else {
+                            sideNextFontSp + (fullNextFontSp - sideNextFontSp) * dockProgress
+                        }
                         // 侧边沉浸保持旧版自适应排版，不启用横向缓滚；全屏沉浸与唱片架迷你歌词启用
                         val mainMarqueeEnabled = !(hostSideDocked && lyricsMode)
 
@@ -857,33 +917,21 @@ internal fun FullPlayerQueuePage(
                                     queue = queue,
                                     currentIndex = currentIndex,
                                     isPlaying = isPlaying,
-                                    onPlayAtIndex = onPlayAtIndex,
+                                    onPlayAtIndex = stableOnPlayAtIndex,
                                     replaceEvent = shelfReplaceEvent,
-                                    onReplaceEventHandled = { handledReplaceEventId = it },
+                                    onReplaceEventHandled = stableOnReplaceEventHandled,
                                     recenterRequest = recenterRequest,
                                     interactionChannel = interactionChannel,
                                     // 触摸唱片信息条与触摸整页其它区域走同一套顶栏/底栏显示与 5 秒静置重置
-                                    onInfoBarInteraction = {
-                                        interactionChannel.trySend(Unit)
-                                        barInteractionChannel.trySend(Unit)
-                                        setFloatingBarVisible(true)
-                                    },
+                                    onInfoBarInteraction = infoBarInteraction,
                                     cardInfoVisible = cardInfoVisible,
-                                    onCurrentCenteredChange = { currentCoverCentered = it },
+                                    onCurrentCenteredChange = stableOnCurrentCenteredChange,
                                     centerBounds = coverCenterBounds,
                                     // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
-                                    centerCardAlphaProvider = {
-                                        if (morph.value > 0.001f || presence.value < 0.999f) 0f else 1f
-                                    },
+                                    centerCardAlphaProvider = centerCardAlphaProvider,
                                     isLiked = isLiked,
                                     // 倒影/信息条随同一条形态进度淡出/淡入，不做额外动画通道
-                                    centerRevealAlphaProvider = {
-                                        if (presence.value < 0.999f) {
-                                            0f
-                                        } else {
-                                            (1f - morph.value).coerceIn(0f, 1f)
-                                        }
-                                    },
+                                    centerRevealAlphaProvider = centerRevealAlphaProvider,
                                     centerReflectionVisible = centerReflectionVisible,
                                     // 仅唱片架可见时启用队列整体替换动效，沉浸/退场保持即时刷新
                                     animateQueueReplace = visible && !lyricsMode,
@@ -1195,6 +1243,7 @@ private fun QueueLyricsStageMorph(
         horizontalPadding = horizontalPadding,
         panelWidth = panelWidth,
         layoutKey = layoutKey,
+        stableBoxHeight = immersiveHeight,
         nextLineAlphaMorphProvider = morphProgress,
         // 唱片架迷你歌词整句单次绘制；沉浸态随同一进度恢复逐字着色
         plainLineProvider = { 1f - morphProgress() },

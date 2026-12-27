@@ -226,6 +226,20 @@ class PlayerMorphTransitionTest {
     }
 
     @Test
+    fun `morph font quantizes intermediate sizes to half sp while keeping endpoints exact`() {
+        assertEquals(22f, lyricMorphFontSp(22f, 44f, 0f), 0f)
+        assertEquals(44f, lyricMorphFontSp(22f, 44f, 1f), 0f)
+        var previous = 22f
+        for (step in 0..40) {
+            val font = lyricMorphFontSp(22f, 44f, step / 40f)
+            // 过渡期字号为 0.5sp 步进，随进度单调不减
+            assertEquals(0f, font * 2f - kotlin.math.round(font * 2f), 1e-4f)
+            assertTrue(font >= previous)
+            previous = font
+        }
+    }
+
+    @Test
     fun `same lyric line font and line gap converge monotonically from immersive to shelf`() {
         val shelfFont = 22f
         val immersiveFont = 44f

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -311,8 +312,9 @@ internal fun PlayQueueCoverFlow(
         )
     }
 
-    // 播放/暂停时整排封面轻微缩放：幅度很小，短过渡，避免跳动感
-    val playbackScale by animateFloatAsState(
+    // 播放/暂停时整排封面轻微缩放：幅度很小，短过渡，避免跳动感；
+    // 保留 State 传给每张卡在 graphicsLayer 内读取，播放/暂停缩放动画期间不触发整排卡片重组
+    val playbackScaleState = animateFloatAsState(
         targetValue = if (isPlaying) COVER_FLOW_PLAYING_SCALE else COVER_FLOW_PAUSED_SCALE,
         animationSpec = tween(COVER_FLOW_PLAYBACK_SCALE_MS),
         label = "cover_flow_playback_scale"
@@ -361,7 +363,7 @@ internal fun PlayQueueCoverFlow(
                     val centerSlot = page.roundToInt()
                     val delta = centerSlot - page
                     val distance = abs(delta)
-                    val scale = coverFlowScale(distance) * playbackScale * handoffScale(distance)
+                    val scale = coverFlowScale(distance) * playbackScaleState.value * handoffScale(distance)
                     val tx = coverFlowOffsetDp(delta, coverSize.value) * density.density
                     val rad = coverFlowRotationDeg(delta) * PI / 180.0
                     val cosR = cos(rad).toFloat()
@@ -902,7 +904,7 @@ internal fun PlayQueueCoverFlow(
                             isPressed = pressedSlot == slot,
                             pageProvider = pageProvider,
                             coverSize = coverSize,
-                            playbackScale = playbackScale,
+                            playbackScaleState = playbackScaleState,
                             edgeFadeStart = edgeFadeStart,
                             edgeFadeEnd = edgeFadeEnd,
                             labelAlpha = labelAlphaProvider,
@@ -1046,7 +1048,7 @@ private fun CoverFlowCard(
     isPressed: Boolean,
     pageProvider: () -> Float,
     coverSize: Dp,
-    playbackScale: Float,
+    playbackScaleState: State<Float>,
     edgeFadeStart: Float,
     edgeFadeEnd: Float,
     labelAlpha: (Float) -> Float,
@@ -1116,6 +1118,7 @@ private fun CoverFlowCard(
 
                     translationX = transform.offsetDp * this@graphicsLayer.density
                     rotationY = transform.rotationDeg
+                    val playbackScale = playbackScaleState.value
                     scaleX = transform.scale * playbackScale * handoffScale(distance) * pressScale
                     scaleY = transform.scale * playbackScale * handoffScale(distance) * pressScale
                     cameraDistance = coverSize.value * this@graphicsLayer.density *
@@ -1209,6 +1212,7 @@ private fun CoverFlowCard(
                     // 越靠后的卡片信息抬高一点，与中心卡底部信息错开；两侧用 |slot-page| 同一比例，
                     // 左右对称保持同一高度，不偏向任一侧
                     translationY = -24.dp.toPx() * minOf(distance, 1f)
+                    val playbackScale = playbackScaleState.value
                     scaleX = transform.scale * playbackScale
                     scaleY = transform.scale * playbackScale
                     // 相邻卡信息按重叠程度淡出已由 labelAlphaProvider 统一处理，这里只跟随卡片本身

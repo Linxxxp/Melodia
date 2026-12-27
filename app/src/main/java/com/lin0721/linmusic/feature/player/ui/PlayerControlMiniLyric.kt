@@ -148,14 +148,17 @@ fun LoadingDotsAnimation(
     val dot3Scale = remember { Animatable(0.3f) }
     // 关闭界面动画时（车机常用）不再空转无限循环，静止在展开比例即可
     val motionEnabled = LocalUiMotion.current.enabled
+    val resumed = rememberLifecycleResumed()
 
-    LaunchedEffect(isPlaying, motionEnabled) {
+    LaunchedEffect(isPlaying, motionEnabled, resumed) {
         if (!motionEnabled) {
             dot1Scale.snapTo(1f)
             dot2Scale.snapTo(1f)
             dot3Scale.snapTo(1f)
             return@LaunchedEffect
         }
+        // 后台/锁屏时冻结在当前位置，不在后台逐帧刷新
+        if (!resumed) return@LaunchedEffect
         if (isPlaying) {
             launch {
                 dot1Scale.animateTo(

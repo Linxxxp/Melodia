@@ -68,6 +68,23 @@ import kotlin.math.sin
 
 private const val TAG = "CoverBlurBackdrop"
 
+// 前台 RESUMED 门控：后台/锁屏时停止逐帧动画与帧循环，回到前台自动恢复
+@Composable
+internal fun rememberLifecycleResumed(): Boolean {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return resumed
+}
+
 // 背景只需要低分辨率封面，模糊后细节不可见（与边缘槽/倒影共用 240 规格）
 private const val BACKDROP_DECODE_EDGE = CoverSizeEdge
 

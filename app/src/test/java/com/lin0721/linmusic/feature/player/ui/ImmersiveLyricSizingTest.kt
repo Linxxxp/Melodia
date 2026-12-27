@@ -220,6 +220,17 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
+    fun `marquee frame clock ends at tail and needs no loop when line fits`() {
+        assertEquals(0L, lyricMarqueeEndElapsedMs(0f, 100f))
+        assertEquals(0L, lyricMarqueeEndElapsedMs(120f, 0f))
+        val end = lyricMarqueeEndElapsedMs(120f, 100f)
+        assertEquals(LyricMarqueeHoldMs + 1200L, end)
+        // 到达终点时已经停在行尾，之后无需再逐帧推进
+        assertEquals(120f, lyricMarqueeOffsetPx(end, 120f, 100f), 0.001f)
+        assertEquals(120f, lyricMarqueeOffsetPx(end + 5_000L, 120f, 100f), 0.001f)
+    }
+
+    @Test
     fun `marquee timing scales with density when pixels double`() {
         // DPI 翻倍：可用宽/文本宽/缓滚速度都按 px 翻倍 → 相同时间点位移翻倍，节奏一致
         val base = lyricMarqueeOffsetPx(
