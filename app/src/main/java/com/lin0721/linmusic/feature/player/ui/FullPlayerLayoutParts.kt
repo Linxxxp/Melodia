@@ -180,11 +180,11 @@ class FullPlayerLayoutParts(
             HostAction.SEEK_FORWARD -> onSeek((currentPositionProvider() + SEEK_STEP_MS).coerceAtMost(displayDuration))
             HostAction.SEEK_BACK -> onSeek((currentPositionProvider() - SEEK_STEP_MS).coerceAtLeast(0L))
             HostAction.TOGGLE_LIKE -> if (podcast.isPodcast) onToggleSubscribe() else onToggleLike()
-            // 四态循环：顺序 → 心动 → 随机 → 单曲 → 顺序
+            // 四态循环：顺序 → 心动 → 单曲 → 随机 → 顺序
             HostAction.CYCLE_PLAY_MODE -> when (playMode) {
                 PlayMode.LIST_LOOP -> onToggleIntelligence()
-                PlayMode.INTELLIGENCE -> onToggleShuffle()
-                PlayMode.SHUFFLE, PlayMode.SINGLE_LOOP -> onToggleRepeat()
+                PlayMode.INTELLIGENCE -> onToggleRepeat()
+                PlayMode.SINGLE_LOOP, PlayMode.SHUFFLE -> onToggleShuffle()
             }
             HostAction.OPEN_LYRICS -> onOpenFullScreenLyrics()
             HostAction.OPEN_QUEUE -> onQueueClick()

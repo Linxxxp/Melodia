@@ -20,13 +20,28 @@ class PlayModeCycleTest {
             listOf(
                 PlayMode.LIST_LOOP,
                 PlayMode.INTELLIGENCE,
-                PlayMode.SHUFFLE,
                 PlayMode.SINGLE_LOOP,
+                PlayMode.SHUFFLE,
                 PlayMode.LIST_LOOP
             ),
             cycle
         )
-        // 任意状态起跳都严格按 顺序 → 心动 → 随机 → 单曲 → 顺序 推进
+        // 枚举顺序与展示/循环顺序一致：顺序 → 心动 → 单曲 → 随机
+        assertEquals(
+            listOf(
+                PlayMode.LIST_LOOP,
+                PlayMode.INTELLIGENCE,
+                PlayMode.SINGLE_LOOP,
+                PlayMode.SHUFFLE
+            ),
+            PlayMode.entries.toList()
+        )
+        // 持久化按枚举名读写，调整顺序后语义不变
+        assertEquals(PlayMode.SHUFFLE, PlayMode.valueOf("SHUFFLE"))
+        assertEquals(PlayMode.SINGLE_LOOP, PlayMode.valueOf("SINGLE_LOOP"))
+        assertEquals(PlayMode.INTELLIGENCE, PlayMode.valueOf("INTELLIGENCE"))
+        assertEquals(PlayMode.LIST_LOOP, PlayMode.valueOf("LIST_LOOP"))
+        // 任意状态起跳都严格按 顺序 → 心动 → 单曲 → 随机 → 顺序 推进
         for (mode in PlayMode.entries) {
             assertEquals(mode.next(), PlayModePolicy.next(mode))
         }

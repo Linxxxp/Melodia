@@ -289,6 +289,9 @@ class PlayerManager(
     override val currentIndex: StateFlow<Int> = playbackQueue.currentIndex
     override val playMode: StateFlow<PlayMode> = playbackQueue.playMode
     override val queue: StateFlow<List<QueueItem>> = playbackQueue.items
+    private val _queueReplaceEvent = MutableStateFlow<QueueReplaceEvent?>(null)
+    override val queueReplaceEvent: StateFlow<QueueReplaceEvent?> = _queueReplaceEvent.asStateFlow()
+    private var queueReplaceEventSeq = 0L
 
     // 当前播放队列项，便于界面提取 localUri 等额外上下文
     override val currentQueueItem: StateFlow<QueueItem?> = combine(playbackQueue.items, playbackQueue.currentIndex) { items, index ->
@@ -786,6 +789,8 @@ class PlayerManager(
         startPositionMs: Long
     ) {
         if (items.isEmpty()) return
+        val beforeQueue = playbackQueue.items.value
+        val beforeIndex = playbackQueue.currentIndex.value
 
         if (playContext != PlaybackController.CONTEXT_PERSONAL_FM) {
             personalFm.cancel()
@@ -833,6 +838,15 @@ class PlayerManager(
         playbackQueue.startContext(playContext)
         playbackQueue.setPlaySource(source)
         playbackQueue.replaceAll(items, startIndex)
+        if (playContext == CONTEXT_INTELLIGENCE && playbackQueue.playMode.value == PlayMode.INTELLIGENCE) {
+            // 进入心动时模式先于异步拉取落定，队列真正替换时补发一次替换事件
+            emitQueueReplaceEvent(
+                beforeQueue,
+                beforeIndex,
+                playbackQueue.items.value,
+                playbackQueue.currentIndex.value
+            )
+        }
         consecutiveErrors = 0
         saveQueueState()
         scheduleQueueLoudness()
@@ -1062,10 +1076,18 @@ class PlayerManager(
         val ctx = playbackQueue.playContext.value
         if (personalFm.isPersonalFm || ctx == SimilarRoamingController.CONTEXT_ROAMING || ctx == PlaybackController.CONTEXT_INTELLIGENCE) return
         val wasShuffle = playbackQueue.playMode.value == PlayMode.SHUFFLE
+        val beforeQueue = playbackQueue.items.value
+        val beforeIndex = playbackQueue.currentIndex.value
         if (!playbackQueue.reverseOrder()) return
         if (wasShuffle) {
             controllerHolder.setRepeatMode(PlayMode.LIST_LOOP)
             stateStore.savePlayMode(PlayMode.LIST_LOOP)
+            emitQueueReplaceEvent(
+                beforeQueue,
+                beforeIndex,
+                playbackQueue.items.value,
+                playbackQueue.currentIndex.value
+            )
         }
         prefetchJob?.cancel()
         prefetchedNextUrl = null
@@ -1083,7 +1105,7 @@ class PlayerManager(
         applyMode(PlayModePolicy.toggleRepeatTarget(playbackQueue.playMode.value), playbackQueue.currentItem())
     }
 
-    // 播放顺序四态循环：顺序 → 心动 → 随机 → 单曲 → 顺序
+    // 播放顺序四态循环：顺序 → 心动 → 单曲 → 随机 → 顺序
     override fun rotatePlayMode() {
         if (personalFm.isPersonalFm) return
         val nextMode = PlayModePolicy.next(playbackQueue.playMode.value)
@@ -1097,9 +1119,13 @@ class PlayerManager(
             return
         }
         val oldMode = playbackQueue.playMode.value
+        val beforeQueue = playbackQueue.items.value
+        val beforeIndex = playbackQueue.currentIndex.value
         val leavingHeart = oldMode == PlayMode.INTELLIGENCE ||
             playbackQueue.playContext.value == CONTEXT_INTELLIGENCE
         if (leavingHeart) {
+            // 取消尚未返回的心动队列拉取，避免离开心动后旧请求又把队列替换回心动列表
+            intelligenceRequestSeq++
             setIntelligencePreferred(false)
             if (playbackQueue.playContext.value == CONTEXT_INTELLIGENCE) {
                 playbackQueue.exitSpecialContext()
@@ -1110,6 +1136,32 @@ class PlayerManager(
         controllerHolder.setRepeatMode(newMode)
         stateStore.savePlayMode(newMode)
         saveQueueState()
+        if (oldMode != newMode) {
+            emitQueueReplaceEvent(
+                beforeQueue,
+                beforeIndex,
+                playbackQueue.items.value,
+                playbackQueue.currentIndex.value
+            )
+        }
+    }
+
+    // 播放模式切换后队列内容/顺序确有变化才发替换事件，携带切换前后快照供界面确定性播放动效
+    private fun emitQueueReplaceEvent(
+        fromQueue: List<QueueItem>,
+        fromIndex: Int,
+        toQueue: List<QueueItem>,
+        toIndex: Int
+    ) {
+        if (fromQueue.isEmpty() || toQueue.isEmpty()) return
+        if (fromQueue.map { it.songId } == toQueue.map { it.songId }) return
+        _queueReplaceEvent.value = QueueReplaceEvent(
+            id = ++queueReplaceEventSeq,
+            fromQueue = fromQueue,
+            fromIndex = fromIndex,
+            toQueue = toQueue,
+            toIndex = toIndex
+        )
     }
 
     // 心动模式激活态直接镜像到播放顺序模式，UI/通知/循环全部消费同一个 playMode 状态
@@ -2629,7 +2681,15 @@ class PlayerManager(
 
     // 关闭漫游并还原备份的队列数据
     override fun disableRoaming() {
+        val beforeQueue = playbackQueue.items.value
+        val beforeIndex = playbackQueue.currentIndex.value
         roaming.disable()
+        emitQueueReplaceEvent(
+            beforeQueue,
+            beforeIndex,
+            playbackQueue.items.value,
+            playbackQueue.currentIndex.value
+        )
     }
 
     // 关闭心动模式并还原进入前备份的队列数据
@@ -2640,7 +2700,15 @@ class PlayerManager(
         }
         setIntelligencePreferred(false)
         if (playbackQueue.playContext.value != CONTEXT_INTELLIGENCE) return
+        val beforeQueue = playbackQueue.items.value
+        val beforeIndex = playbackQueue.currentIndex.value
         playbackQueue.exitSpecialContext()
+        emitQueueReplaceEvent(
+            beforeQueue,
+            beforeIndex,
+            playbackQueue.items.value,
+            playbackQueue.currentIndex.value
+        )
         saveQueueState()
     }
 

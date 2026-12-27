@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,6 +93,7 @@ import com.lin0721.linmusic.BuildConfig
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.QueueReplaceEvent
 import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
 import com.lin0721.linmusic.core.player.domain.LyricLine
@@ -159,6 +161,8 @@ internal fun FullPlayerQueuePage(
     currentIndex: Int,
     isPlaying: Boolean,
     playMode: PlayMode,
+    // 播放模式切换导致队列整体替换的确定性事件
+    queueReplaceEvent: QueueReplaceEvent? = null,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isLyricsLoading: Boolean,
@@ -241,6 +245,12 @@ internal fun FullPlayerQueuePage(
         if (barVisible != null) onBarVisibleChange(show) else localFloatingBarVisible = show
     }
     var lastResetKey by remember { mutableIntStateOf(visibilityResetKey) }
+    // 替换事件跨沉浸/唱片架保留：不在唱片架态时先不消费，回到唱片架可见时再播；
+    // 首次进入播放页时以当前事件号为基线，避免补播进入前遗留的旧事件
+    var handledReplaceEventId by remember { mutableLongStateOf(queueReplaceEvent?.id ?: 0L) }
+    val shelfReplaceEvent = queueReplaceEvent?.takeIf {
+        it.id != handledReplaceEventId && visible && !lyricsMode
+    }
     // 侧边停靠层（侧边唱片架/侧边沉浸）控制栏始终显示；只有全屏两种形态参与 5 秒静置隐藏
     val panelSideDocked = onToggleSidebarFullscreen != null && !isSidebarFullscreen
     // 静置隐藏顺序：播放中歌曲信息先淡出，淡出完成后再隐藏按钮；暂停时信息与按钮保持可见，恢复播放后回到 5 秒规则
@@ -848,7 +858,8 @@ internal fun FullPlayerQueuePage(
                                     currentIndex = currentIndex,
                                     isPlaying = isPlaying,
                                     onPlayAtIndex = onPlayAtIndex,
-                                    playMode = playMode,
+                                    replaceEvent = shelfReplaceEvent,
+                                    onReplaceEventHandled = { handledReplaceEventId = it },
                                     recenterRequest = recenterRequest,
                                     interactionChannel = interactionChannel,
                                     // 触摸唱片信息条与触摸整页其它区域走同一套顶栏/底栏显示与 5 秒静置重置

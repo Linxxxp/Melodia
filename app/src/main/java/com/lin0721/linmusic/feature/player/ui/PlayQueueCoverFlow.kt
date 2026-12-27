@@ -64,8 +64,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.CoverSizeEdge
-import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.QueueReplaceEvent
 import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
@@ -81,6 +81,7 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -240,8 +241,9 @@ internal fun PlayQueueCoverFlow(
     currentIndex: Int,
     isPlaying: Boolean,
     onPlayAtIndex: (Int) -> Unit,
-    // 播放顺序模式：模式切换（如心动→随机）本身即代表整队重排，即使随机结果碰巧像单次拖动也触发替换动效
-    playMode: PlayMode = PlayMode.LIST_LOOP,
+    // 播放模式切换导致队列内容/顺序变化时由播放器层发出的确定性替换事件（携带前后队列快照）
+    replaceEvent: QueueReplaceEvent? = null,
+    onReplaceEventHandled: (Long) -> Unit = {},
     // 外部（唱片架页）空白处双击时递增，用于把正在播放的那张滑回居中
     recenterRequest: Int = 0,
     // 整页任意触摸都会投递一次，用来重置静置计时
@@ -282,8 +284,10 @@ internal fun PlayQueueCoverFlow(
     // 上一次观测到的队列实例与当前下标：用来区分「真正的切歌」和「切随机/列表导致的队列重排」
     var observedQueue by remember { mutableStateOf(queue) }
     var observedIndex by remember { mutableIntStateOf(currentIndex) }
-    // 上一次观测到的播放模式：模式切换（心动→随机等）本身即整队重排信号
-    var observedPlayMode by remember { mutableStateOf(playMode) }
+    // 替换动画代次：重启动画时让旧协程的收尾不再改写新动画状态
+    var replaceGeneration by remember { mutableIntStateOf(0) }
+    val latestQueue by rememberUpdatedState(queue)
+    val latestIndex by rememberUpdatedState(currentIndex)
     DisposableEffect(Unit) {
         onDispose { replaceJob?.cancel() }
     }
@@ -497,15 +501,137 @@ internal fun PlayQueueCoverFlow(
                 maxOf(centered, browsingAlpha)
             }
 
-            // 队列整体替换（切随机/列表、反转、整表替换等）：先回中当前播放项，再让旧唱片收拢到当前唱片背后，
+            // 启动四段替换动效：回中 → 旧唱片收拢 → 切换新列表 → 新唱片散开。
+            // 每次启动递增代次，旧协程即使稍后收尾也不会覆盖新动画状态；连续快速切换直接重启
+            fun startQueueReplace(
+                fromQueue: List<QueueItem>,
+                fromIndex: Int,
+                targetQueueFallback: List<QueueItem>,
+                targetIndexFallback: Int
+            ) {
+                if (fromQueue.isEmpty() || targetQueueFallback.isEmpty()) return
+                settleJob?.cancel()
+                replaceJob?.cancel()
+                replaceJob = null
+                // 视觉起点：连续快速切换时事件携带的 from 可能是界面从未展示过的中间队列，
+                // 若当前画面既不是事件前快照也不是目标队列，就从当前实际展示的队列重启，避免跳变
+                val displayedMatchesFrom = sameQueueSongOrder(displayedQueue, fromQueue)
+                val displayedIsTarget = sameQueueSongOrder(displayedQueue, targetQueueFallback)
+                val useDisplayedAsSource = displayedQueue.isNotEmpty() &&
+                    !displayedMatchesFrom && !displayedIsTarget
+                val visualQueue = if (useDisplayedAsSource) displayedQueue else fromQueue
+                val sourceIndex = (if (useDisplayedAsSource) displayedIndex else fromIndex)
+                    .coerceIn(0, visualQueue.lastIndex)
+                val keepBrowsingOffset = sameQueueSongOrder(displayedQueue, visualQueue)
+                displayedQueue = visualQueue
+                displayedIndex = sourceIndex
+                // 已经在展示旧队列时保留当前浏览偏移，让回中阶段把唱片滑回居中；否则直接落在旧当前项
+                if (!keepBrowsingOffset) page = sourceIndex.toFloat()
+                val generation = ++replaceGeneration
+                replaceActive = true
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        // 1. 当前播放唱片未居中时先滑回居中，作为后续汇聚的锚点
+                        val oldSize = visualQueue.size
+                        val oldCurrentSlot = sourceIndex +
+                            ((page - sourceIndex) / oldSize).roundToInt() * oldSize
+                        if (abs(oldCurrentSlot - page) > 0.01f) {
+                            browsing = true
+                            animatePageTo(
+                                target = oldCurrentSlot.toFloat(),
+                                velocityPxPerSec = 0f,
+                                stiffness = QUEUE_REPLACE_RECENTER_STIFFNESS
+                            )
+                            browsing = false
+                        }
+                        // 2. 后方原有唱片向当前播放唱片背后汇聚收拢；连续快速切换时从当前汇聚进度续播，不跳回散开位
+                        replaceConverge.animateTo(
+                            targetValue = 1f,
+                            animationSpec = motion.tween(
+                                durationMillis = QUEUE_REPLACE_GATHER_MS,
+                                easing = QueueReplaceGatherEasing
+                            )
+                        )
+                        // 3. 解析最新目标：若队列流晚于事件到达仍停在切换前快照或当前旧画面，则使用事件携带的新队列
+                        val latestQ = latestQueue
+                        val latestI = latestIndex
+                        val latestMatchesTarget = sameQueueSongOrder(latestQ, targetQueueFallback)
+                        val latestIsStale = !latestMatchesTarget && (
+                            latestQ.isEmpty() ||
+                                sameQueueSongOrder(latestQ, fromQueue) ||
+                                sameQueueSongOrder(latestQ, visualQueue)
+                            )
+                        val targetQueue = if (latestIsStale) targetQueueFallback else latestQ
+                        val targetIndex = (if (latestIsStale) targetIndexFallback else latestI)
+                            .coerceIn(0, (targetQueue.size - 1).coerceAtLeast(0))
+                        displayedQueue = targetQueue
+                        displayedIndex = targetIndex
+                        page = targetIndex.toFloat()
+                        observedQueue = targetQueue
+                        observedIndex = targetIndex
+                        // 4. 新列表唱片从当前唱片背后散开回各自位置
+                        replaceConverge.animateTo(
+                            targetValue = 0f,
+                            animationSpec = motion.tween(
+                                durationMillis = QUEUE_REPLACE_SPREAD_MS,
+                                easing = QueueReplaceSpreadEasing
+                            )
+                        )
+                        // 过渡期间若有普通队列/下标变化未走替换流程，收尾时对齐到最新状态
+                        val endQueue = latestQueue
+                        val endIndex = latestIndex
+                        if (endQueue.isNotEmpty() && endIndex in endQueue.indices &&
+                            (endQueue !== displayedQueue || endIndex != displayedIndex)
+                        ) {
+                            val centerSlot = page.roundToInt()
+                            val centerSongId = displayedQueue.getOrNull(
+                                modulo(centerSlot, displayedQueue.size)
+                            )?.songId
+                            val newSlot = endQueue.indexOfFirst { it.songId == centerSongId }
+                            page = if (newSlot >= 0) {
+                                val wrap = ((page - newSlot) / endQueue.size).roundToInt() * endQueue.size
+                                newSlot + wrap + (page - centerSlot)
+                            } else {
+                                endIndex.toFloat()
+                            }
+                            displayedQueue = endQueue
+                            displayedIndex = endIndex
+                            observedQueue = endQueue
+                            observedIndex = endIndex
+                        }
+                    } finally {
+                        if (replaceGeneration == generation) {
+                            replaceActive = false
+                            replaceJob = null
+                        }
+                    }
+                }
+                replaceJob = job
+                job.start()
+            }
+
+            // 播放模式切换导致的整队替换：播放器层在队列/模式都落定后发出事件，携带前后快照，
+            // 不再依赖多个 StateFlow 的到达顺序；不在唱片架态时事件保留到回到唱片架再播
+            LaunchedEffect(replaceEvent?.id, animateQueueReplace) {
+                val event = replaceEvent ?: return@LaunchedEffect
+                if (!animateQueueReplace) return@LaunchedEffect
+                startQueueReplace(
+                    fromQueue = event.fromQueue,
+                    fromIndex = event.fromIndex,
+                    targetQueueFallback = event.toQueue,
+                    targetIndexFallback = event.toIndex
+                )
+                onReplaceEventHandled(event.id)
+            }
+
+            // 队列整体替换（反转、整表替换等非模式切换）：先回中当前播放项，再让旧唱片收拢到当前唱片背后，
             // 收拢到位后切换成新列表，新唱片从当前唱片背后散开；普通切歌/拖动/增量增删仍走原即时逻辑
-            LaunchedEffect(queue, currentIndex, animateQueueReplace, playMode) {
+            LaunchedEffect(queue, currentIndex, animateQueueReplace) {
                 val newQueue = queue
                 val newIndex = currentIndex
-                val modeChanged = playMode != observedPlayMode
-                observedPlayMode = playMode
-                val sameObserved = newQueue === observedQueue && newIndex == observedIndex && !modeChanged
+                val sameObserved = newQueue === observedQueue && newIndex == observedIndex
                 if (!animateQueueReplace && replaceActive) {
+                    replaceGeneration++
                     replaceJob?.cancel()
                     replaceJob = null
                     replaceConverge.snapTo(0f)
@@ -529,6 +655,7 @@ internal fun PlayQueueCoverFlow(
                 observedQueue = newQueue
                 observedIndex = newIndex
                 if (newQueue.isEmpty() || newIndex !in newQueue.indices) {
+                    replaceGeneration++
                     replaceJob?.cancel()
                     replaceJob = null
                     replaceConverge.snapTo(0f)
@@ -540,18 +667,7 @@ internal fun PlayQueueCoverFlow(
                     return@LaunchedEffect
                 }
                 if (replaceActive) {
-                    // 过渡途中队列又变：取消当前过渡并直接落到最新队列，避免旧新列表交叉错位
-                    replaceJob?.cancel()
-                    replaceJob = null
-                    replaceConverge.snapTo(0f)
-                    replaceActive = false
-                    settleJob?.cancel()
-                    displayedQueue = newQueue
-                    displayedIndex = newIndex
-                    page = (
-                        newIndex + ((page - newIndex) / newQueue.size).roundToInt() * newQueue.size
-                        ).toFloat()
-                    browsing = false
+                    // 替换动效进行中：由替换流程统一消费最新队列，不在这里取消动画
                     return@LaunchedEffect
                 }
                 val oldQueue = displayedQueue
@@ -560,51 +676,9 @@ internal fun PlayQueueCoverFlow(
                 val newSongId = newQueue.getOrNull(newIndex)?.songId
 
                 if (queueChanged && animateQueueReplace && oldQueue.isNotEmpty() &&
-                    isWholesaleQueueChange(oldQueue, newQueue, modeChanged)
+                    isWholesaleQueueChange(oldQueue, newQueue)
                 ) {
-                    settleJob?.cancel()
-                    replaceJob?.cancel()
-                    replaceActive = true
-                    replaceJob = scope.launch {
-                        try {
-                            // 1. 当前播放唱片未居中时先滑回居中，作为后续汇聚的锚点
-                            val oldSize = oldQueue.size
-                            val oldCurrentSlot = oldIndex +
-                                ((page - oldIndex) / oldSize).roundToInt() * oldSize
-                            if (abs(oldCurrentSlot - page) > 0.01f) {
-                                browsing = true
-                                animatePageTo(
-                                    target = oldCurrentSlot.toFloat(),
-                                    velocityPxPerSec = 0f,
-                                    stiffness = QUEUE_REPLACE_RECENTER_STIFFNESS
-                                )
-                                browsing = false
-                            }
-                            // 2. 后方原有唱片向当前播放唱片背后汇聚收拢
-                            replaceConverge.snapTo(0f)
-                            replaceConverge.animateTo(
-                                targetValue = 1f,
-                                animationSpec = motion.tween(
-                                    durationMillis = QUEUE_REPLACE_GATHER_MS,
-                                    easing = QueueReplaceGatherEasing
-                                )
-                            )
-                            // 3. 收拢到位后切换成新播放列表，新当前项落在居中锚点
-                            displayedQueue = newQueue
-                            displayedIndex = newIndex
-                            page = newIndex.toFloat()
-                            // 4. 新列表唱片从当前唱片背后散开回各自位置
-                            replaceConverge.animateTo(
-                                targetValue = 0f,
-                                animationSpec = motion.tween(
-                                    durationMillis = QUEUE_REPLACE_SPREAD_MS,
-                                    easing = QueueReplaceSpreadEasing
-                                )
-                            )
-                        } finally {
-                            replaceActive = false
-                        }
-                    }
+                    startQueueReplace(oldQueue, oldIndex, newQueue, newIndex)
                     return@LaunchedEffect
                 }
 
@@ -852,6 +926,16 @@ internal fun PlayQueueCoverFlow(
 
 // 环形排布取模：负数也能落回 [0, size)
 private fun modulo(value: Int, size: Int): Int = ((value % size) + size) % size
+
+// 队列顺序是否一致（按曲目身份序列比较，重复曲目也能区分先后）
+private fun sameQueueSongOrder(a: List<QueueItem>, b: List<QueueItem>): Boolean {
+    if (a === b) return true
+    if (a.size != b.size) return false
+    for (i in a.indices) {
+        if (a[i].songId != b[i].songId) return false
+    }
+    return true
+}
 
 // 队列整体替换判定：整表替换或整体重排（心动↔随机、切列表、反转）返回 true；
 // 普通切歌（下标变化）、单曲拖动排序、增量追加/插播/移除/上滑清理保持原即时逻辑，不触发分阶段动效。

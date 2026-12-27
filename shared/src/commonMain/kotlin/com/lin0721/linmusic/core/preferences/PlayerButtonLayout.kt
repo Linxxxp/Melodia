@@ -13,7 +13,7 @@ enum class PlayerButton(
 ) {
     SHUFFLE("shuffle", "随机开关", allowInSlot = true, allowInActionRow = false),
     REPEAT("repeat", "循环模式", allowInSlot = true, allowInActionRow = false),
-    PLAY_MODE("playMode", "播放模式（三态）", allowInSlot = true, allowInActionRow = false),
+    PLAY_MODE("playMode", "播放模式（四态）", allowInSlot = true, allowInActionRow = false),
     HEART_MODE("heartMode", "心动模式", allowInSlot = true, allowInActionRow = false),
     LIKE("like", "喜欢", allowInSlot = true, allowInActionRow = false),
     DISLIKE("dislike", "不喜欢", allowInSlot = true, allowInActionRow = false),

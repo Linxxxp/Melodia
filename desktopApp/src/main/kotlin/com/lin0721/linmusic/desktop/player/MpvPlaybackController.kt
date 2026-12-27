@@ -801,9 +801,9 @@ class MpvPlaybackController(
         if (personalFm.isPersonalFm) return
         applyMode(
             when (playbackQueue.playMode.value) {
-                PlayMode.LIST_LOOP -> PlayMode.SHUFFLE
-                PlayMode.SHUFFLE -> PlayMode.SINGLE_LOOP
-                PlayMode.SINGLE_LOOP, PlayMode.INTELLIGENCE -> PlayMode.LIST_LOOP
+                PlayMode.LIST_LOOP -> PlayMode.SINGLE_LOOP
+                PlayMode.SINGLE_LOOP -> PlayMode.SHUFFLE
+                PlayMode.SHUFFLE, PlayMode.INTELLIGENCE -> PlayMode.LIST_LOOP
             }
         )
     }

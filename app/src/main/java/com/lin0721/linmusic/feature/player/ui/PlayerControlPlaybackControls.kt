@@ -265,11 +265,11 @@ internal fun PlayerSlotButton(
             )
         }
         PlayerButton.PLAY_MODE.key -> MelodiaIconButton(
-            // 四态循环：顺序 → 心动 → 随机 → 单曲 → 顺序（复用同一组回调用同一个 playMode 状态）
+            // 四态循环：顺序 → 心动 → 单曲 → 随机 → 顺序（复用同一组回调用同一个 playMode 状态）
             onClick = when (playMode) {
                 PlayMode.LIST_LOOP -> onToggleIntelligence
-                PlayMode.INTELLIGENCE -> onToggleShuffle
-                PlayMode.SHUFFLE, PlayMode.SINGLE_LOOP -> onToggleRepeat
+                PlayMode.INTELLIGENCE -> onToggleRepeat
+                PlayMode.SINGLE_LOOP, PlayMode.SHUFFLE -> onToggleShuffle
             },
             modifier = modifier
         ) {

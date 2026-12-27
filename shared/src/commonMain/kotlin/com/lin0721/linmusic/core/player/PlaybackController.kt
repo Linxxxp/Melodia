@@ -19,9 +19,20 @@ data class NowPlaying(
 // 接口实际下发的音质档位，按 songId 绑定，界面需与当前曲目比对后再展示
 data class PlaybackLevel(val songId: Long, val level: String)
 
+// 播放模式切换导致队列内容/顺序变化时由播放器层发出的确定性替换事件：
+// 携带切换前后的队列快照，界面无需依赖多个 StateFlow 的到达先后或再次猜测模式变化
+data class QueueReplaceEvent(
+    val id: Long,
+    val fromQueue: List<QueueItem>,
+    val fromIndex: Int,
+    val toQueue: List<QueueItem>,
+    val toIndex: Int
+)
+
 private val NO_PLAYBACK_LEVEL: StateFlow<PlaybackLevel?> = MutableStateFlow(null)
 private val NO_PLAYBACK_QUALITY: StateFlow<PlaybackQuality?> = MutableStateFlow(null)
 private val NO_PLAYBACK_SOURCE: StateFlow<PlaybackSourceInfo?> = MutableStateFlow(null)
+private val NO_QUEUE_REPLACE_EVENT: StateFlow<QueueReplaceEvent?> = MutableStateFlow(null)
 private val DEFAULT_PLAYBACK_SPEED: StateFlow<Float> = MutableStateFlow(PodcastSpeedPolicy.DEFAULT_SPEED)
 private val NO_INTELLIGENCE_PREFERRED: StateFlow<Boolean> = MutableStateFlow(false)
 private val NO_PLAYBACK_TERMINAL_STATE: StateFlow<PlaybackTerminalState> =
@@ -70,6 +81,8 @@ interface PlaybackController {
     val currentIndex: StateFlow<Int>
     val playMode: StateFlow<PlayMode>
     val queue: StateFlow<List<QueueItem>>
+    // 播放模式切换造成的队列整体替换事件；默认不提供，由具体播放器实现
+    val queueReplaceEvent: StateFlow<QueueReplaceEvent?> get() = NO_QUEUE_REPLACE_EVENT
     val currentQueueItem: StateFlow<QueueItem?>
     val previousQueueItem: StateFlow<QueueItem?>
     val nextQueueItem: StateFlow<QueueItem?>

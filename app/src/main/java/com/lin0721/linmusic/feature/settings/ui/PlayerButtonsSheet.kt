@@ -745,32 +745,38 @@ private fun ButtonCandidateGrid(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (item == PlayerButton.PLAY_MODE) {
-                            // 三态模式用三个小图标并排示意，与循环模式区分
+                            // 四态模式用四个小图标按循环顺序并排示意，与循环模式区分
                             Box(
                                 modifier = Modifier.height(22.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = MelodiaIcons.Repeat,
                                         contentDescription = null,
                                         tint = iconTint,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Icon(
+                                        imageVector = MelodiaIcons.Sparkle,
+                                        contentDescription = null,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(12.dp)
                                     )
                                     Icon(
                                         imageVector = MelodiaIcons.RepeatOne,
                                         contentDescription = null,
                                         tint = iconTint,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
                                     Icon(
                                         imageVector = MelodiaIcons.Shuffle,
                                         contentDescription = null,
                                         tint = iconTint,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
                                 }
                             }

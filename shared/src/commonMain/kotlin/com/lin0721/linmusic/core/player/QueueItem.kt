@@ -14,18 +14,19 @@ import com.lin0721.linmusic.core.source.MusicPlatform
 import kotlinx.serialization.Serializable
 import kotlin.math.absoluteValue
 
-// 播放顺序四态：顺序 → 心动 → 随机 → 单曲 → 顺序
+// 播放顺序四态：顺序 → 心动 → 单曲 → 随机 → 顺序
+// 枚举顺序与展示/循环顺序一致；持久化按枚举名读写，顺序调整不影响已保存值语义
 enum class PlayMode {
     LIST_LOOP,
     INTELLIGENCE,
-    SHUFFLE,
-    SINGLE_LOOP;
+    SINGLE_LOOP,
+    SHUFFLE;
 
     fun next(): PlayMode = when (this) {
         LIST_LOOP -> INTELLIGENCE
-        INTELLIGENCE -> SHUFFLE
-        SHUFFLE -> SINGLE_LOOP
-        SINGLE_LOOP -> LIST_LOOP
+        INTELLIGENCE -> SINGLE_LOOP
+        SINGLE_LOOP -> SHUFFLE
+        SHUFFLE -> LIST_LOOP
     }
 
     val isHeartMode: Boolean get() = this == INTELLIGENCE

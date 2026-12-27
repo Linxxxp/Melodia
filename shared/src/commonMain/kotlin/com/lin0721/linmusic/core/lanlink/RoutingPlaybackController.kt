@@ -9,6 +9,7 @@ import com.lin0721.linmusic.core.player.PlaySource
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.PlaybackLevel
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.QueueReplaceEvent
 import com.lin0721.linmusic.core.source.MusicPlatform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -63,6 +64,8 @@ open class RoutingPlaybackController(
     override val currentIndex: StateFlow<Int> = routeFlow(localController.currentIndex, remoteController.currentIndex)
     override val playMode: StateFlow<PlayMode> = routeFlow(localController.playMode, remoteController.playMode)
     override val queue: StateFlow<List<QueueItem>> = routeFlow(localController.queue, remoteController.queue)
+    // 队列替换动效只服务本机唱片架；远端播放器不产生本地替换事件
+    override val queueReplaceEvent: StateFlow<QueueReplaceEvent?> get() = localController.queueReplaceEvent
     override val currentQueueItem: StateFlow<QueueItem?> = routeFlow(localController.currentQueueItem, remoteController.currentQueueItem)
     override val previousQueueItem: StateFlow<QueueItem?> = routeFlow(localController.previousQueueItem, remoteController.previousQueueItem)
     override val nextQueueItem: StateFlow<QueueItem?> = routeFlow(localController.nextQueueItem, remoteController.nextQueueItem)

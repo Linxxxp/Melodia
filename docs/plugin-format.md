@@ -417,7 +417,7 @@ API 1.5 起，区域的值也可以写成带 `layout` 字段的对象，用来�
 | `miniLyric` | 单行歌词（Android；迷你播放器 API 1.6 起可用） | |
 | `progress` | 进度条 | `showTime` |
 | `time` | 播放时间文字（Android API 1.6，桌面 API 1.7） | `format`：`position`（默认）、`duration`、`remaining`、`both`（如 0:12 / 3:45）；`style`、`size` |
-| `controls` | 播放控制 | `buttons`：`shuffle`、`previous`、`playPause`、`next`、`repeat`、`playMode`（单键按列表循环、单曲循环、随机切换；Android API 1.6，桌面 API 1.7）；`size`；`variant`：`default`、`plain`（播放键也是无底色图标）、`outlined`（圆形描边），API 1.7，迷你播放器不支持 |
+| `controls` | 播放控制 | `buttons`：`shuffle`、`previous`、`playPause`、`next`、`repeat`、`playMode`（单键按顺序播放、心动模式、单曲循环、随机播放循环切换，桌面端无心动模式；Android API 1.6，桌面 API 1.7）；`size`；`variant`：`default`、`plain`（播放键也是无底色图标）、`outlined`（圆形描边），API 1.7，迷你播放器不支持 |
 | `actions` | 操作按钮 | `buttons`，桌面：`desktopLyric`、`lyricsView`、`queue`、`device`、`volume`、`miniPlayer`、`fullscreen`；Android：`device`、`queue`、`share`、`quality`、`more`，API 1.6 起另有 `sleepTimer`、`comments`、`lyrics`（打开全屏歌词） |
 | `lyricsCard` | 歌词卡（Android） | |
 | `lyricsView` | 整页滚动歌词，跟随用户的歌词设置，点某行跳到那里；每个布局（含每条变体）只能有一个（Android 全屏页，API 1.6） | |
@@ -439,7 +439,7 @@ API 1.6 起，播放器区域里 `text` 的文字和任意节点的 `visible` �
 | `source` | 播放来源名称，如「每日推荐」、歌单名 |
 | `quality` | 音质标签，如「无损」；用户关掉音质显示或播客时为空 |
 | `playing` / `liked` / `isPodcast` / `hasLyrics` | 布尔值；桌面端 `hasLyrics` 在歌词加载中也为 `true` |
-| `playMode` | `listLoop`、`singleLoop`、`shuffle` |
+| `playMode` | `listLoop`、`heartMode`、`singleLoop`、`shuffle` |
 
 ```json
 { "type": "text", "text": "$player.quality", "visible": "$player.quality" }

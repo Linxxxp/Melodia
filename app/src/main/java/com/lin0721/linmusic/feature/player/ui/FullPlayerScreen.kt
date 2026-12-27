@@ -93,6 +93,7 @@ import com.lin0721.linmusic.core.model.playbackSourceLabel
 import com.lin0721.linmusic.core.player.NowPlaying
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.QueueReplaceEvent
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlayerManager
 import com.lin0721.linmusic.core.player.CoverSizeLarge
@@ -376,6 +377,7 @@ private fun FullPlayerScreenContent(
     // 心动激活态与播放顺序四态共用同一个 playMode 状态，不再读独立 flag
     val intelligencePreferred = playMode.isHeartMode
     val queue by viewModel.playerManager.queue.collectAsStateWithLifecycle()
+    val queueReplaceEvent by viewModel.playerManager.queueReplaceEvent.collectAsStateWithLifecycle()
     val currentQueueIndex by viewModel.playerManager.currentIndex.collectAsStateWithLifecycle()
     val currentQueueItem by viewModel.playerManager.currentQueueItem.collectAsStateWithLifecycle()
     val onDislikeNotSupported: () -> Unit = {
@@ -1991,6 +1993,7 @@ private fun FullPlayerScreenContent(
             currentQueueIndex = currentQueueIndex,
             isPlaying = visualPlaying,
             playMode = playMode,
+            queueReplaceEvent = queueReplaceEvent,
             lyrics = songDetailState.miniLyricLines,
             currentLyricIndex = currentLyricIndex,
             isLyricsLoading = songDetailState.isMiniLyricLoading,
@@ -2335,6 +2338,7 @@ private fun FullPlayerQueueFormHost(
     currentQueueIndex: Int,
     isPlaying: Boolean,
     playMode: PlayMode,
+    queueReplaceEvent: QueueReplaceEvent? = null,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isLyricsLoading: Boolean,
@@ -2376,6 +2380,7 @@ private fun FullPlayerQueueFormHost(
         currentIndex = currentQueueIndex,
         isPlaying = isPlaying,
         playMode = playMode,
+        queueReplaceEvent = queueReplaceEvent,
         lyrics = lyrics,
         currentLyricIndex = currentLyricIndex,
         isLyricsLoading = isLyricsLoading,
@@ -2478,6 +2483,7 @@ private fun FullPlayerQueueOverlay(
     currentIndex: Int,
     isPlaying: Boolean,
     playMode: PlayMode,
+    queueReplaceEvent: QueueReplaceEvent? = null,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
     isLyricsLoading: Boolean,
@@ -2518,6 +2524,7 @@ private fun FullPlayerQueueOverlay(
         currentIndex = currentIndex,
         isPlaying = isPlaying,
         playMode = playMode,
+        queueReplaceEvent = queueReplaceEvent,
         lyrics = lyrics,
         currentLyricIndex = currentLyricIndex,
         isLyricsLoading = isLyricsLoading,
