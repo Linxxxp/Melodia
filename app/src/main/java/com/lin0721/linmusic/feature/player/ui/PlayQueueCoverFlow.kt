@@ -805,6 +805,7 @@ private fun CoverFlowCard(
                 )
                 LikedCoverRibbon(
                     liked = liked,
+                    coverUrl = rawCoverUrl,
                     modifier = Modifier.matchParentSize()
                 )
             }

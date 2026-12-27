@@ -196,6 +196,10 @@ class MelodiaApplication : Application() {
             localPlayerManager,
             onKeyReceived = mediaClaim::publishNow
         )
+        // 零跑宿主是确定车型：启动时直接同步注册，避免等待 DataStore 首次发射期间漏按键
+        if (mediaClaim.isLeapmotorHost) {
+            steeringControl.register()
+        }
         appScope.launch {
             settingsPreferences.carMode.distinctUntilChanged().collect { carMode ->
                 BluetoothReceiver.setEnabled(this@MelodiaApplication, carMode)
@@ -276,6 +280,8 @@ class MelodiaApplication : Application() {
                     lanLinkStarted = false
                     lanLinkRuntimeJob?.cancel()
                     lanLinkRuntimeJob = null
+                    remoteCoordinator.stop()
+                    mediaRouteCoordinator.stop()
                     androidLanNetworkMonitor.stop()
                     lanLinkAndroidClient.stop()
                     androidVolumeBridge.stop()

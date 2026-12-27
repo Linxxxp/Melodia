@@ -14,6 +14,7 @@ import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,13 +59,15 @@ class LanLinkMediaRouteCoordinator(
 
     private var routerBridge: MediaRouter2Bridge? = null
 
+    private var startJob: Job? = null
+
     fun start() {
         if (started) return
         started = true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
 
         val remoteController = routingPlaybackController.coordinator.remoteController
-        scope.launch {
+        startJob = scope.launch {
             combine(
                 lanLinkClient.enabled,
                 settingsPreferences.lanLinkBackgroundKeepalive,
@@ -98,6 +101,22 @@ class LanLinkMediaRouteCoordinator(
                     _routingControllerId.value = null
                 }
             }
+        }
+    }
+
+    // 局域网联动关闭时彻底停止：取消路由同步协程、释放系统路由会话并撤销 MediaRouter2 回调
+    fun stop() {
+        if (!started) return
+        started = false
+        startJob?.cancel()
+        startJob = null
+        _routingControllerId.value = null
+        _routeSnapshot.value = null
+        providerBridge?.publishRoutes(null)
+        providerBridge?.syncSession(null, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            routerBridge?.releaseAndUnregister()
+            routerBridge = null
         }
     }
 

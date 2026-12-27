@@ -296,6 +296,7 @@ fun FullPlayerCoverArt(
                                 }
                                 LikedCoverRibbon(
                                     liked = isLiked,
+                                    coverUrl = coverUrl,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

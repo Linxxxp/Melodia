@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -181,6 +182,21 @@ class LikedRibbonGeometryTest {
         assertEquals(side, g.innerEndX, 0.001f)
         // 丝带半透明
         assertTrue(LIKED_RIBBON_ALPHA in 0.1f..0.95f)
+    }
+
+    @Test
+    fun `ribbon gradient keeps shared alpha and uses cover main color with fallback red`() {
+        val fallback = likedRibbonGradientColors(LikedRibbonFallbackBase)
+        assertEquals(3, fallback.size)
+        fallback.forEach { assertEquals(LIKED_RIBBON_ALPHA, it.alpha, 0.01f) }
+        fun luminance(c: Color): Float = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+        // 外沿提亮、内沿压暗，带身横向呈连续明暗渐变
+        assertTrue(luminance(fallback[0]) > luminance(fallback[1]))
+        assertTrue(luminance(fallback[1]) > luminance(fallback[2]))
+        // 取到封面主色时保留主色色相，不再固定红色
+        val coverBlue = likedRibbonGradientColors(Color(0xFF1E88E5))
+        assertEquals(LIKED_RIBBON_ALPHA, coverBlue[1].alpha, 0.01f)
+        assertTrue(coverBlue[1].blue > coverBlue[1].red)
     }
 
     @Test

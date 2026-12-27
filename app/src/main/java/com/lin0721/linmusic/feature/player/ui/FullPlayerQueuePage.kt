@@ -108,11 +108,8 @@ import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
-import com.lin0721.linmusic.core.ui.theme.MelodiaOrientationClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
-import com.lin0721.linmusic.core.ui.theme.rememberMelodiaOrientationClass
-import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.PlayerMorphSpec
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
@@ -453,27 +450,20 @@ internal fun FullPlayerQueuePage(
                     ) {
                         val maxW = maxWidth
                         val maxH = maxHeight
-                        // 竖屏统一走侧边栏布局与尺寸：内容宽度按侧边面板宽度居中收口，
-                        // 不套用横屏全屏的左右分栏/大封面几何；横屏保持原有侧边 ↔ 全屏插值。
-                        val isPortrait = rememberMelodiaOrientationClass() == MelodiaOrientationClass.Portrait
-                        val sidebarWidth = rememberMelodiaPlayerPanelWidth()
-                        val layoutW = if (isPortrait) minOf(maxW, sidebarWidth) else maxW
-                        val layoutLeft = ((maxW - layoutW) / 2).coerceAtLeast(0.dp)
                         // 六形态分层：侧边停靠层（面板存在且非全屏）与全屏层各自维护状态，
                         // 但侧边↔全屏过渡使用宿主同一条全屏进度，避免容器宽度与内容各自跑一套弹簧导致抖动/跳变
                         val hasDockToggle = onToggleSidebarFullscreen != null
                         val hostSideDocked = panelSideDocked
                         val hostFullscreenProgress = layerFullscreenProgress?.invoke()?.coerceIn(0f, 1f)
                         // dockT = 0 侧边停靠层（封面在上、歌词在下）→ 1 全屏层（封面在侧、歌词在另一侧）。
-                        // 竖屏始终锁定侧边规则；侧边沉浸稳定时宿主进度恒为 0，绝不会被全屏尺寸撑开。
+                        // 侧边沉浸稳定时宿主进度恒为 0，因此只走停靠几何，绝不会被全屏尺寸撑开。
                         val dockT = when {
-                            isPortrait -> 0f
                             hostFullscreenProgress != null -> hostFullscreenProgress
                             hostSideDocked -> 0f
                             else -> 1f
                         }
                         // 宽度相关度量全部连续插值，避免过渡经过 600dp 阈值时几何来源瞬间切换造成跳变
-                        val wideProgress = ((layoutW - 560.dp) / 80.dp).coerceIn(0f, 1f)
+                        val wideProgress = ((maxW - 560.dp) / 80.dp).coerceIn(0f, 1f)
                         val panelAtStart = LocalMelodiaPlayerPanelAtStart.current
                         val sidePadding = lerpDp(10.dp, 16.dp, wideProgress)
                         val coverGap = lerpDp(18.dp, 28.dp, wideProgress)
@@ -482,33 +472,32 @@ internal fun FullPlayerQueuePage(
                         val shelfFlowHeight = (
                             maxH - QueueTopBarReserve - QueueMiniLyricBlockHeight - QueueBottomBarReserve
                             ).coerceAtLeast(1.dp)
-                        val fullCoverSize = queueShelfCoverSize(layoutW, shelfFlowHeight)
-                        val fullCoverLeftRel = if (panelAtStart) {
+                        val fullCoverSize = queueShelfCoverSize(maxW, shelfFlowHeight)
+                        val fullCoverLeft = if (panelAtStart) {
                             coverLeftInset
                         } else {
-                            (layoutW - coverLeftInset - fullCoverSize).coerceAtLeast(0.dp)
+                            (maxW - coverLeftInset - fullCoverSize).coerceAtLeast(0.dp)
                         }
-                        val fullLyricsStartRel = if (panelAtStart) {
+                        val fullLyricsStart = if (panelAtStart) {
                             coverLeftInset + fullCoverSize + coverGap
                         } else {
                             sidePadding
                         }
-                        val fullLyricsWidthRel = if (panelAtStart) {
-                            (layoutW - fullLyricsStartRel - sidePadding).coerceAtLeast(1.dp)
+                        val fullLyricsWidth = if (panelAtStart) {
+                            (maxW - fullLyricsStart - sidePadding).coerceAtLeast(1.dp)
                         } else {
-                            (layoutW - coverLeftInset - fullCoverSize - coverGap - sidePadding)
+                            (maxW - coverLeftInset - fullCoverSize - coverGap - sidePadding)
                                 .coerceAtLeast(1.dp)
                         }
-                        val fullCoverLeft = layoutLeft + fullCoverLeftRel
                         // 侧边层：封面按面板尺寸水平居中靠上；顶部按钮到下间距与封面到下方歌词间距相等
-                        val dockCoverSize = minOf(layoutW - sidePadding * 2, maxH * 0.36f, 260.dp)
+                        val dockCoverSize = minOf(maxW - sidePadding * 2, maxH * 0.36f, 260.dp)
                             .coerceAtLeast(72.dp)
                         val topBarButtonsBottom = FullPlayerTopBarTopInset + FullPlayerTopBarButtonSize
                         val dockCoverTop = topBarButtonsBottom + MelodiaSpacing.md
                         val dockLyricsTop = dockCoverTop + dockCoverSize + MelodiaSpacing.md
                         val dockLyricsHeight = (maxH - dockLyricsTop - QueueBottomBarReserve)
                             .coerceAtLeast(80.dp)
-                        val dockLyricsWidth = (layoutW - sidePadding * 2).coerceAtLeast(1.dp)
+                        val dockLyricsWidth = (maxW - sidePadding * 2).coerceAtLeast(1.dp)
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
                         // 全屏沉浸歌词盒仍占满内容高（垂直居中于封面中心，即满屏中轴）；
                         // 字号推导仍使用「歌词块高度 = 封面高度 3/4」的固定口径
@@ -526,16 +515,12 @@ internal fun FullPlayerQueuePage(
                         val geometryLyricsTop = lerpDp(dockLyricsTop, fullLyricsTop, dockT)
                         val geometry: QueueLayerGeometry = QueueLayerGeometry(
                             coverSize = geometryCoverSize,
-                            coverTargetLeft = layoutLeft + lerpDp(
-                                (layoutW - dockCoverSize) / 2,
-                                fullCoverLeftRel,
-                                dockT
-                            ),
+                            coverTargetLeft = lerpDp((maxW - dockCoverSize) / 2, fullCoverLeft, dockT),
                             coverTargetTop = geometryCoverTop,
                             lyricsBoxTop = geometryLyricsTop,
                             lyricsBoxHeight = geometryLyricsHeight,
-                            lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, dockT),
-                            lyricsColumnWidth = lerpDp(dockLyricsWidth, fullLyricsWidthRel, dockT) -
+                            lyricsBoxStart = lerpDp(sidePadding, fullLyricsStart, dockT),
+                            lyricsColumnWidth = lerpDp(dockLyricsWidth, fullLyricsWidth, dockT) -
                                 horizontalPadding * 2
                         )
                         val coverSize = geometry.coverSize
@@ -630,9 +615,9 @@ internal fun FullPlayerQueuePage(
                             )
                         }
 
-                        val fullContentWidthPx = remember(fullLyricsWidthRel, horizontalPadding, density) {
+                        val fullContentWidthPx = remember(fullLyricsWidth, horizontalPadding, density) {
                             with(density) {
-                                (fullLyricsWidthRel - horizontalPadding * 2)
+                                (fullLyricsWidth - horizontalPadding * 2)
                                     .coerceAtLeast(1.dp)
                                     .toPx()
                             }
@@ -673,14 +658,13 @@ internal fun FullPlayerQueuePage(
                         val bigMainMaxLines = if (dockT >= 0.5f) fullMainLayout.maxLines else 1
 
                         // 共享歌词元素几何：唱片架迷你歌词矩形 ↔ 沉浸歌词盒，按同一 morph 进度二维插值
-                        val miniLyricLeft = layoutLeft + MelodiaSpacing.xl
+                        val miniLyricLeft = MelodiaSpacing.xl
                         val miniLyricTop = QueueTopBarReserve + MelodiaSpacing.sm
-                        val miniLyricWidth = (layoutW - MelodiaSpacing.xl * 2).coerceAtLeast(1.dp)
+                        val miniLyricWidth = (maxW - MelodiaSpacing.xl * 2).coerceAtLeast(1.dp)
                         val miniLyricHeight = 66.dp
                         val immersiveLyricLeft = lyricsBoxStart
                         val immersiveLyricTop = lyricsBoxTop
-                        val immersiveLyricWidth = (layoutLeft + layoutW - lyricsBoxStart - sidePadding)
-                            .coerceAtLeast(1.dp)
+                        val immersiveLyricWidth = (maxW - lyricsBoxStart - sidePadding).coerceAtLeast(1.dp)
                         val immersiveLyricHeight = lyricsBoxHeight
 
                         // 唱片架/沉浸共用的统一内容容器：顶部歌词与下方封面流/歌曲信息同处一个
@@ -727,9 +711,7 @@ internal fun FullPlayerQueuePage(
                         if (queueLayerComposed) {
                             Column(
                                 modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(layoutW)
-                                    .align(Alignment.TopCenter)
+                                    .fillMaxSize()
                                     .graphicsLayer {
                                         alpha = ((1f - morph.value * 2.2f).coerceIn(0f, 1f) *
                                             presence.value.coerceIn(0f, 1f))
@@ -927,6 +909,7 @@ internal fun FullPlayerQueuePage(
                                     )
                                     LikedCoverRibbon(
                                         liked = isLiked,
+                                        coverUrl = coverUrl,
                                         modifier = Modifier.matchParentSize()
                                     )
                                 }
@@ -984,18 +967,17 @@ internal fun FullPlayerQueuePage(
                         // 靠右时右边距 = 同一 L，左右数值一致对称。侧边停靠封面居中，等价于居中（仍走 centered 分支）。
                         val barMargin = queueControlBarMargin(wideProgress)
                         val barFullTargetOnRight = controlsOnRight
-                        val controlBarWidth = floatingControlBarWidth(layoutW)
-                        val coverCenterRel = coverTargetLeft - layoutLeft + coverSize / 2
+                        val controlBarWidth = floatingControlBarWidth(maxW)
                         val coverCenterFromEdge = if (panelAtStart) {
-                            coverCenterRel
+                            coverTargetLeft + coverSize / 2
                         } else {
-                            layoutW - coverCenterRel
+                            maxW - (coverTargetLeft + coverSize / 2)
                         }
                         val controlBarSideMargin = queueControlBarSideMargin(
-                            availableWidth = layoutW,
+                            availableWidth = maxW,
                             coverCenterFromEdge = coverCenterFromEdge,
                             barWidth = controlBarWidth
-                        ) + layoutLeft
+                        )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)

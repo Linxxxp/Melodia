@@ -33,7 +33,9 @@ class LeapmotorMediaClaim(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resolver = context.contentResolver
     private val packageName = context.packageName
-    val isLeapmotorHost = Settings.Global.getString(resolver, LeapmotorProtocol.SETTING_TOP_ACTIVITY) != null
+    // 每次按当前系统设置判定，不在构造时固化：零跑宿主字段可能晚于 Application 创建可读
+    val isLeapmotorHost: Boolean
+        get() = Settings.Global.getString(resolver, LeapmotorProtocol.SETTING_TOP_ACTIVITY) != null
 
     @Volatile private var active = false
     private var selfOnTop = false
@@ -79,7 +81,18 @@ class LeapmotorMediaClaim(
                 combine(player.playWhenReady, selfOnTopState) { playing, onTop ->
                     shouldClaimMediaSource(onTop, playing)
                 }.distinctUntilChanged().collectLatest { shouldClaim ->
-                    if (!shouldClaim) return@collectLatest
+                    if (!shouldClaim) {
+                        // 空闲时停掉 1s 心跳省电，但保留低频兜底刷新：
+                        // ContentObserver 漏事件后仍能发现回到前台/开始播放并恢复声明
+                        while (isActive) {
+                            delay(LeapmotorProtocol.CLAIM_IDLE_REFRESH_MS)
+                            refreshTop()
+                            if (shouldClaimMediaSource(selfOnTop, player.playWhenReady.value)) {
+                                publishNow()
+                            }
+                        }
+                        return@collectLatest
+                    }
                     var tick = 0
                     while (isActive) {
                         // 心跳里也刷新一次前台状态，防 ContentObserver 漏事件；源会被系统或别的 App 抢走，需持续重推

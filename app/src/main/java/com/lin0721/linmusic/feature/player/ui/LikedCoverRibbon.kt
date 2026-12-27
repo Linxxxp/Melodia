@@ -4,14 +4,22 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.ui.theme.FallbackBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
+import com.lin0721.linmusic.core.ui.theme.extractBackdropPaletteFromUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -25,8 +33,30 @@ internal const val LIKED_RIBBON_ANIM_MS = 280
 // 丝带本身半透明，仍落在最外沿并叠在描边之上
 internal const val LIKED_RIBBON_FRAME_INSET_DP = 0f
 internal const val LIKED_RIBBON_ALPHA = 0.72f
-private val LikedRibbonRed = Color(0xFFD8332C).copy(alpha = LIKED_RIBBON_ALPHA)
+// 取色失败或未提供封面 URL 时的兜底红，与旧观感保持一致
+internal val LikedRibbonFallbackBase = Color(0xFFD8332C)
 private val LikedRibbonHighlight = Color.White.copy(alpha = 0.10f)
+
+// 按封面 URL 缓存丝带主色：命中后首帧直接可用，避免重复解码与量化
+internal object LikedRibbonColorCache {
+    private val cache = android.util.LruCache<String, Color>(64)
+
+    fun get(url: String): Color? = cache.get(url)
+
+    fun put(url: String, color: Color) {
+        cache.put(url, color)
+    }
+}
+
+// 带身横截面的三段渐变：外沿提亮、主体保持封面主色、内沿压暗，统一叠加现有半透明
+internal fun likedRibbonGradientColors(base: Color): List<Color> {
+    val solid = base.copy(alpha = 1f)
+    return listOf(
+        lerp(solid, Color.White, 0.18f).copy(alpha = LIKED_RIBBON_ALPHA),
+        solid.copy(alpha = LIKED_RIBBON_ALPHA),
+        lerp(solid, Color.Black, 0.24f).copy(alpha = LIKED_RIBBON_ALPHA)
+    )
+}
 
 internal data class LikedRibbonGeometry(
     // 外侧长边：从顶边框内沿走到右边框内沿
@@ -117,15 +147,47 @@ internal fun computeLikedRibbonGeometry(
     )
 }
 
+// 仅在显示丝带（已红心）时按封面取主色：缓存命中同步返回，未命中在后台线程解码量化，
+// 失败回退兜底红；不阻塞主线程，也不在未红心时发起取色
+@Composable
+private fun rememberLikedRibbonBaseColor(liked: Boolean, coverUrl: String?): Color {
+    val context = LocalContext.current
+    val cached = coverUrl?.let(LikedRibbonColorCache::get)
+    val resolved by produceState<Color?>(
+        initialValue = cached,
+        key1 = liked,
+        key2 = coverUrl
+    ) {
+        if (!liked || coverUrl.isNullOrBlank()) return@produceState
+        val hit = LikedRibbonColorCache.get(coverUrl)
+        if (hit != null) {
+            value = hit
+            return@produceState
+        }
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching { extractBackdropPaletteFromUrl(context, coverUrl) }
+                .getOrNull()
+                ?.takeIf { it !== FallbackBackdropPalette }
+                ?.base
+        }
+        val color = extracted ?: LikedRibbonFallbackBase
+        LikedRibbonColorCache.put(coverUrl, color)
+        value = color
+    }
+    return resolved ?: LikedRibbonFallbackBase
+}
+
 @Composable
 internal fun LikedCoverRibbon(
     liked: Boolean,
+    coverUrl: String? = null,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
     val cornerRadiusPx = with(density) { CoverFlowCorner.toPx() }
     val frameInsetPx = with(density) { LIKED_RIBBON_FRAME_INSET_DP.dp.toPx() }
+    val ribbonBaseColor = rememberLikedRibbonBaseColor(liked, coverUrl)
     val progress by animateFloatAsState(
         targetValue = if (liked) 1f else 0f,
         animationSpec = motion.tween(durationMillis = LIKED_RIBBON_ANIM_MS),
@@ -183,7 +245,20 @@ internal fun LikedCoverRibbon(
             close()
         }
         clipPath(sweepPath) {
-            drawPath(path = ribbonPath, color = LikedRibbonRed)
+            // 沿带身法向做封面主色渐变：外沿略亮、内沿略暗，与半透明和高光叠出更精致的质感
+            val gradientStart = Offset(outerStart.x, outerStart.y)
+            val gradientEnd = Offset(
+                outerStart.x + nx * bandWidth,
+                outerStart.y + ny * bandWidth
+            )
+            drawPath(
+                path = ribbonPath,
+                brush = Brush.linearGradient(
+                    colors = likedRibbonGradientColors(ribbonBaseColor),
+                    start = gradientStart,
+                    end = gradientEnd
+                )
+            )
             val highlightWidth = bandWidth * 0.18f
             // 高光仍贴带身内侧长边（距外沿 bandWidth - highlightWidth / 2），相对带身位置与基线一致
             val offset = bandWidth - highlightWidth / 2f

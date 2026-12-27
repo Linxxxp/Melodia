@@ -1710,6 +1710,7 @@ private fun FullPlayerScreenContent(
                         primaryOverlay = {
                             LikedCoverRibbon(
                                 liked = effectiveSongDetailState.isLiked,
+                                coverUrl = coverUrl,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -112,6 +113,10 @@ class LanLinkRemoteCoordinator(
     @Volatile
     private var started = false
 
+    // start() 期间启动的所有协程挂在同一个子 Job 下，stop() 可一次性全部取消
+    private var runtimeJob: Job? = null
+    private var runtimeScope: CoroutineScope? = null
+
     // 握手时因账号未对上而暂缓的自动遥控对端，账号核对一致后补做
     @Volatile
     private var pendingAutoRemotePeer: ConnectedPeerInfo? = null
@@ -177,15 +182,20 @@ class LanLinkRemoteCoordinator(
     fun start() {
         if (started) return
         started = true
+        val runtime = CoroutineScope(
+            scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])
+        )
+        runtimeJob = runtime.coroutineContext[Job]
+        runtimeScope = runtime
 
-        scope.launch {
+        runtime.launch {
             for (msg in outboundChannel) {
                 transport.sendMessage(msg)
             }
         }
 
         // 监听联动播放模式变化：仅将本地主动修改同步给已连接对端，远端回写不回传以避免循环
-        scope.launch {
+        runtime.launch {
             playbackModeStore.state.collect { incoming ->
                 var syncMessage: LanLinkMessage.RemotePlaybackModeSync? = null
                 var transition: Pair<LanLinkPlaybackMode, LanLinkPlaybackMode>? = null
@@ -221,7 +231,7 @@ class LanLinkRemoteCoordinator(
         }
 
         // 监听连接状态：连上时先清理残留远程态并握手，断开时立即复位遥控态并回退本机
-        scope.launch {
+        runtime.launch {
             var hadPeer = false
             combine(
                 transport.enabled,
@@ -264,14 +274,14 @@ class LanLinkRemoteCoordinator(
             }
         }
 
-        scope.launch {
+        runtime.launch {
             autoRemoteAllowed.collect { allowed ->
                 if (allowed) applyPendingAutoRemote()
             }
         }
 
         // 监听本机直接起播：单一设备模式下抢占活跃设备；独立模式下不抢占对端、不广播 RemoteActiveDevice
-        scope.launch {
+        runtime.launch {
             var previousPlaying: Boolean? = null
             combine(localController.isPlaying, localController.playWhenReady) { playing, ready ->
                 playing || ready
@@ -300,7 +310,7 @@ class LanLinkRemoteCoordinator(
         }
 
         // 监听本机队列变化：仅在队列实际改变时递增版本号并推送给已连接对端
-        scope.launch {
+        runtime.launch {
             combine(
                 localController.queue,
                 localController.currentIndex,
@@ -327,7 +337,7 @@ class LanLinkRemoteCoordinator(
         }
 
         // 监听本机播放状态与音量变化：非位置字段变化立即推，播放中位置按 ~1s 节流或发生跳变时推
-        scope.launch {
+        runtime.launch {
             combine(
                 combine(
                     localController.isPlaying,
@@ -383,11 +393,38 @@ class LanLinkRemoteCoordinator(
         }
 
         // 接收来自对端的状态推送与遥控指令
-        scope.launch {
+        runtime.launch {
             transport.incomingMessages.collect { incoming ->
                 handleIncomingMessage(incoming.peer, incoming.message)
             }
         }
+    }
+
+    // 局域网联动关闭时彻底停止：取消所有监听/发送协程、心跳与远端播放计时，复位到本机目标
+    @Synchronized
+    fun stop() {
+        if (!started) return
+        started = false
+        stopHeartbeat()
+        runtimeJob?.cancel()
+        runtimeJob = null
+        runtimeScope = null
+        // 丢弃停止前尚未发出的消息，避免重新开启后补发过期状态
+        while (outboundChannel.tryReceive().getOrNull() != null) {
+            // drain
+        }
+        pendingAutoRemotePeer = null
+        currentEpoch = 0L
+        lastDeclaredActiveDeviceId = null
+        peerIsHost = false
+        lastLocalActiveAtMs = 0L
+        ignoreLocalPlayUntilMs = 0L
+        lastPushedPositionMs = 0L
+        lastPushedAtMs = 0L
+        lastPushedIsPlaying = false
+        lastPushedSignature = null
+        remoteController.reset()
+        _activeTarget.value = PlaybackTarget.Local
     }
 
     fun emitMessage(message: String) {
@@ -911,7 +948,8 @@ class LanLinkRemoteCoordinator(
 
     private fun startHeartbeat() {
         if (heartbeatJob?.isActive == true) return
-        heartbeatJob = scope.launch {
+        val runtime = runtimeScope ?: return
+        heartbeatJob = runtime.launch {
             while (isActive && localController.isPlaying.value &&
                 transport.enabled.value && transport.connectedDevice.value != null
             ) {

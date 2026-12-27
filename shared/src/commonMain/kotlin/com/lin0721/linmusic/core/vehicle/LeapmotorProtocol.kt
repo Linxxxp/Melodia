@@ -20,6 +20,8 @@ object LeapmotorProtocol {
     // 车机有两条取键路径会同时触发，同键窗口内只认第一次
     const val DEDUP_WINDOW_MS = 400L
     const val CLAIM_HEARTBEAT_MS = 1000L
+    // 空闲（不在前台且未播放）时停止 1s 心跳，仅保留低频兜底刷新，避免 ContentObserver 漏事件后无法恢复
+    const val CLAIM_IDLE_REFRESH_MS = 15_000L
 
     // 厂商原版写法：内层 type 固定 15；键名 imagUrl 少一个 e，均不可"修正"
     const val MEDIA_INFO_DATA_TYPE = 15

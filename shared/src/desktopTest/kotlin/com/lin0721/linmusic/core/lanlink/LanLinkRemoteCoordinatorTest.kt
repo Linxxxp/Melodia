@@ -966,4 +966,50 @@ class LanLinkRemoteCoordinatorTest {
         assertEquals(PlaybackTarget.Remote(peer), coordinator.activeTarget.value)
         assertEquals(1, local.pauseCount)
     }
+
+    @Test
+    fun stopCancelsRuntimeAndCanRestartCleanly() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val track = QueueItem(songId = 101L, title = "晴天", artist = "周杰伦", coverUrl = "https://img/1.jpg")
+        val local = FakePlaybackController().apply {
+            queue.value = listOf(track)
+            currentIndex.value = 0
+            currentQueueItem.value = track
+            nowPlaying.value = NowPlaying("101", "晴天", "周杰伦", "https://img/1.jpg")
+            isPlaying.value = true
+            playWhenReady.value = true
+        }
+        val transport = FakeTransport()
+        val coordinator = LanLinkRemoteCoordinator(
+            localController = local,
+            transport = transport,
+            volumeBridge = FakeVolumeBridge(),
+            scope = backgroundScope,
+            commandDispatcher = dispatcher,
+            clockMs = { 10_000L }
+        )
+        coordinator.start()
+        val peer = ConnectedPeerInfo("phone-1", "Pixel 9")
+        transport._connectedDevice.value = peer
+        runCurrent()
+        assertTrue(coordinator.switchToRemote())
+        runCurrent()
+        assertEquals(PlaybackTarget.Remote(peer), coordinator.activeTarget.value)
+
+        coordinator.stop()
+        runCurrent()
+        // 停止后复位本机目标，且不再响应状态变化继续推送
+        assertEquals(PlaybackTarget.Local, coordinator.activeTarget.value)
+        transport.sentMessages.clear()
+        local.isPlaying.value = false
+        local.playWhenReady.value = false
+        runCurrent()
+        assertTrue(transport.sentMessages.isEmpty())
+
+        // 重新开启后监听与握手恢复工作
+        coordinator.start()
+        runCurrent()
+        assertTrue(transport.sentMessages.any { it is LanLinkMessage.RemotePlaybackHello })
+        coordinator.stop()
+    }
 }
