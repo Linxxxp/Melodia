@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -42,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.TextMeasurer
@@ -61,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +83,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -691,6 +697,20 @@ private fun SweepLyricLine(
     val lineLeftBuffer = remember(model) { FloatArray(model.lineCount) }
     val sweepSample = remember(model) { SweepSample() }
     val emphasisFrame = remember(model) { EmphasisSampleModel() }
+    // 强调字光晕整组预渲染：每个强调字把 15 次叠加 drawText 记录进一个离屏图层（按模型缓存），
+    // 动画期只对该层做透明度/缩放/位移。图层内按各自权重叠加、再整层乘公共 alpha，
+    // 预乘合成下公共系数可提出——重叠区域浓度与逐份直接绘制完全一致
+    val haloLayers = remember(model) { HashMap<Int, HaloGlyphLayer>() }
+    // 离屏图层经 GraphicsContext 工厂创建；模型变化时释放旧图层，避免 GraphicsContext 累积持有
+    val graphicsContext = LocalGraphicsContext.current
+    DisposableEffect(model) {
+        onDispose {
+            for (entry in haloLayers.values) {
+                graphicsContext.releaseGraphicsLayer(entry.layer)
+            }
+            haloLayers.clear()
+        }
+    }
     val frameTick = remember(model) { mutableLongStateOf(0L) }
     val latestPositionProvider = rememberUpdatedState(positionProvider)
     val resumed = rememberLifecycleResumed()
@@ -854,7 +874,7 @@ private fun SweepLyricLine(
 
                     // 1) 逐词 emphasis 的柔光先画，保证正文永远压在光晕之上（与基线一致）
                     if (motionEnabled && emphasisWeight > 0.001f) {
-                        for (glyph in model.glyphs) {
+                        for ((glyphIndex, glyph) in model.glyphs.withIndex()) {
                             val glyphLayout = glyph.layout ?: continue
                             val group = glyph.token?.emphasisGroup ?: continue
                             val timing = group.timing
@@ -884,12 +904,14 @@ private fun SweepLyricLine(
                             val alpha = ink.alpha * k * frame.glowAlpha *
                                 frame.radiusFraction * sweepFactor * emphasisWeight
                             if (alpha <= 0.001f) continue
-                            drawHaloGlyph(
+                            drawHaloGlyphLayered(
+                                cache = haloLayers,
+                                graphicsContext = graphicsContext,
+                                cacheKey = glyphIndex,
                                 layout = glyphLayout,
                                 ink = ink,
                                 tx = tx,
                                 ty = ty,
-                                scale = scale,
                                 radius = radius,
                                 alpha = alpha
                             )
@@ -1017,6 +1039,15 @@ private fun DrawScope.drawGlyph(
     brush: Brush? = null,
     alpha: Float = 1f
 ) {
+    if (scale == 1f) {
+        // 快路径：scale==1 时 translate 即最终位置，单次 drawText 不进变换栈（输出完全等价）
+        if (brush != null) {
+            drawText(textLayoutResult = layout, brush = brush, topLeft = Offset(tx, ty), alpha = alpha)
+        } else if (color != null) {
+            drawText(textLayoutResult = layout, color = color, topLeft = Offset(tx, ty), alpha = alpha)
+        }
+        return
+    }
     withTransform({
         translate(left = tx, top = ty)
         scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
@@ -1029,33 +1060,70 @@ private fun DrawScope.drawGlyph(
     }
 }
 
-// 用多层偏移副本近似高斯光晕（olbyine 的缓存 halo 纹理等价效果），只围绕强调字绘制
-private fun DrawScope.drawHaloGlyph(
+// 强调字光晕的离屏图层缓存项：radiusRef 为记录时的参考光晕半径（像素）
+private class HaloGlyphLayer(val radiusRef: Float, val layer: GraphicsLayer)
+
+// 光晕整组预渲染：15 次叠加副本只记录一次进离屏图层，动画期对该层只调透明度/缩放/位移。
+// 图层内副本按各自权重叠加，重叠区域浓度与逐份直接绘制一致（预乘合成下公共 alpha 系数可提出）；
+// 副本几何按 radiusRef 归一，绘制时缩放 radius/radiusRef 还原光晕半径，
+// 核心字形在正文之下（正文后画且不透明），其随缩放的微小尺寸偏差不可见
+private fun DrawScope.drawHaloGlyphLayered(
+    cache: MutableMap<Int, HaloGlyphLayer>,
+    graphicsContext: androidx.compose.ui.graphics.GraphicsContext,
+    cacheKey: Int,
     layout: TextLayoutResult,
     ink: Color,
     tx: Float,
     ty: Float,
-    scale: Float,
     radius: Float,
     alpha: Float
 ) {
     if (alpha <= 0.001f || radius <= 0f) return
-    val baseAlpha = (ink.alpha * alpha).coerceIn(0f, 1f)
-    fun drawAt(dx: Float, dy: Float, weight: Float) {
-        val a = baseAlpha * weight
-        if (a <= 0.001f) return
-        drawGlyph(layout, tx + dx, ty + dy, scale, color = ink.copy(alpha = a))
+    val glyphW = layout.size.width.toFloat().coerceAtLeast(1f)
+    val glyphH = layout.size.height.toFloat().coerceAtLeast(1f)
+    val entry = cache.getOrPut(cacheKey) {
+        // 参考半径取字形高：常见光晕半径 (0.1~0.35em) 下缩放比接近 1，重采样形变最小
+        val radiusRef = glyphH
+        val pad = radiusRef
+        val layer = graphicsContext.createGraphicsLayer()
+        val width = ceil(glyphW + pad * 2f).toInt().coerceAtLeast(1)
+        val height = ceil(glyphH + pad * 2f).toInt().coerceAtLeast(1)
+        layer.record(
+            size = IntSize(width, height),
+            layoutDirection = layoutDirection,
+            density = this
+        ) {
+            fun recordAt(dx: Float, dy: Float, weight: Float) {
+                if (weight <= 0.001f) return
+                drawText(
+                    textLayoutResult = layout,
+                    color = ink.copy(alpha = weight),
+                    topLeft = Offset(pad + dx, pad + dy)
+                )
+            }
+            recordAt(0f, 0f, 0.28f)
+            val inner = radiusRef * 0.55f
+            for (i in 0 until 6) {
+                val angle = i * (2.0 * PI / 6.0)
+                recordAt((cos(angle) * inner).toFloat(), (sin(angle) * inner).toFloat(), 0.14f)
+            }
+            val outer = radiusRef
+            for (i in 0 until 8) {
+                val angle = (i + 0.5) * (2.0 * PI / 8.0)
+                recordAt((cos(angle) * outer).toFloat(), (sin(angle) * outer).toFloat(), 0.055f)
+            }
+        }
+        HaloGlyphLayer(radiusRef, layer)
     }
-    drawAt(0f, 0f, 0.28f)
-    val inner = radius * 0.55f
-    for (i in 0 until 6) {
-        val angle = i * (2.0 * PI / 6.0)
-        drawAt((cos(angle) * inner).toFloat(), (sin(angle) * inner).toFloat(), 0.14f)
-    }
-    val outer = radius
-    for (i in 0 until 8) {
-        val angle = (i + 0.5) * (2.0 * PI / 8.0)
-        drawAt((cos(angle) * outer).toFloat(), (sin(angle) * outer).toFloat(), 0.055f)
+    val s = radius / entry.radiusRef
+    val pad = entry.radiusRef
+    // drawLayer 无 alpha 参数：整层公共透明度通过 layer.alpha 设置（预乘合成，与逐份乘 alpha 等价）
+    entry.layer.alpha = (ink.alpha * alpha).coerceIn(0f, 1f)
+    withTransform({
+        translate(left = tx - pad * s, top = ty - pad * s)
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero)
+    }) {
+        drawLayer(entry.layer)
     }
 }
 
@@ -2286,10 +2354,25 @@ private fun normalFloatYEm(
     return -NormalFloatAmplitude * lineEaseOut(progress.toFloat())
 }
 
-private fun lineEaseOut(progress: Float): Float =
-    cubicBezier(progress.coerceIn(0f, 1f), 0f, 0f, .58f, 1f)
+// 浮动曲线查表：cubicBezier(0,0,.58,1) 全域 2048 等分预采样 + 线性插值。
+// 曲线最大斜率 < 2.05，半步误差 ≤ 2.05/2048/2 ≈ 0.0005 < 0.001em，观感零变化
+internal const val FloatCurveLutSize = 2048
+internal val FloatCurveLut = FloatArray(FloatCurveLutSize + 1) { i ->
+    cubicBezierRaw(i.toFloat() / FloatCurveLutSize, 0f, 0f, .58f, 1f)
+}
 
-private fun cubicBezier(progress: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+internal fun lineEaseOut(progress: Float): Float {
+    val x = progress.coerceIn(0f, 1f) * FloatCurveLutSize
+    val i = x.toInt()
+    if (i >= FloatCurveLutSize) return 1f
+    val frac = x - i
+    return FloatCurveLut[i] + (FloatCurveLut[i + 1] - FloatCurveLut[i]) * frac
+}
+
+private fun cubicBezier(progress: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float =
+    cubicBezierRaw(progress, x1, y1, x2, y2)
+
+private fun cubicBezierRaw(progress: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
     val x = progress.toDouble()
     if (!(x > 0.0 && x < 1.0)) return x.coerceIn(0.0, 1.0).toFloat()
     if (x1 == y1 && x2 == y2) return x.toFloat()

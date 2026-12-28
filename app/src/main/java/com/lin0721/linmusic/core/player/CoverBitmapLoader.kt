@@ -23,7 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-private const val COVER_SIZE_PX = 320
+private const val COVER_SIZE_PX = 480
 
 // 通知大图标与系统媒体面板共用，取缩放图且同一地址只下载一次
 @OptIn(UnstableApi::class)

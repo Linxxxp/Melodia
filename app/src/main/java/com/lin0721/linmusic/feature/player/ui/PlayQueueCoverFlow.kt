@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.CoverSizeEdge
+import com.lin0721.linmusic.core.player.CoverSizeMid
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.QueueReplaceEvent
@@ -1304,7 +1305,8 @@ private fun CoverFlowCard(
     val nearCenter by remember(slot, highResDistance) {
         derivedStateOf { abs(slot - pageProvider()) < highResDistance }
     }
-    val coverTargetPx = if (nearCenter) centerTargetPx else CoverSizeEdge
+    // 全部卡片统一 480 档（中心卡也是）：同档同缓存键，滑入滑出不换 URL 不重载
+    val coverTargetPx = CoverSizeMid
     val coverUrl = remember(rawCoverUrl, coverTargetPx) {
         coverUrlForSize(rawCoverUrl, coverTargetPx)
     }

@@ -48,6 +48,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.player.CoverSizeEdge
+import com.lin0721.linmusic.core.player.CoverSizeMid
 import com.lin0721.linmusic.core.player.coverMemoryCacheKey
 import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.plugin.LayoutBackdrop
@@ -85,8 +86,8 @@ internal fun rememberLifecycleResumed(): Boolean {
     return resumed
 }
 
-// 背景只需要低分辨率封面，模糊后细节不可见（与边缘槽/倒影共用 240 规格）
-private const val BACKDROP_DECODE_EDGE = CoverSizeEdge
+// 背景与唱片架/沉浸封面统一 480 档：同一 sizedUrl 与同一 Coil 缓存键，避免重复解码
+private const val BACKDROP_DECODE_EDGE = CoverSizeMid
 
 // Android 12 以下没有 RenderEffect，先缩到这个长边再放大，用双线性插值近似模糊
 private const val SOFT_BLUR_EDGE = 24
