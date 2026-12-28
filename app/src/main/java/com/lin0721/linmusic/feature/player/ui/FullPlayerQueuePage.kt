@@ -1094,10 +1094,10 @@ internal fun FullPlayerQueuePage(
                             coverUrlForSize(coverUrl, sharedCoverTargetPx)
                         }
                         var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
-                        // 沉浸态大封面右上角内侧小红点：与唱片架卡片同一实现，画在封面节点内部随封面一起位移/缩放
+                        // 沉浸态大封面右上角内侧小红点：与唱片架卡片同一实现，画在封面节点内部随封面一起位移/缩放；
+                        // 共享封面恒为当前播放曲目，显示条件由绘制侧按已红心判定，未红心不画
                         val sharedCoverDotVisual = rememberCurrentTrackDotVisual(
-                            liked = queue.getOrNull(currentIndex)?.let { likedSnapshot.isLiked(it.songId, it) } ?: false,
-                            unlikedColor = MaterialTheme.colorScheme.onSurface
+                            liked = queue.getOrNull(currentIndex)?.let { likedSnapshot.isLiked(it.songId, it) } ?: false
                         )
                         Box(
                             modifier = Modifier

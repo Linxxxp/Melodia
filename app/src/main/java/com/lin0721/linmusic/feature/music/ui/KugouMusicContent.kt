@@ -48,6 +48,7 @@ import com.lin0721.linmusic.core.ui.icons.Play
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import com.lin0721.linmusic.feature.home.ui.ErrorContent
 import com.lin0721.linmusic.feature.home.ui.LoadingIndicator
@@ -228,7 +229,7 @@ internal fun KugouCoverCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(RadiusCompact))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             if (coverUrl.isNotBlank()) {

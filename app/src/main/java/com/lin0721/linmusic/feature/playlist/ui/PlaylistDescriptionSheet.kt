@@ -20,6 +20,7 @@ import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.components.toSizedCoverUrl
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 
 // 歌单与专辑完整介绍底部抽屉
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,7 +54,7 @@ fun PlaylistDescriptionSheet(
                     Box(
                         modifier = Modifier
                             .size(50.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(RadiusCompact))
                     ) {
                         AsyncImage(
                             model = playlist.coverImgUrl.toSizedCoverUrl("140y140"),

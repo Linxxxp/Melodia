@@ -44,6 +44,7 @@ import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.feature.home.ui.withCoverParam
 import com.lin0721.linmusic.feature.newworks.domain.NewWorksRelease
 import com.lin0721.linmusic.feature.newworks.domain.localizedTypeLabel
@@ -140,7 +141,7 @@ internal fun ReleaseOptionsSheet(
                     contentScale = ContentScale.Crop,
                     loading = { CoverPlaceholder() },
                     error = { CoverPlaceholder() },
-                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(4.dp))
+                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(RadiusCompact))
                 )
                 Spacer(Modifier.width(MelodiaSpacing.md))
                 Column(modifier = Modifier.weight(1f)) {

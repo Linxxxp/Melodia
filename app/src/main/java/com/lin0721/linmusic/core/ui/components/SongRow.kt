@@ -482,21 +482,31 @@ fun PlayingEqualizerBars(color: Color, animate: Boolean) {
     }
 }
 
-// 音柱 drawBehind 绘制：底部对齐 centerY + 8dp（与列表行 16dp 高音柱盒垂直居中的姿态一致），
-// 总宽 13dp（3 根 3dp 音柱 + 2 处 2dp 间距），整体画在文字左侧 leftGap 处，不参与布局宽度
+// 音柱 drawBehind 绘制（唱片架信息行专用）：信息行歌名 15sp，音柱高度按字号 0.9 倍封顶——
+// 动画峰值 15dp 缩放后约 13.5dp，不高于文字行高，视觉上不比文字抢眼；
+// 宽度 3dp→2.5dp、间距 2dp→1.5dp 同比收窄，总宽 10.5dp；动画值仍复用歌单列表行的
+// rememberPlayingEqualizerVisual，绘制时按比例缩放；画在文字左侧 leftGap 处，
+// 不占布局宽度、不影响信息居中与 marquee；底部对齐 centerY + 最高柱半高，
+// 与列表行 16dp 高音柱盒垂直居中的姿态一致
+private const val ShelfEqualizerHeightScale = 0.9f
+private const val ShelfEqualizerMaxHeightDp = 15
+private const val ShelfEqualizerLeftGapDp = 6
+
 fun DrawScope.drawPlayingEqualizerBars(visual: PlayingEqualizerVisual, color: Color, centerY: Float, visible: Boolean) {
     if (!visible) return
-    val barWidth = 3.dp.toPx()
-    val gap = 2.dp.toPx()
-    val bottom = centerY + 8.dp.toPx()
-    var x = -(13.dp + 6.dp).toPx()
+    val barWidth = 2.5.dp.toPx()
+    val gap = 1.5.dp.toPx()
+    val maxHeightPx = (ShelfEqualizerMaxHeightDp * ShelfEqualizerHeightScale).dp.toPx()
+    val bottom = centerY + maxHeightPx / 2f
+    val totalWidth = barWidth * visual.bars.size + gap * (visual.bars.size - 1)
+    var x = -(ShelfEqualizerLeftGapDp.dp.toPx() + totalWidth)
     visual.bars.forEach { bar ->
-        val heightPx = bar.value.dp.toPx()
+        val heightPx = bar.value.dp.toPx() * ShelfEqualizerHeightScale
         drawRoundRect(
             color = color,
             topLeft = Offset(x, bottom - heightPx),
             size = Size(barWidth, heightPx),
-            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
         )
         x += barWidth + gap
     }
