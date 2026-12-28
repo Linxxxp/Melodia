@@ -503,6 +503,9 @@ fun MelodiaApp() {
         fullscreenPresentation = next
         scope.launch { settingsPreferences.saveFullscreenPlayerMode(next.persistedMode) }
     }
+    // 记住的承载形态（true = 全屏层）：只随手动切换/关闭前现场更新，重新打开播放页按此恢复；
+    // 与 isPanelFullscreen 分开，避免关闭播放页的复位把记忆一起抹掉
+    var rememberedPanelFullscreen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         dockedPresentation = PlayerLayerState.fromPersisted(
             settingsPreferences.dockedPlayerMode.first()
@@ -510,6 +513,11 @@ fun MelodiaApp() {
         fullscreenPresentation = PlayerLayerState.fromPersisted(
             settingsPreferences.fullscreenPlayerMode.first()
         )
+        // 记住上次播放器形态：全屏/侧边承载标志与两层形态（普通/唱片架/沉浸）一起恢复，
+        // 六形态在下次打开播放页时按原样重建；读取失败或没有记录时保持默认侧边
+        rememberedPanelFullscreen = runCatching {
+            settingsPreferences.playerPanelFullscreen.first()
+        }.getOrDefault(false)
     }
     // 宽屏下是否用侧栏面板承载播放页；否则与手机一样走底部上滑的全屏播放页
     val usePanel = windowSizeClass == MelodiaWindowSizeClass.Expanded && when (playerPageMode) {
@@ -572,6 +580,9 @@ fun MelodiaApp() {
             when (intent) {
                 PanelRiseIntent.ResetOffPanel -> {
                     riseBackPhase = PanelBackPhase.Idle
+                    // 离开面板承载（窗口形态/方向变化）：把当前承载形态记下来，
+                    // 回到面板承载时按记忆恢复全屏/侧边，旋转往返不丢形态
+                    if (isPanelExpanded) rememberedPanelFullscreen = isPanelFullscreen
                     isPanelFullscreen = false
                     // 离开 Expanded 断点（DPI/分辨率/方向变化）时，若播放页正展开，就地交给全屏播放页接管。
                     // 必须先判断再清状态：迁移逻辑与这里在同一帧竞争，清早一步播放页就会掉回收起态
@@ -616,9 +627,17 @@ fun MelodiaApp() {
     // 小窗的全屏播放页交给侧栏面板、面板交回全屏播放页。两种承载都是「已展开」的同一个现场，
     // 迁移必须就地接管：面板直接铺到位、全屏进度同步到位、播放页直接就位，
     // 否则 DPI/横竖屏切换的瞬间会先回到收起态再动画展开，出现一帧闪回
+    val isPanelShown by remember { derivedStateOf { panelRise.value > 0f } }
+    var hasPanelBeenShown by remember { mutableStateOf(false) }
+    LaunchedEffect(isPanelShown) {
+        if (isPanelShown) hasPanelBeenShown = true
+    }
     LaunchedEffect(windowSizeClass, orientationClass) {
         if (usePanel && playerSheet.isOpen) {
             panelRise.snapTo(1f)
+            // 底部全屏播放页迁入面板：恢复记忆形态；本会话从未显示过面板时，
+            // 播放页在底部承载即全屏形态，迁入面板保持全屏不退回侧边停靠
+            isPanelFullscreen = rememberedPanelFullscreen || !hasPanelBeenShown
             panelFullscreen.snapTo(if (isPanelFullscreen) 1f else 0f)
             isPanelDocked = true
             isPanelExpanded = true
@@ -627,11 +646,6 @@ fun MelodiaApp() {
             isPanelExpanded = false
             playerSheet.openImmediately()
         }
-    }
-    val isPanelShown by remember { derivedStateOf { panelRise.value > 0f } }
-    var hasPanelBeenShown by remember { mutableStateOf(false) }
-    LaunchedEffect(isPanelShown) {
-        if (isPanelShown) hasPanelBeenShown = true
     }
 
     // 单一协程串行消费面板全屏/侧栏切换与返回跟手进度，避免被打断在半路
@@ -735,6 +749,8 @@ fun MelodiaApp() {
 
     fun openPanel() {
         isPanelExpanded = true
+        // 重新打开播放页恢复上次形态：关闭播放页时的复位只清现场，不改记忆
+        isPanelFullscreen = rememberedPanelFullscreen
     }
 
     // 「启动时默认展开侧边播放页」只在冷启动判定一次：Activity 重建、窗口尺寸变化都不再触发
@@ -1418,6 +1434,10 @@ fun MelodiaApp() {
                                 )
                             }
                             isPanelFullscreen = nextFullscreen
+                            rememberedPanelFullscreen = nextFullscreen
+                            scope.launch {
+                                runCatching { settingsPreferences.savePlayerPanelFullscreen(nextFullscreen) }
+                            }
                             if (BuildConfig.DEBUG) {
                                 Log.d(
                                     "MelodiaPresentation",

@@ -198,6 +198,9 @@ internal fun FullPlayerQueuePage(
     layerFullscreenProgress: (() -> Float)? = null,
     // 宿主全屏卡片的最终铺开宽度：全屏端点几何用它计算，不随过渡中的容器宽度漂移
     fullscreenLayoutWidth: Dp = Dp.Unspecified,
+    // 宿主停靠面板的内容宽度：首次以全屏态组合时停靠快照尚未冻结（SideEffect 只在 dockT≈0 写入），
+    // 侧边端点用它解析停靠宽，避免退回全屏实时宽导致回程封面先飘向错误一侧再折回
+    dockedPanelWidthHint: Dp = Dp.Unspecified,
     // 当前曲目 key 与色板所属曲目 key：异步取色未完成时背景保持当前混合色静止，取到后单向淡入
     trackKey: Any? = null,
     paletteTrackKey: Any? = null,
@@ -209,7 +212,9 @@ internal fun FullPlayerQueuePage(
     // 从普通播放页切进唱片架/沉浸时递增，强制显示按钮并重置 5 秒静置计时
     visibilityResetKey: Int = 0,
     isLiked: Boolean = false,
-    onToggleLike: () -> Unit = {}
+    onToggleLike: () -> Unit = {},
+    // 心动模式是否可用（未登录/服务不可用为 false）：控制栏模式按钮从「顺序」进心动的那步不可用
+    isHeartModeAvailable: Boolean = true
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
@@ -557,8 +562,10 @@ internal fun FullPlayerQueuePage(
                                 dockedRestCoverSize = dockCoverSize
                             }
                         }
-                        val dockedLayoutWidth = dockedRestWidth ?: maxW
-                        val dockedCoverSizeStable = dockedRestCoverSize ?: dockCoverSize
+                        val dockedLayoutWidth = resolveDockedLayoutWidth(dockedRestWidth, dockedPanelWidthHint, maxW)
+                        // 快照缺失（首次以全屏态组合，从未见过 dockT≈0）时按停靠宽推导停靠封面尺寸，
+                        // 不退回用全屏实时宽算出的 dockCoverSize——窄面板上两者不相等
+                        val dockedCoverSizeStable = dockedRestCoverSize ?: queueDockedCoverSize(dockedLayoutWidth, maxH)
                         // 侧边沉浸稳定态：封面与下方歌词整体再下移一点（竖屏全屏仍以原停靠基准计算，不受影响）
                         val sideImmersiveCoverTop = dockCoverTop + SideDockedImmersiveCoverShift
                         val dockLyricsTop = dockCoverTop + dockCoverSize + MelodiaSpacing.md
@@ -1185,6 +1192,9 @@ internal fun FullPlayerQueuePage(
                                 onTogglePlayPause = onTogglePlayPause,
                                 onPlayNext = onPlayNext,
                                 onCyclePlayMode = cyclePlayModeWithPreCollapse,
+                                canPlayPrevious = queueBarCanPlayNeighbour(queue.size),
+                                canPlayNext = queueBarCanPlayNeighbour(queue.size),
+                                canCyclePlayMode = queueBarCanCyclePlayMode(playMode, isHeartModeAvailable),
                                 visible = showFloatingBar
                             )
                         }
@@ -1397,6 +1407,21 @@ internal fun queueLayoutLeft(
 // 侧边端在停靠稳定宽度内居中；全屏端横屏用全屏稳定宽度、竖屏沿用当前布局宽（居中对称，不产生左右反折）
 internal fun queueDockedCoverLeftRel(dockedLayoutWidth: Dp, dockCoverSize: Dp): Dp =
     (dockedLayoutWidth - dockCoverSize) / 2
+
+// 停靠层封面尺寸：按停靠容器宽与可用高推导（与实时 dockCoverSize 同一公式），
+// 供首次进入沉浸（停靠快照尚未冻结）时从停靠宽提示推导侧边端点
+internal fun queueDockedCoverSize(layoutWidth: Dp, maxHeight: Dp): Dp {
+    val wideProgress = ((layoutWidth - 560.dp) / 80.dp).coerceIn(0f, 1f)
+    val sidePadding = lerpDp(10.dp, 16.dp, wideProgress)
+    return minOf(layoutWidth - sidePadding * 2, maxHeight * 0.36f, 260.dp).coerceAtLeast(72.dp)
+}
+
+// 停靠布局宽的解析顺序：稳定快照 → 宿主停靠宽提示 → 实时容器宽。
+// 首次以全屏态组合队列层时，停靠快照尚未写入（SideEffect 只在 dockT≈0 冻结），
+// 若退回实时宽会拿到全屏宽，侧边端点被按全屏宽居中，回程时封面先飘向错误一侧再折回；
+// 「先去一次唱片架」之所以能修复，正是因为那次往返让 dockT≈0 的快照真正写入
+internal fun resolveDockedLayoutWidth(snapshot: Dp?, hint: Dp, liveMaxWidth: Dp): Dp =
+    snapshot ?: hint.takeIf { it.isSpecified && it > 0.dp } ?: liveMaxWidth
 
 internal fun queueFullscreenCoverLeftRel(
     isPortrait: Boolean,

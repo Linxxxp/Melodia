@@ -243,6 +243,8 @@ fun FullPlayerScreen(
             fitCoverAboveNavigationBar = fitCoverAboveNavigationBar,
             fitCoverToViewport = fitCoverToViewport,
             contentMaxWidth = contentMaxWidth,
+            // 停靠面板宽（contentMaxWidth 即停靠面板宽）：首次以全屏态组合时侧边端点用它解析停靠宽
+            dockedPanelWidthHint = contentMaxWidth,
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
             isSidebarFullscreen = isSidebarFullscreen,
             sidebarFullscreenProgress = sidebarFullscreenProgress,
@@ -314,6 +316,8 @@ private fun FullPlayerScreenContent(
     // 铺开过程中两套排版各按最终宽度排一次、交叉淡入淡出；竖屏全屏沿用竖排列表，按比例放宽并居中
     sidebarFullscreenProgress: (() -> Float)? = null,
     fullscreenContentWidth: Dp = Dp.Unspecified,
+    // 宿主停靠面板的内容宽度：队列层首次以全屏态组合时解析停靠端点用
+    dockedPanelWidthHint: Dp = Dp.Unspecified,
     // 当前宿主层的完整形态（播放页 / 唱片架 / 沉浸歌词）；不传时使用本组件内部状态
     presentation: PlayerLayerState? = null,
     onPresentationChange: ((PlayerLayerState) -> Unit)? = null,
@@ -2023,11 +2027,13 @@ private fun FullPlayerScreenContent(
             onOpenQueuePage = openQueuePage,
             layerFullscreenProgress = sidebarFullscreenProgress,
             fullscreenLayoutWidth = fullscreenContentWidth,
+            dockedPanelWidthHint = dockedPanelWidthHint,
             trackKey = currentTrack.mediaId,
             paletteTrackKey = colorPaletteTrackId,
             onQueueTopBarVisibleChange = onQueueControlsVisibleChange,
             queueControlsVisible = queueTopBarVisible,
             queueResetKey = queueFormResetKey,
+            isHeartModeAvailable = isHeartModeAvailable,
             modifier = Modifier.align(Alignment.TopStart)
         )
 
@@ -2368,11 +2374,13 @@ private fun FullPlayerQueueFormHost(
     onOpenQueuePage: () -> Unit,
     layerFullscreenProgress: (() -> Float)? = null,
     fullscreenLayoutWidth: Dp = Dp.Unspecified,
+    dockedPanelWidthHint: Dp = Dp.Unspecified,
     trackKey: Any? = null,
     paletteTrackKey: Any? = null,
     onQueueTopBarVisibleChange: (Boolean) -> Unit,
     queueControlsVisible: Boolean = true,
     queueResetKey: Int = 0,
+    isHeartModeAvailable: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     FullPlayerQueueOverlay(
@@ -2407,10 +2415,12 @@ private fun FullPlayerQueueFormHost(
         isImmersiveFullscreen = isImmersiveFullscreen,
         layerFullscreenProgress = layerFullscreenProgress,
         fullscreenLayoutWidth = fullscreenLayoutWidth,
+        dockedPanelWidthHint = dockedPanelWidthHint,
         trackKey = trackKey,
         paletteTrackKey = paletteTrackKey,
         isLiked = isLiked,
         onToggleLike = onToggleLike,
+        isHeartModeAvailable = isHeartModeAvailable,
         onTopBarVisibleChange = onQueueTopBarVisibleChange,
         barVisible = queueControlsVisible,
         onBarVisibleChange = onQueueTopBarVisibleChange,
@@ -2511,6 +2521,7 @@ private fun FullPlayerQueueOverlay(
     isImmersiveFullscreen: Boolean,
     layerFullscreenProgress: (() -> Float)? = null,
     fullscreenLayoutWidth: Dp = Dp.Unspecified,
+    dockedPanelWidthHint: Dp = Dp.Unspecified,
     trackKey: Any? = null,
     paletteTrackKey: Any? = null,
     isLiked: Boolean = false,
@@ -2518,7 +2529,8 @@ private fun FullPlayerQueueOverlay(
     onTopBarVisibleChange: (Boolean) -> Unit = {},
     barVisible: Boolean? = null,
     onBarVisibleChange: (Boolean) -> Unit = {},
-    visibilityResetKey: Int = 0
+    visibilityResetKey: Int = 0,
+    isHeartModeAvailable: Boolean = true
 ) {
     val coverColors = LayoutCoverColors(colors.base, colors.textHighlight, colors.palette)
     val lyricColors = rememberPluginLyricColors(coverColors)
@@ -2561,6 +2573,7 @@ private fun FullPlayerQueueOverlay(
         isImmersiveFullscreen = isImmersiveFullscreen,
         layerFullscreenProgress = layerFullscreenProgress,
         fullscreenLayoutWidth = fullscreenLayoutWidth,
+        dockedPanelWidthHint = dockedPanelWidthHint,
         trackKey = trackKey,
         paletteTrackKey = paletteTrackKey,
         onTopBarVisibleChange = onTopBarVisibleChange,
@@ -2568,7 +2581,8 @@ private fun FullPlayerQueueOverlay(
         onBarVisibleChange = onBarVisibleChange,
         visibilityResetKey = visibilityResetKey,
         isLiked = isLiked,
-        onToggleLike = onToggleLike
+        onToggleLike = onToggleLike,
+        isHeartModeAvailable = isHeartModeAvailable
     )
 }
 

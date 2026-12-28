@@ -92,6 +92,17 @@ internal fun queueControlBarMargin(wideProgress: Float): Dp =
 // 全屏两种形态（唱片架/沉浸）控制栏无操作静置 5 秒后自动隐藏
 internal const val QueueControlBarIdleHideMs = 5_000L
 
+// 禁用按钮的内容透明度：与 MelodiaIconButton 的禁用规则同一套（内容色 × 0.38）
+internal const val ControlBarDisabledContentAlpha = 0.38f
+
+// 唱片架/沉浸浮动控制栏按钮可用性：
+// - 队列不足两首时上一首/下一首只会重放当前曲（与播放器层 nextItemByMode 对 total<=1 返回 null 一致）
+// - 心动不可用（未登录/服务不可用）时，模式四态循环从「顺序」进入心动这一步无效
+internal fun queueBarCanPlayNeighbour(queueSize: Int): Boolean = queueSize > 1
+
+internal fun queueBarCanCyclePlayMode(playMode: PlayMode, heartModeAvailable: Boolean): Boolean =
+    !(playMode == PlayMode.LIST_LOOP && !heartModeAvailable)
+
 // 侧边状态（侧边唱片架、侧边沉浸）控制栏始终显示；
 // 全屏状态（全屏唱片架、全屏沉浸）遵循 5 秒静置自动隐藏，触摸/操作后重新计时显示，暂停时保持可见
 internal fun queueControlBarVisible(
@@ -114,6 +125,9 @@ internal fun PlayerFloatingControlBar(
     onTogglePlayPause: () -> Unit,
     onPlayNext: () -> Unit,
     onCyclePlayMode: () -> Unit,
+    canPlayPrevious: Boolean = true,
+    canPlayNext: Boolean = true,
+    canCyclePlayMode: Boolean = true,
     visible: Boolean = true,
     // 侧边停靠层：直接水平居中，不随触摸左右跑
     centered: Boolean = false,
@@ -130,6 +144,7 @@ internal fun PlayerFloatingControlBar(
     val buttonBorder = iconColor.copy(alpha = 0.13f)
     val playFill = iconColor.copy(alpha = 0.10f)
     val inactiveIcon = iconColor.copy(alpha = 0.55f)
+    val disabledIconTint = iconColor.copy(alpha = ControlBarDisabledContentAlpha)
     val coreStrings = S.player.core
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -213,13 +228,14 @@ internal fun PlayerFloatingControlBar(
                         size = buttonSize,
                         fill = buttonFill,
                         border = buttonBorder,
+                        enabled = canPlayPrevious,
                         contentDescription = coreStrings.previousDesc,
                         onClick = onPlayPrevious
                     ) {
                         Icon(
                             imageVector = MelodiaIcons.SkipPrevious,
                             contentDescription = null,
-                            tint = iconColor,
+                            tint = if (canPlayPrevious) iconColor else disabledIconTint,
                             modifier = Modifier.size(buttonSize * 0.48f)
                         )
                     }
@@ -240,13 +256,14 @@ internal fun PlayerFloatingControlBar(
                         size = buttonSize,
                         fill = buttonFill,
                         border = buttonBorder,
+                        enabled = canPlayNext,
                         contentDescription = coreStrings.nextDesc,
                         onClick = onPlayNext
                     ) {
                         Icon(
                             imageVector = MelodiaIcons.SkipNext,
                             contentDescription = null,
-                            tint = iconColor,
+                            tint = if (canPlayNext) iconColor else disabledIconTint,
                             modifier = Modifier.size(buttonSize * 0.48f)
                         )
                     }
@@ -254,6 +271,7 @@ internal fun PlayerFloatingControlBar(
                         size = buttonSize,
                         fill = buttonFill,
                         border = buttonBorder,
+                        enabled = canCyclePlayMode,
                         contentDescription = coreStrings.playModeLabel(playMode),
                         onClick = onCyclePlayMode
                     ) {
@@ -265,7 +283,7 @@ internal fun PlayerFloatingControlBar(
                                 PlayMode.SHUFFLE -> MelodiaIcons.Shuffle
                             },
                             contentDescription = null,
-                            tint = iconColor,
+                            tint = if (canCyclePlayMode) iconColor else disabledIconTint,
                             modifier = Modifier.size(buttonSize * 0.44f)
                         )
                     }
@@ -285,6 +303,7 @@ private fun ControlCircle(
     border: Color,
     contentDescription: String?,
     onClick: () -> Unit,
+    enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     Box(
@@ -292,7 +311,12 @@ private fun ControlCircle(
             .size(size)
             .background(fill, CircleShape)
             .border(0.5.dp, border, CircleShape)
-            .pressable(MelodiaPress.Icon, shape = CircleShape, role = Role.Button) { onClick() }
+            .pressable(
+                MelodiaPress.Icon,
+                shape = CircleShape,
+                role = Role.Button,
+                enabled = enabled
+            ) { onClick() }
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }

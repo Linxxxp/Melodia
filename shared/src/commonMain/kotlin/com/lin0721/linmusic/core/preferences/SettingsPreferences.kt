@@ -149,6 +149,7 @@ class SettingsPreferences(
         // 六态隔离：侧边停靠层与全屏层各自保存 播放页/唱片架/沉浸歌词 三态，不再共享布尔组合
         private val KEY_DOCKED_PLAYER_MODE = stringPreferencesKey("docked_player_mode")
         private val KEY_FULLSCREEN_PLAYER_MODE = stringPreferencesKey("fullscreen_player_mode")
+        private val KEY_PLAYER_PANEL_FULLSCREEN = booleanPreferencesKey("player_panel_fullscreen")
         // 沉浸页上次停留的形态：false = 唱片架，true = 沉浸歌词；与普通播放页的歌词全屏标志互不影响
         private val KEY_IMMERSIVE_LYRICS_MODE = booleanPreferencesKey("immersive_lyrics_mode")
         // 平板全局沉浸，默认 false
@@ -840,6 +841,18 @@ class SettingsPreferences(
     suspend fun saveFullscreenPlayerMode(mode: String) {
         dataStore.edit { prefs ->
             prefs[KEY_FULLSCREEN_PLAYER_MODE] = mode
+        }
+    }
+
+    // 上次播放器承载形态的面板全屏标志（true = 全屏层）：只随手动全屏/侧边切换持久化，
+    // 关闭播放页、旋转迁移等复位路径不改写记忆；重新打开播放页按此恢复六形态
+    val playerPanelFullscreen: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_PLAYER_PANEL_FULLSCREEN] ?: false
+    }
+
+    suspend fun savePlayerPanelFullscreen(fullscreen: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PLAYER_PANEL_FULLSCREEN] = fullscreen
         }
     }
 

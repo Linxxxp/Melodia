@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -249,5 +250,41 @@ class PortraitQueueLayoutTest {
         assertEquals(fullRect.left.value, overshoot.left.value, 1e-4f)
         val under = queueCoverRectAt(sideRect, fullRect, -0.3f)
         assertEquals(sideRect.left.value, under.left.value, 1e-4f)
+    }
+
+    @Test
+    fun `first immersive entry without docked snapshot resolves the docked width from host hint`() {
+        // 首次以全屏态组合队列层：停靠快照尚未写入（SideEffect 只在 dockT≈0 冻结），
+        // 解析顺序必须取宿主停靠宽提示（车机面板 440），而不是全屏实时容器宽（1920）
+        assertEquals(440.dp, resolveDockedLayoutWidth(null, 440.dp, 1920.dp))
+        // 往返一次后快照已冻结：与首次（提示路径）结果完全一致
+        assertEquals(440.dp, resolveDockedLayoutWidth(440.dp, 440.dp, 1920.dp))
+        // 无提示（手机全屏无面板）或提示无效时维持旧行为退回实时宽
+        assertEquals(1920.dp, resolveDockedLayoutWidth(null, Dp.Unspecified, 1920.dp))
+        assertEquals(1920.dp, resolveDockedLayoutWidth(null, 0.dp, 1920.dp))
+        // 首次（提示路径）与往返后（快照路径）推出的侧边端点矩形完全一致：
+        // 车机横屏 440 面板、封面 260、侧边沉浸 top=88 → 居中 left=90
+        val dockedWidth = resolveDockedLayoutWidth(null, 440.dp, 1920.dp)
+        val dockedFromHint = queueDockedCoverRect(
+            dockedWidth,
+            queueDockedCoverSize(dockedWidth, 800.dp),
+            88.dp
+        )
+        val dockedAfterRoundTrip = queueDockedCoverRect(440.dp, 260.dp, 88.dp)
+        assertEquals(dockedAfterRoundTrip.left.value, dockedFromHint.left.value, 1e-4f)
+        assertEquals(dockedAfterRoundTrip.size.value, dockedFromHint.size.value, 1e-4f)
+        // 修复前若退回全屏实时宽，侧边端点会偏到 (1920-260)/2=830——回程「先向右飘再折回」的来源
+        assertTrue(dockedFromHint.left.value < 500f)
+    }
+
+    @Test
+    fun `docked cover size follows the live formula from the docked width`() {
+        // 与实时 dockCoverSize 同一公式：minOf(停靠宽 - 边距*2, 高*0.36, 260)，下限 72
+        assertEquals(minOf((440 - 2 * 10).dp, 800.dp * 0.36f, 260.dp), queueDockedCoverSize(440.dp, 800.dp))
+        // 窄面板上必须按停靠宽算：250 宽 → 230，而误用全屏宽永远是 260 封顶
+        assertEquals(230.dp, queueDockedCoverSize(250.dp, 800.dp))
+        assertEquals(72.dp, queueDockedCoverSize(80.dp, 800.dp))
+        // 宽 >= 600dp 时边距分支取 16
+        assertEquals(minOf((1920 - 2 * 16).dp, 800.dp * 0.36f, 260.dp), queueDockedCoverSize(1920.dp, 800.dp))
     }
 }
