@@ -228,6 +228,13 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- 更新包后台下载前台服务 -->
+        <service
+            android:name=".core.update.ApkUpdateService"
+            android:foregroundServiceType="dataSync"
+            android:enabled="true"
+            android:exported="false" />
+
         <!-- 听歌识曲后台内录 -->
         <service
             android:name=".feature.recognition.service.PlaybackRecognitionService"

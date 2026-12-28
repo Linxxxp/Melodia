@@ -67,6 +67,8 @@ fun UpdateDialog(
     }
 
     val isDownloading = state is ApkUpdateState.Downloading
+    // 后台下载进行中不锁死弹窗：用户可以关掉弹窗照常使用 App，下载继续
+    val backgroundDownloading = state is ApkUpdateState.Downloading && state.inBackground
     val openReleasePage: () -> Unit = {
         runCatching { uriHandler.openUri(info.releasePageUrl) }
             .onSuccess { onHide() }
@@ -77,7 +79,7 @@ fun UpdateDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!isDownloading) onHide() },
+        onDismissRequest = { if (!isDownloading || backgroundDownloading) onHide() },
         title = {
             val channelSuffix = if (info.isPrerelease) aa.betaSuffix else ""
             Text(aa.updateFoundTitle(info.versionName, channelSuffix), color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold)
@@ -107,7 +109,11 @@ fun UpdateDialog(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = aa.updateDownloadingProgress(percent),
+                                text = if (current.inBackground) {
+                                    aa.updateDownloadingInBackground(percent)
+                                } else {
+                                    aa.updateDownloadingProgress(percent)
+                                },
                                 color = MelodiaColors.TextSecondary,
                                 fontSize = 13.sp
                             )
@@ -149,6 +155,15 @@ fun UpdateDialog(
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = aa.updateDownloadComplete,
+                            color = MelodiaColors.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    is ApkUpdateState.ReadyToInstall -> {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = aa.updateNotifyCompleteTitle,
                             color = MelodiaColors.TextSecondary,
                             fontSize = 13.sp
                         )
@@ -198,6 +213,12 @@ fun UpdateDialog(
                     }
                 }
 
+                is ApkUpdateState.ReadyToInstall -> {
+                    MelodiaTextButton(onClick = { updateManager.reinstall() }) {
+                        Text(aa.updateInstallNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+
                 is ApkUpdateState.Failed -> {
                     when (apkFailureAction(info.hasApkAsset, current.error)) {
                         // 全部源失败（含反代被封锁/内容被劫持）：重试 + 打开下载页兜底，保证有手动路径
@@ -221,8 +242,18 @@ fun UpdateDialog(
 
                 ApkUpdateState.Idle -> {
                     if (info.hasApkAsset) {
-                        MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
-                            Text(aa.updateDownloadNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Row {
+                            // 后台下载：拉起前台服务后关掉弹窗，App 可照常使用
+                            MelodiaTextButton(onClick = {
+                                updateManager.startBackgroundDownload(info)
+                                onHide()
+                            }) {
+                                Text(aa.updateBackgroundDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
+                                Text(aa.updateDownloadNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         MelodiaTextButton(onClick = openReleasePage) {
@@ -233,7 +264,7 @@ fun UpdateDialog(
             }
         },
         dismissButton = {
-            if (!isDownloading) {
+            if (!isDownloading || backgroundDownloading) {
                 Row {
                     MelodiaTextButton(onClick = onIgnore) {
                         Text(aa.updateIgnoreVersion, color = MaterialTheme.colorScheme.onSurfaceVariant)

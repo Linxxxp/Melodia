@@ -540,6 +540,14 @@ interface SettingsAccountAboutStrings {
     fun updateDownloadingProgress(percent: Int): String
     // 多源下载：当前正在尝试的下载源名称（如 ghfast、gh-proxy、GitHub、jsDelivr）
     fun updateDownloadingFrom(source: String): String
+    // 后台下载：弹窗按钮、后台进度与通知栏文案
+    val updateBackgroundDownload: String
+    val updateInstallNow: String
+    fun updateDownloadingInBackground(percent: Int): String
+    val updateNotifyDownloadingTitle: String
+    val updateNotifyCompleteTitle: String
+    val updateNotifyTapToInstall: String
+    val updateNotifyFailedTitle: String
 
     // 开源致谢
     val creditsIntro: String

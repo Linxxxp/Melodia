@@ -592,6 +592,13 @@ internal val ZhCnSettingsDetailStrings: SettingsDetailStrings = object : Setting
         override val updateInstallLaunchFailed = "无法调起系统安装器，请手动安装下载好的 APK"
         override fun updateDownloadingProgress(percent: Int) = "正在下载… $percent%"
         override fun updateDownloadingFrom(source: String) = "正在从 $source 下载…"
+        override val updateBackgroundDownload = "后台下载"
+        override val updateInstallNow = "立即安装"
+        override fun updateDownloadingInBackground(percent: Int) = "正在后台下载… $percent%"
+        override val updateNotifyDownloadingTitle = "正在下载更新"
+        override val updateNotifyCompleteTitle = "更新包下载完成"
+        override val updateNotifyTapToInstall = "点击安装"
+        override val updateNotifyFailedTitle = "更新下载失败"
 
         override val creditsIntro = "本项目的开发离不开以下项目的参考与支持："
         override val creditNeteaseCloudMusicApi = "网易云音乐 API 分析与实现参考"

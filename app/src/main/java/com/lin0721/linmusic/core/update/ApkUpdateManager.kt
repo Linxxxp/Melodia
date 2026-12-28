@@ -42,7 +42,15 @@ sealed interface ApkUpdateState {
         val downloadedBytes: Long,
         val totalBytes: Long,
         // 当前正在尝试的下载源名称（ghfast / gh-proxy / GitHub / jsDelivr），用于 UI 提示正在换源
-        val sourceLabel: String? = null
+        val sourceLabel: String? = null,
+        // true 表示走前台服务在后台下载，弹窗与通知都用「后台下载」文案
+        val inBackground: Boolean = false
+    ) : ApkUpdateState
+
+    // 后台下载完成：安装包已校验通过，等待用户从通知或弹窗点击安装
+    data class ReadyToInstall(
+        override val versionName: String,
+        val file: File
     ) : ApkUpdateState
 
     data class InstallerLaunched(
@@ -83,25 +91,51 @@ class ApkUpdateManager(
     val state: StateFlow<ApkUpdateState> = _state.asStateFlow()
     private var downloadJob: Job? = null
 
+    // 后台下载时 UI 先把 UpdateInfo 暂存在单例里，前台服务启动后取走（同进程，避免序列化）
+    private var pendingBackgroundInfo: UpdateInfo? = null
+
     // 下载更新包：按候选源顺序尝试（jsDelivr CDN → GitHub Release 资产），
     // 每个源下载完都做安装包校验，HTTP 失败、内容不是 APK、大小/SHA-256 不符时自动换下一个源，
     // 全部失败才报错，避免把 HTML 错误页当 APK 交给安装器后提示「APK 损坏」
     fun startDownload(info: UpdateInfo) {
+        startDownloadInternal(info, inBackground = false)
+    }
+
+    // 后台下载：暂存任务信息并拉起前台服务，由服务驱动下载并在通知栏展示进度
+    fun startBackgroundDownload(info: UpdateInfo) {
+        pendingBackgroundInfo = info
+        ApkUpdateService.startBackground(appContext)
+    }
+
+    internal fun consumePendingBackgroundDownload(): UpdateInfo? =
+        pendingBackgroundInfo.also { pendingBackgroundInfo = null }
+
+    internal fun startDownloadInternal(info: UpdateInfo, inBackground: Boolean) {
         val sources = info.downloadSources
         if (sources.isEmpty()) {
             _state.value = ApkUpdateState.Failed(info.versionName, ApkUpdateError.MissingAsset)
             return
         }
+        // 与前台「直接下载」互斥：新一轮下载会先取消进行中的那一轮（含后台下载）
         downloadJob?.cancel()
         downloadJob = scope.launch {
             var failure: ApkUpdateError = ApkUpdateError.Unknown
             for (url in sources) {
                 try {
-                    val target = downloadApk(url, info)
-                    if (canRequestPackageInstalls()) {
-                        launchInstaller(target, info.versionName)
+                    val target = downloadApk(url, info, inBackground)
+                    if (!inBackground) {
+                        if (canRequestPackageInstalls()) {
+                            launchInstaller(target, info.versionName)
+                        } else {
+                            _state.value = ApkUpdateState.NeedsInstallPermission(info.versionName, target)
+                        }
                     } else {
-                        _state.value = ApkUpdateState.NeedsInstallPermission(info.versionName, target)
+                        // 后台完成不直接调起安装器，交给通知栏「点击安装」
+                        _state.value = if (canRequestPackageInstalls()) {
+                            ApkUpdateState.ReadyToInstall(info.versionName, target)
+                        } else {
+                            ApkUpdateState.NeedsInstallPermission(info.versionName, target)
+                        }
                     }
                     return@launch
                 } catch (e: CancellationException) {
@@ -127,7 +161,7 @@ class ApkUpdateManager(
     // 单源下载 + 校验；成功返回校验通过的安装包文件，失败抛异常交给上层换源。
     // 支持断点续传：.part 已存在时带 Range 头续传（206 追加，200 或长度不符则从头重下），
     // 中断/换源都不会留下半截 .apk 交给安装器
-    private suspend fun downloadApk(url: String, info: UpdateInfo): File {
+    private suspend fun downloadApk(url: String, info: UpdateInfo, inBackground: Boolean): File {
         val context = currentCoroutineContext()
         val sourceLabel = ApkDownloadPlan.sourceLabel(url)
         _state.value = ApkUpdateState.Downloading(
@@ -135,7 +169,8 @@ class ApkUpdateManager(
             progress = 0f,
             downloadedBytes = 0L,
             totalBytes = info.apkSize,
-            sourceLabel = sourceLabel
+            sourceLabel = sourceLabel,
+            inBackground = inBackground
         )
         val dir = updatesDir()
         if (!dir.exists() && !dir.mkdirs()) {
@@ -183,7 +218,8 @@ class ApkUpdateManager(
                         progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f,
                         downloadedBytes = downloaded,
                         totalBytes = total,
-                        sourceLabel = sourceLabel
+                        sourceLabel = sourceLabel,
+                        inBackground = inBackground
                     )
                 }
                 body.byteStream().use { input ->
@@ -209,7 +245,8 @@ class ApkUpdateManager(
                                     progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f,
                                     downloadedBytes = downloaded,
                                     totalBytes = total,
-                                    sourceLabel = sourceLabel
+                                    sourceLabel = sourceLabel,
+                                    inBackground = inBackground
                                 )
                             }
                         }
@@ -221,7 +258,8 @@ class ApkUpdateManager(
                     progress = if (total > 0L) 1f else 0f,
                     downloadedBytes = downloaded,
                     totalBytes = total,
-                    sourceLabel = sourceLabel
+                    sourceLabel = sourceLabel,
+                    inBackground = inBackground
                 )
             }
             if (target.exists()) target.delete()
@@ -264,6 +302,7 @@ class ApkUpdateManager(
     fun reinstall() {
         val current = _state.value
         val (file, versionName) = when (current) {
+            is ApkUpdateState.ReadyToInstall -> current.file to current.versionName
             is ApkUpdateState.NeedsInstallPermission -> current.file to current.versionName
             is ApkUpdateState.InstallerLaunched -> current.file to current.versionName
             else -> return

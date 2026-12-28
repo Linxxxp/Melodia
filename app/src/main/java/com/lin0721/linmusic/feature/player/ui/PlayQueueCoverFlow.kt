@@ -312,8 +312,7 @@ internal fun coverFlowFlingDecaySpecFor(frictionMultiplier: Float): DecayAnimati
         absVelocityThreshold = COVER_FLOW_FLING_ABS_VELOCITY_SLOTS
     )
 
-// 当前播放曲目歌名前的小红点
-private val CurrentTrackDot = Color(0xFFFF453A)
+// 当前播放曲目歌名前的小红点颜色移至 CurrentTrackInfoDot.kt（唱片架与沉浸态顶栏共用）
 // 拖动阻力：卡位前半段完全跟手，越过大半个卡位后平滑加重阻尼直到最低灵敏度
 private fun coverFlowDragSensitivity(page: Float, direction: Float): Float {
     if (direction == 0f) return 1f
@@ -1526,7 +1525,7 @@ private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Floa
 }
 
 // 卡片自己的歌名/歌手：跟随本卡片的位移/缩放/透明度，两行封顶，只对视口内的项组合；
-// 正在播放的那首在歌名前加一个红点；已红心的歌在信息行首再加红心小红点（与播放红点并存时左移让位）
+// 只有当前播放且已红心的那首在信息行首显示小红点（沿用原播放红点的既有实现与视觉）
 @Composable
 private fun CoverFlowCardLabel(
     item: QueueItem,
@@ -1537,8 +1536,6 @@ private fun CoverFlowCardLabel(
     modifier: Modifier = Modifier
 ) {
     val currentOnTouch by rememberUpdatedState(onTouch)
-    // 红心小红点状态：颜色/缩放均在 draw 期读取，不引起文本重组；换歌（卡片复用）不跨曲播放切换动画
-    val likedDot = rememberLikedDotIndicator(isLiked, MelodiaColors.TextPrimary, itemKey = item.songId)
     // 不做任何底衬（保持干净）：对比度交给下方流光渐变背景，靠相邻卡信息按重叠程度淡出避免压字
     Column(
         modifier = modifier
@@ -1570,17 +1567,7 @@ private fun CoverFlowCardLabel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawBehind {
-                    if (isLiked) {
-                        drawLikedDotIndicator(likedDot, extraLeftShift = isCurrent)
-                    }
-                    if (isCurrent) {
-                        val radius = 3.dp.toPx()
-                        drawCircle(
-                            color = CurrentTrackDot,
-                            radius = radius,
-                            center = Offset(-(5.dp.toPx() + radius), size.height / 2f)
-                        )
-                    }
+                    drawCurrentTrackInfoDot(visible = isCurrent && isLiked)
                 }
             )
         }

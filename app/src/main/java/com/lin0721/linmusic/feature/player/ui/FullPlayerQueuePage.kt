@@ -647,14 +647,17 @@ internal fun FullPlayerQueuePage(
                         // 全屏沉浸 edge-to-edge 让宽在切换瞬间直接跳满，而 dockT 仍接近 0，
                         // 按实时容器宽居中会把整列（含封面）先拖向屏幕中心再折回（去/回程对称出现）。
                         // 两端偏移与列宽都出自唱片架同一套 queueLayoutWidth/queueLayoutLeft 居中规则：
-                        // 停靠端 = 停靠容器宽内的停靠列位置，全屏端 = 全屏铺开宽内的全屏列位置；
+                        // 停靠端 = 停靠容器宽内的停靠列位置，全屏端 = 全屏容器宽内的全屏列位置；
                         // 横屏列恒贴容器左侧（queueLayoutLeft 横屏恒 0），两端偏移均为 0，退化为原路径。
-                        // 静止态时冻结值与实时值逐 dp 相等（快照即静止实时值、全屏铺开宽即全屏容器宽）
+                        // 全屏端容器宽取冻结值（面板宿主 = 稳定铺开宽、手机 overlay = 恒定容器宽），
+                        // 列偏移与 3.5.12 静止实时值逐 dp 相等；铺开列宽（fullLayoutWidth）只用于列内居中，
+                        // 不再兼任列偏移分母——否则手机全屏 overlay 的列偏移恒为 0、整列左偏（3.5.15 回归）
                         val dockedLayoutLeft = queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth)
-                        val fullLayoutLeft = queueLayoutLeft(
+                        val fullLayoutLeft = queueFullscreenLayoutLeft(
                             isPortrait,
-                            fullLayoutWidth,
-                            queueLayoutWidth(isPortrait, fullLayoutWidth, sidebarWidth, 1f)
+                            fullscreenLayoutWidth,
+                            maxW,
+                            sidebarWidth
                         )
                         val layoutLeft = lerpDp(dockedLayoutLeft, fullLayoutLeft, dockT)
                         val fullWideProgress = ((fullLayoutWidth - 560.dp) / 80.dp).coerceIn(0f, 1f)
@@ -1490,6 +1493,26 @@ internal fun queueLayoutLeft(
 ): androidx.compose.ui.unit.Dp =
     if (isPortrait) ((maxWidth - layoutWidth) / 2).coerceAtLeast(0.dp) else 0.dp
 
+// 全屏端列偏移：按「全屏容器宽」居中（与 3.5.12 静止实时公式 queueLayoutLeft(isPortrait, maxW, layoutW)
+// 同口径）。3.5.15 把分母换成铺开列宽 fullLayoutWidth 后，手机全屏 overlay（fullscreenLayoutWidth
+// 未指定 → fullLayoutWidth = layoutW = 380）的列偏移恒为 0，沉浸整页与唱片架顶部迷你歌词
+// 左偏 (容器宽 − 380)/2（388 容器 −4dp、440 −30dp、448 −34dp）。这里恢复容器宽口径：
+// 面板宿主用稳定全屏铺开宽 fullscreenLayoutWidth（冻结值，过渡中不读实时容器宽，
+// 保持 3.5.16「沉浸切侧边不闪」），手机 overlay 用恒定容器宽 maxW
+internal fun queueFullscreenLayoutLeft(
+    isPortrait: Boolean,
+    fullscreenLayoutWidth: Dp,
+    liveMaxWidth: Dp,
+    sidebarWidth: Dp
+): Dp {
+    val containerWidth = if (fullscreenLayoutWidth.isSpecified) fullscreenLayoutWidth else liveMaxWidth
+    return queueLayoutLeft(
+        isPortrait,
+        containerWidth,
+        queueLayoutWidth(isPortrait, containerWidth, sidebarWidth, 1f)
+    )
+}
+
 // 沉浸封面水平端点（侧边 ↔ 全屏过渡全程共用同一套端点几何）：
 // 侧边端在停靠稳定宽度内居中；全屏端横屏用全屏稳定宽度、竖屏沿用当前布局宽（居中对称，不产生左右反折）
 internal fun queueDockedCoverLeftRel(dockedLayoutWidth: Dp, dockCoverSize: Dp): Dp =
@@ -1631,7 +1654,10 @@ private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 // 顶栏标题：左侧两个按钮由播放容器统一渲染（与侧边/全屏播放页同一个实例、同一落点），
 // 这里只负责纯歌词态的歌名/歌手，并留出与按钮组等宽的起始占位。
 // 歌曲信息随形态进度淡入淡出：切进沉浸淡入、切回唱片架淡出，不再瞬间出现/消失。
-// 歌名行首有红心小红点：未红心与歌名同色、已红心用红心激活色，随信息一起淡入淡出
+// 信息行整体（含行首红点）在按钮组宽度之外再留出呼吸间距：左上角按钮视觉右缘 =
+// 锚点 24 + 按钮组 84 − 按钮内 −4dp 偏移 = 104dp，红点向文字左侧伸出 11dp（5dp 槽 + 6dp 直径），
+// 起始 24+84+18=126dp 时红点左缘距按钮右缘约 11dp，不再贴住/重叠按钮。
+// 歌名行首红点沿用唱片架播放红点的既有实现与视觉，仅当前播放且已红心时显示
 @Composable
 private fun QueuePageTopBar(
     infoAlpha: () -> Float,
@@ -1640,7 +1666,6 @@ private fun QueuePageTopBar(
     isLiked: Boolean,
     hasSidebarToggle: Boolean
 ) {
-    val likedDot = rememberLikedDotIndicator(isLiked, MaterialTheme.colorScheme.onSurface, itemKey = title)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1649,7 +1674,7 @@ private fun QueuePageTopBar(
             .padding(
                 start = QueueTopBarStartInset +
                     fullPlayerCollapseButtonsLayoutWidth(hasSidebarToggle) +
-                    10.dp,
+                    18.dp,
                 end = QueueTopBarStartInset
             )
             .padding(bottom = MelodiaSpacing.xs),
@@ -1668,7 +1693,7 @@ private fun QueuePageTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawBehind {
-                    drawLikedDotIndicator(likedDot, dotDiameter = 7.dp)
+                    drawCurrentTrackInfoDot(visible = isLiked)
                 }
             )
             Text(

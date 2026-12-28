@@ -575,4 +575,118 @@ class PortraitQueueLayoutTest {
             1e-4f
         )
     }
+
+    @Test
+    fun `fullscreen layout left keeps container relative centering when spread width is unspecified`() {
+        // 3.5.15/3.5.16 回归（量化结论）：手机全屏 overlay 不传 fullscreenContentWidth，
+        // 旧代码把全屏端列偏移分母换成铺开列宽 fullLayoutWidth（= layoutW = 380），列偏移恒为 0，
+        // 沉浸整页与唱片架顶部迷你歌词左偏 (容器宽 − 380)/2：388 → −4dp、440 → −30dp、448 → −34dp。
+        // 修复后恢复 3.5.12 容器宽口径，逐 dp 相等
+        val sidebar = 380.dp
+        for (container in listOf(388.dp, 440.dp, 448.dp)) {
+            val column = queueLayoutWidth(true, container, sidebar, 1f)
+            val left = queueFullscreenLayoutLeft(true, Dp.Unspecified, container, sidebar)
+            assertEquals("container=$container", (container - column) / 2, left)
+            // 与 3.5.12 静止实时公式逐 dp 相等：queueLayoutLeft(isPortrait, maxW, layoutW)
+            val legacyLayoutW = queueLayoutWidth(true, container, sidebar, 1f)
+            assertEquals(
+                queueLayoutLeft(true, container, legacyLayoutW).value,
+                left.value,
+                1e-4f
+            )
+        }
+    }
+
+    @Test
+    fun `fullscreen layout left with specified spread keeps frozen panel semantics`() {
+        // 面板宿主（铺开宽已指定）：修复前后逐 dp 相等——过渡端点仍是冻结铺开宽，
+        // 「沉浸切侧边不闪到居中」不受回退影响
+        val sidebar = 380.dp
+        for (spread in listOf(800.dp, 1200.dp, 1920.dp)) {
+            assertEquals(
+                queueLayoutLeft(true, spread, queueLayoutWidth(true, spread, sidebar, 1f)),
+                queueFullscreenLayoutLeft(true, spread, spread, sidebar)
+            )
+            // 横屏恒 0
+            assertEquals(
+                0.dp.value,
+                queueFullscreenLayoutLeft(false, spread, spread, 440.dp).value,
+                1e-4f
+            )
+        }
+        // 竖屏窄窗（容器 < 面板宽）：列收口到容器宽，列偏移为 0
+        assertEquals(0.dp.value, queueFullscreenLayoutLeft(true, Dp.Unspecified, 300.dp, 380.dp).value, 1e-4f)
+    }
+
+    @Test
+    fun `portrait fullscreen static cover centers at container center for all three forms`() {
+        // 任务要求：竖屏全屏静止态，普通播放页 / 唱片架 / 沉浸三种形态在 388/440/448 三个容器宽下
+        // 「封面中心 == 容器中心」（误差 ≤ 0.5dp）。手机全屏 overlay 口径（fullscreenLayoutWidth 未指定）
+        val sidebar = 380.dp
+        val maxHeight = 800.dp
+        val cover = queueDockedCoverSize(380.dp, maxHeight) // 260
+        for (container in listOf(388.dp, 440.dp, 448.dp)) {
+            val center = container.value / 2f
+            // 普通播放页：fullscreenContentWidth 未指定 → 不套 0.62 收窄，列 == 容器宽、
+            // 两侧均分内边距为 0，封面在列内居中
+            val normalColumnWidth = container
+            val normalStartInset = (container - normalColumnWidth) / 2
+            assertEquals(
+                "normal container=$container",
+                center,
+                normalStartInset.value + normalColumnWidth.value / 2f,
+                0.5f
+            )
+            // 唱片架：列 = queueLayoutWidth(..., 1f)，列在容器内 TopCenter 居中，封面在列内居中
+            val column = queueLayoutWidth(true, container, sidebar, 1f)
+            val shelfCoverCenter = queueLayoutLeft(true, container, column).value +
+                queueDockedCoverLeftRel(column, cover).value + cover.value / 2f
+            assertEquals("shelf container=$container", center, shelfCoverCenter, 0.5f)
+            // 沉浸：列偏移 = queueFullscreenLayoutLeft（容器宽口径），封面在全屏布局宽（== 列宽）内居中
+            val immersiveCoverCenter = queueFullscreenLayoutLeft(true, Dp.Unspecified, container, sidebar).value +
+                queueDockedCoverLeftRel(column, cover).value + cover.value / 2f
+            assertEquals("immersive container=$container", center, immersiveCoverCenter, 0.5f)
+            // 沉浸列偏移与 3.5.12 静止值逐 dp 一致（回归修复验收）
+            val legacyLeft = queueLayoutLeft(true, container, queueLayoutWidth(true, container, sidebar, 1f))
+            assertEquals(
+                "legacy container=$container",
+                legacyLeft.value + queueDockedCoverLeftRel(column, cover).value,
+                immersiveCoverCenter - cover.value / 2f,
+                1e-4f
+            )
+        }
+    }
+
+    @Test
+    fun `portrait fullscreen immersive transition stays inside endpoints with restored container centering`() {
+        // 居中断言与过渡无居中极值断言并存：用修复后的容器宽口径列偏移 + 冻结端点插值，
+        // 全程单调、不出现「先跳向屏幕居中再折回」的包络外极值
+        val sidebar = 380.dp
+        val container = 440.dp
+        val cover = queueDockedCoverSize(380.dp, 800.dp) // 260
+        val column = queueLayoutWidth(true, container, sidebar, 0f)
+        val dockedLeft = queueLayoutLeft(true, container, column)
+        val fullLeft = queueFullscreenLayoutLeft(true, Dp.Unspecified, container, sidebar)
+        val dockedRect = queueDockedCoverRect(column, cover, 88.dp)
+        // 手机 overlay：fullscreenLayoutWidth 未指定 → 全屏布局宽 = layoutW（dockT=1 的列宽），不是容器宽
+        val fullLayoutWidth = queueLayoutWidth(true, container, sidebar, 1f)
+        val fullRect = queueFullscreenCoverRect(true, true, fullLayoutWidth, cover, 104.dp, 68.dp)
+        val sideAbs = dockedLeft + dockedRect.left
+        val fullAbs = fullLeft + fullRect.left
+        // 两端都居中：侧边端与全屏端封面中心都 == 容器中心（列宽相同的同一套居中规则）
+        assertEquals(container.value / 2f, sideAbs.value + cover.value / 2f, 0.5f)
+        assertEquals(container.value / 2f, fullAbs.value + cover.value / 2f, 0.5f)
+        // 过渡全程：列偏移与封面矩形按同一 dockT 在冻结端点间插值，单调、不出包络
+        var previous = sideAbs.value
+        for (step in 1..20) {
+            val t = step / 20f
+            val left = dockedLeft + (fullLeft - dockedLeft) * t +
+                queueCoverRectAt(dockedRect, fullRect, t).left
+            assertEquals("t=$t left=$left", previous, left.value, 1e-4f)
+            assertTrue(left.value >= minOf(sideAbs.value, fullAbs.value) - 0.5f)
+            assertTrue(left.value <= maxOf(sideAbs.value, fullAbs.value) + 0.5f)
+            previous = left.value
+        }
+        assertEquals(fullAbs.value, previous, 1e-4f)
+    }
 }
