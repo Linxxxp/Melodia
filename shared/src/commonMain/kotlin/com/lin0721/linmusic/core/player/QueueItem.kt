@@ -122,11 +122,20 @@ data class QueueItem(
             external != null -> external.toUnified().artists
             else -> emptyList()
         }
+        val resolvedArtistNames = artist.ifBlank { resolvedArtists.joinToString(" / ") { it.name } }
+        // 纯网易云队列项只有 artist 字符串（如 Track.toQueueItem 构造的 QueueItem），没有歌手对象；
+        // 红心时要经 toUnifiedTrack → toDisplayTrack 落进「我喜欢的音乐」缓存，artists 为空会让歌手名在列表行/播放页/沉浸顶栏一起丢失
+        val effectiveArtists = resolvedArtists.ifEmpty {
+            resolvedArtistNames.split(" / ", "/", "、")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { UnifiedArtist(name = it) }
+        }
         return UnifiedTrack(
             id = effectiveTrackId,
             name = title,
-            artists = resolvedArtists,
-            artistNames = artist.ifBlank { resolvedArtists.joinToString(" / ") { it.name } },
+            artists = effectiveArtists,
+            artistNames = resolvedArtistNames,
             album = resolvedAlbum,
             durationMs = durationMs,
             coverUrl = coverUrl,

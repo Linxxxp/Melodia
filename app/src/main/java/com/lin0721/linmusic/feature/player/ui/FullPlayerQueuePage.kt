@@ -436,6 +436,9 @@ internal fun FullPlayerQueuePage(
     }
     val latestCurrentCoverCentered by rememberUpdatedState(currentCoverCentered)
     val latestOnToggleLike by rememberUpdatedState(onToggleLike)
+    // 沉浸歌词态没有唱片架卡片上报「当前封面已居中」：首次直接进沉浸时 currentCoverCentered 仍是初始 false，
+    // 空白双击会误走「回中」分支导致双击红心失效；沉浸态封面即当前曲，双击恒等价于已居中
+    val latestLyricsMode by rememberUpdatedState(lyricsMode)
     // 传给唱片架的 lambda 固定身份：provider 内部读 State/Animatable，可变回调经 rememberUpdatedState 转发，
     // 换句/重组时不再因 lambda 每次重建导致整棵唱片架重组
     val latestSetFloatingBarVisible = rememberUpdatedState(setFloatingBarVisible)
@@ -482,11 +485,12 @@ internal fun FullPlayerQueuePage(
                     modifier = Modifier
                         .fillMaxSize()
                         // 除封面与按钮外的所有位置（含倒影/信息条/背景）都算空白，唱片架与沉浸歌词两态都生效：
-                        // 当前播放封面未居中时双击回中，已居中时双击切换红心；封面与按钮会消费触摸，不会冒泡到这里
+                        // 当前播放封面未居中时双击回中，已居中（或沉浸态，封面恒为当前曲）时双击切换红心；
+                        // 封面与按钮会消费触摸，不会冒泡到这里
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onDoubleTap = {
-                                    if (latestCurrentCoverCentered) {
+                                    if (queueBlankDoubleTapTogglesLike(latestLyricsMode, latestCurrentCoverCentered)) {
                                         latestOnToggleLike()
                                     } else {
                                         recenterRequest++
@@ -1090,6 +1094,11 @@ internal fun FullPlayerQueuePage(
                             coverUrlForSize(coverUrl, sharedCoverTargetPx)
                         }
                         var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
+                        // 沉浸态大封面右上角内侧小红点：与唱片架卡片同一实现，画在封面节点内部随封面一起位移/缩放
+                        val sharedCoverDotVisual = rememberCurrentTrackDotVisual(
+                            liked = queue.getOrNull(currentIndex)?.let { likedSnapshot.isLiked(it.songId, it) } ?: false,
+                            unlikedColor = MaterialTheme.colorScheme.onSurface
+                        )
                         Box(
                             modifier = Modifier
                                 .offset(x = coverTargetLeft, y = coverTargetTop)
@@ -1147,7 +1156,8 @@ internal fun FullPlayerQueuePage(
                                 )
                         ) {
                             if (sharedCoverComposed) {
-                                // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）
+                                // 封面本体：边框与阴影随 presence 连续插值（普通页阴影 → 队列页描边）；
+                                // 内容绘制完成后叠画当前播放红点，画在封面节点内部跟随过渡 transform
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1157,6 +1167,10 @@ internal fun FullPlayerQueuePage(
                                                 coverMorphShadowFactor(pres)
                                             shape = coverShape
                                             clip = true
+                                        }
+                                        .drawWithContent {
+                                            drawContent()
+                                            drawCurrentTrackCoverDot(visual = sharedCoverDotVisual, visible = true)
                                         }
                                 ) {
                                     AntiFlickerCoverImage(
@@ -1304,9 +1318,6 @@ internal fun FullPlayerQueuePage(
                             },
                             title = title,
                             artist = artist,
-                            isLiked = queue.getOrNull(currentIndex)?.let {
-                                likedSnapshot.isLiked(it.songId, it)
-                            } ?: false,
                             hasSidebarToggle = onToggleSidebarFullscreen != null
                         )
                     }
@@ -1568,6 +1579,12 @@ internal fun queueFullscreenCoverLeftRel(
     (fullLayoutWidth - coverLeftInset - fullCoverSize).coerceAtLeast(0.dp)
 }
 
+// 空白处双击语义（唱片架与沉浸歌词共用同一条判定）：
+// 沉浸歌词态封面恒为当前曲（首次直接进沉浸时唱片架从未上报「已居中」，不能依赖该标记），双击即切换红心；
+// 唱片架态当前封面已居中切红心、未居中回中
+internal fun queueBlankDoubleTapTogglesLike(lyricsMode: Boolean, currentCoverCentered: Boolean): Boolean =
+    lyricsMode || currentCoverCentered
+
 // 封面矩形（left/top/边长）：全屏态自身渲染与过渡插值共用同一份冻结矩形（同一来源计算一次），
 // 回程不得重新推导——回程第 0 帧必须与全屏静止矩形完全一致，随后单调移动到侧边位置
 internal data class QueueCoverRect(val left: Dp, val top: Dp, val size: Dp)
@@ -1654,23 +1671,13 @@ private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 // 顶栏标题：左侧两个按钮由播放容器统一渲染（与侧边/全屏播放页同一个实例、同一落点），
 // 这里只负责纯歌词态的歌名/歌手，并留出与按钮组等宽的起始占位。
 // 歌曲信息随形态进度淡入淡出：切进沉浸淡入、切回唱片架淡出，不再瞬间出现/消失。
-// 信息行整体（含行首红点）在按钮组宽度之外再留出呼吸间距：左上角按钮视觉右缘 =
-// 锚点 24 + 按钮组 84 − 按钮内 −4dp 偏移 = 104dp，红点向文字左侧伸出 11dp（5dp 槽 + 6dp 直径），
-// 起始 24+84+18=126dp 时红点左缘距按钮右缘约 11dp，不再贴住/重叠按钮。
-// 歌名行首红点沿用唱片架播放红点的既有实现与视觉：顶栏信息即当前播放歌曲，
-// 未红心为信息文字同色（onSurface）、已红心为主色，切换时弹跳过渡
 @Composable
 private fun QueuePageTopBar(
     infoAlpha: () -> Float,
     title: String,
     artist: String,
-    isLiked: Boolean,
     hasSidebarToggle: Boolean
 ) {
-    val dotVisual = rememberCurrentTrackDotVisual(
-        liked = isLiked,
-        unlikedColor = MaterialTheme.colorScheme.onSurface
-    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1696,10 +1703,7 @@ private fun QueuePageTopBar(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.drawBehind {
-                    drawCurrentTrackInfoDot(visual = dotVisual, visible = true)
-                }
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = artist,

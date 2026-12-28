@@ -27,7 +27,13 @@ private const val DOT_BOUNCE_PEAK = 1.4f
 private const val DOT_BOUNCE_TOTAL_MS = 240
 private const val DOT_COLOR_ANIM_MS = 240
 
-// 歌曲信息行首小红点视觉：颜色随红心状态过渡（未红心 = 歌曲信息文字同色、已红心 = 主色），
+// 封面右上角内侧红点的安全边距（距封面顶/右边缘各 6dp）与半径（3.5dp，3–4dp 视觉区间内）；
+// 唱片架卡片封面与沉浸大封面圆角同为 CoverFlowCorner(14dp)，该位置距圆角圆心约 6.4dp，
+// 加半径后仍小于 14dp，不会被圆角裁剪切掉
+internal val CoverDotSafeMargin = 6.dp
+internal val CoverDotRadius = 3.5.dp
+
+// 当前播放封面右上角小红点视觉：颜色随红心状态过渡（未红心 = 信息文字同色、已红心 = 主色），
 // 缩放在切换红心时弹跳一次后回到 1f；状态对象在绘制期读取，不逐帧重组
 @Stable
 internal class CurrentTrackDotVisual internal constructor(
@@ -35,10 +41,10 @@ internal class CurrentTrackDotVisual internal constructor(
     val scale: Animatable<Float, AnimationVector1D>
 )
 
-// 歌曲信息行首小红点（唱片架卡片信息行首与沉浸态顶栏信息行首共用）：
-// 未红心也显示（取歌曲信息文字同色，由调用方传入 TextPrimary / onSurface），
-// 已红心用 MaterialTheme.colorScheme.primary；drawBehind 画在文字左侧 5dp 处、直径 6dp、
-// 竖直居中于行高，不参与布局宽度；显示条件由调用方接入（仅当前播放显示）
+// 当前播放封面右上角内侧小红点（唱片架卡片封面与沉浸态共享大封面共用）：
+// 未红心也显示（取信息文字同色，由调用方传入 TextPrimary / onSurface），
+// 已红心用 MaterialTheme.colorScheme.primary；drawBehind 画在封面节点内部，
+// 随封面一起位移/缩放，不参与布局；显示条件由调用方接入（仅当前播放显示）
 @Composable
 internal fun rememberCurrentTrackDotVisual(
     liked: Boolean,
@@ -70,13 +76,17 @@ internal fun rememberCurrentTrackDotVisual(
     return remember(color, scale) { CurrentTrackDotVisual(color, scale) }
 }
 
-// 歌曲信息行首小红点绘制：drawBehind 内调用，缩放只作用于半径，槽位中心不变
-internal fun DrawScope.drawCurrentTrackInfoDot(visual: CurrentTrackDotVisual, visible: Boolean) {
+// 封面右上角内侧红点绘制：drawBehind 内调用，圆心按动画半径回推，
+// 红点外沿到封面顶/右边缘始终保持 6dp 安全边距（弹跳放大时也不贴边）
+internal fun DrawScope.drawCurrentTrackCoverDot(visual: CurrentTrackDotVisual, visible: Boolean) {
     if (!visible) return
-    val baseRadius = 3.dp.toPx()
+    val radius = CoverDotRadius.toPx() * visual.scale.value
     drawCircle(
         color = visual.color.value,
-        radius = baseRadius * visual.scale.value,
-        center = Offset(-(5.dp.toPx() + baseRadius), size.height / 2f)
+        radius = radius,
+        center = Offset(
+            x = size.width - CoverDotSafeMargin.toPx() - radius,
+            y = CoverDotSafeMargin.toPx() + radius
+        )
     )
 }

@@ -431,10 +431,16 @@ class SongLikeRepositoryImpl(
             ?: return Result.failure(IllegalStateException("该歌曲不支持收藏"))
 
         val resolvedFallback = if (like) {
-            rawFallback?.takeIf { it.name.isNotBlank() }
-                ?: likesStore.find(effectiveLegacyId)
-                ?: likesStore.findUnified(trackId, effectiveLegacyId)?.toLegacyExternalTrackOrNull()
-                ?: resolveUnifiedTrack?.invoke(trackId, effectiveLegacyId)?.toLegacyExternalTrackOrNull()
+            val candidates = listOfNotNull(
+                rawFallback?.takeIf { it.name.isNotBlank() },
+                likesStore.find(effectiveLegacyId),
+                likesStore.findUnified(trackId, effectiveLegacyId)?.toLegacyExternalTrackOrNull(),
+                resolveUnifiedTrack?.invoke(trackId, effectiveLegacyId)?.toLegacyExternalTrackOrNull()
+            )
+            // 只有歌名没有歌手的兜底条目（rawFallback）不得盖过带歌手的解析结果，
+            // 否则红心进「我喜欢的音乐」的条目会永久丢失歌手名
+            candidates.firstOrNull { it.artists.isNotBlank() || it.artistList.isNotEmpty() }
+                ?: candidates.firstOrNull()
                 ?: rawFallback
         } else {
             null

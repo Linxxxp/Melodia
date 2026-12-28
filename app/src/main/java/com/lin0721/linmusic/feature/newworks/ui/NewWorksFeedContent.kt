@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.feature.newworks.ui
 
 import com.lin0721.linmusic.core.ui.components.PlayPauseIcon
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -314,7 +315,7 @@ internal fun ReleaseFeedCard(
                 contentScale = ContentScale.Crop,
                 loading = { CoverPlaceholder() },
                 error = { CoverPlaceholder() },
-                modifier = Modifier.size(CoverSize).clip(RoundedCornerShape(4.dp))
+                modifier = Modifier.size(CoverSize).clip(RoundedCornerShape(RadiusCompact))
             )
             Spacer(Modifier.width(MelodiaSpacing.md))
             Column(modifier = Modifier.weight(1f)) {

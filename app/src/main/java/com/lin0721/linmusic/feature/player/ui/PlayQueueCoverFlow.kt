@@ -78,6 +78,9 @@ import com.lin0721.linmusic.core.player.coverUrlForSize
 import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
 import com.lin0721.linmusic.core.ui.components.AntiFlickerCoverImage
+import com.lin0721.linmusic.core.ui.components.PlayingEqualizerVisual
+import com.lin0721.linmusic.core.ui.components.drawPlayingEqualizerBars
+import com.lin0721.linmusic.core.ui.components.rememberPlayingEqualizerVisual
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
@@ -1136,6 +1139,7 @@ internal fun PlayQueueCoverFlow(
                             slot = slot,
                             isCurrent = itemIndex == displayedIndex,
                             isLiked = isItemLiked(displayedQueue[itemIndex]),
+                            isPlaying = isPlaying,
                             isPressed = pressedSlot == slot,
                             pageProvider = pageProvider,
                             coverSize = coverSize,
@@ -1273,13 +1277,15 @@ internal fun coverFlowConvergeTransform(
 }
 
 // 单张卡片：封面（3D 变换）+ 封面下方自己的歌名/歌手（不参与 3D 旋转）。
-// 居中项的信息常驻，其余项只在浏览时淡入淡出
+// 居中项的信息常驻，其余项只在浏览时淡入淡出；
+// 当前播放卡的封面右上角内侧画小红点（未红心信息文字同色、已红心主色，切换弹跳过渡）
 @Composable
 private fun CoverFlowCard(
     item: QueueItem,
     slot: Int,
     isCurrent: Boolean,
     isLiked: Boolean,
+    isPlaying: Boolean,
     isPressed: Boolean,
     pageProvider: () -> Float,
     coverSize: Dp,
@@ -1311,6 +1317,11 @@ private fun CoverFlowCard(
         coverUrlForSize(rawCoverUrl, coverTargetPx)
     }
     val shape = CoverFlowCardShape
+    // 当前播放卡的封面右上角小红点：画在封面节点内部，跟随封面一起位移/缩放，不被圆角裁切
+    val coverDotVisual = rememberCurrentTrackDotVisual(
+        liked = isLiked,
+        unlikedColor = MelodiaColors.TextPrimary
+    )
     // 旋转/缩放的支点由统一变换层固定在「封面 + 倒影」中心（不含下方信息条）
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) MelodiaPress.Card.scale else 1f,
@@ -1370,6 +1381,10 @@ private fun CoverFlowCard(
                     .align(Alignment.TopCenter)
                     .size(coverSize)
                     .clip(shape)
+                    .drawWithContent {
+                        drawContent()
+                        drawCurrentTrackCoverDot(visual = coverDotVisual, visible = isCurrent)
+                    }
             ) {
                 AntiFlickerCoverImage(
                     url = coverUrl,
@@ -1424,7 +1439,7 @@ private fun CoverFlowCard(
         CoverFlowCardLabel(
             item = item,
             isCurrent = isCurrent,
-            isLiked = isLiked,
+            isPlaying = isPlaying,
             alpha = { labelAlpha(distanceProvider()) * centerReveal() },
             onTouch = onInfoBarInteraction,
             modifier = Modifier
@@ -1525,21 +1540,21 @@ private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Floa
 }
 
 // 卡片自己的歌名/歌手：跟随本卡片的位移/缩放/透明度，两行封顶，只对视口内的项组合；
-// 只有当前播放的那首在信息行首显示小红点（未红心为信息文字同色、已红心为主色，切换时弹跳过渡）
+// 当前播放卡在信息行歌名左侧画「正在播放」三根音柱（与歌单列表行共用同一动画组件与播放状态）：
+// 播放时动画运行、暂停时冻结在原位；画在文字左侧不占布局宽度，不影响歌名居中
 @Composable
 private fun CoverFlowCardLabel(
     item: QueueItem,
     isCurrent: Boolean,
-    isLiked: Boolean,
+    isPlaying: Boolean,
     alpha: () -> Float,
     onTouch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentOnTouch by rememberUpdatedState(onTouch)
-    val dotVisual = rememberCurrentTrackDotVisual(
-        liked = isLiked,
-        unlikedColor = MelodiaColors.TextPrimary
-    )
+    val equalizerVisual = rememberPlayingEqualizerVisual(animate = isPlaying && isCurrent)
+    // 颜色在组合期取一次：MelodiaColors 的取色是 @Composable getter，不能进 drawBehind lambda
+    val equalizerColor = MelodiaColors.TextPrimary
     // 不做任何底衬（保持干净）：对比度交给下方流光渐变背景，靠相邻卡信息按重叠程度淡出避免压字
     Column(
         modifier = modifier
@@ -1556,7 +1571,7 @@ private fun CoverFlowCardLabel(
             .padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 歌名始终按卡片中线居中；当前曲目红点只是画在文本左侧的独立装饰，不参与宽度计算
+        // 歌名始终按卡片中线居中；当前曲目的「正在播放」音柱只是画在文本左侧的独立装饰，不参与宽度计算
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1571,7 +1586,12 @@ private fun CoverFlowCardLabel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawBehind {
-                    drawCurrentTrackInfoDot(visual = dotVisual, visible = isCurrent)
+                    drawPlayingEqualizerBars(
+                        visual = equalizerVisual,
+                        color = equalizerColor,
+                        centerY = size.height / 2f,
+                        visible = isCurrent
+                    )
                 }
             )
         }

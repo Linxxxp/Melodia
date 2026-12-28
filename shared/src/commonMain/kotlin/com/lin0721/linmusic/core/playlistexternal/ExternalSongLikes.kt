@@ -75,9 +75,13 @@ class ExternalSongLikes(
             store.remove(key, idsToRemove)
             return Result.success(Unit)
         }
-        val track = fallback?.takeIf { it.name.isNotBlank() }
-            ?: find(songId)
-            ?: fallback
+        // 有歌名但没歌手的 fallback 不优先：find 能从播放队列/本机存储找回带歌手的完整条目
+        val candidates = listOfNotNull(
+            fallback?.takeIf { it.name.isNotBlank() && (it.artists.isNotBlank() || it.artistList.isNotEmpty()) },
+            find(songId),
+            fallback?.takeIf { it.name.isNotBlank() }
+        )
+        val track = candidates.firstOrNull()
             ?: return Result.failure(IllegalStateException("找不到该歌曲信息，无法收藏"))
         store.add(key, listOf(track))
         return Result.success(Unit)

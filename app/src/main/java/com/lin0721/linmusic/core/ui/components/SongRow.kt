@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -41,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,8 +54,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -415,11 +421,19 @@ private fun SongRowCover(
 
 // 播放中标识：歌名前的三根音柱。animate 为 false（暂停）时，各自定格在暂停那一刻的高度上，而不是跳到另一套固定姿态；
 // 用 Animatable 手动循环而非 InfiniteTransition，是因为暂停时需要保留 value 原地冻结，恢复播放时也从当前高度接着动
+@Stable
+class PlayingEqualizerVisual internal constructor(
+    val bars: List<Animatable<Float, AnimationVector1D>>
+)
+
+// 音柱动画状态：PlayingEqualizerBars（列表行）与唱片架信息行 drawBehind 绘制共用同一组 Animatable，
+// 保证两处动效节奏完全一致；暂停时冻结在当前高度，恢复播放从原位继续
 @Composable
-fun PlayingEqualizerBars(color: Color, animate: Boolean) {
+fun rememberPlayingEqualizerVisual(animate: Boolean): PlayingEqualizerVisual {
     val bar1 = remember { Animatable(4f) }
     val bar2 = remember { Animatable(13f) }
     val bar3 = remember { Animatable(8f) }
+    val bars = remember(bar1, bar2, bar3) { listOf(bar1, bar2, bar3) }
 
     LaunchedEffect(animate) {
         if (!animate) return@LaunchedEffect
@@ -444,20 +458,47 @@ fun PlayingEqualizerBars(color: Color, animate: Boolean) {
             }
         }
     }
+    return remember(bars) { PlayingEqualizerVisual(bars) }
+}
+
+// 播放中标识：歌名前的三根音柱（与 rememberPlayingEqualizerVisual 同一组动画状态）
+@Composable
+fun PlayingEqualizerBars(color: Color, animate: Boolean) {
+    val visual = rememberPlayingEqualizerVisual(animate)
 
     Row(
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.height(16.dp)
     ) {
-        listOf(bar1.value, bar2.value, bar3.value).forEach { barHeight ->
+        visual.bars.forEach { bar ->
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .height(barHeight.dp)
+                    .height(bar.value.dp)
                     .background(color, RoundedCornerShape(1.dp))
             )
         }
+    }
+}
+
+// 音柱 drawBehind 绘制：底部对齐 centerY + 8dp（与列表行 16dp 高音柱盒垂直居中的姿态一致），
+// 总宽 13dp（3 根 3dp 音柱 + 2 处 2dp 间距），整体画在文字左侧 leftGap 处，不参与布局宽度
+fun DrawScope.drawPlayingEqualizerBars(visual: PlayingEqualizerVisual, color: Color, centerY: Float, visible: Boolean) {
+    if (!visible) return
+    val barWidth = 3.dp.toPx()
+    val gap = 2.dp.toPx()
+    val bottom = centerY + 8.dp.toPx()
+    var x = -(13.dp + 6.dp).toPx()
+    visual.bars.forEach { bar ->
+        val heightPx = bar.value.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(x, bottom - heightPx),
+            size = Size(barWidth, heightPx),
+            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+        )
+        x += barWidth + gap
     }
 }
 

@@ -566,7 +566,7 @@ private fun LikedSongsMiniCover(
         Box(
             modifier = Modifier
                 .size(size)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(RadiusCompact))
         ) {
             SubcomposeAsyncImage(
                 model = model,
@@ -590,7 +590,7 @@ private fun LikedSongsFallbackCover(size: Dp) {
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(RadiusCompact))
             .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center
     ) {

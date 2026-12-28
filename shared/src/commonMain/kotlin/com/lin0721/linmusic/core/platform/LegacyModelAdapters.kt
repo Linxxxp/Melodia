@@ -103,7 +103,13 @@ fun UnifiedTrack.toLegacyNeteaseTrackOrNull(): Track? {
     return Track(
         id = neteaseId,
         name = name,
-        ar = artists.map { it.toLegacyNeteaseArtist() },
+        // artists 对象缺失时从 artistNames 拆回，避免红心联动写入「我喜欢的音乐」缓存的曲目丢失歌手
+        ar = artists.map { it.toLegacyNeteaseArtist() }.ifEmpty {
+            artistNames.split("、", "/", ",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { Artist(name = it) }
+        },
         al = album?.toLegacyNeteaseAlbum()?.let {
             if (it.picUrl.isBlank() && coverUrl.isNotBlank()) it.copy(picUrl = coverUrl) else it
         } ?: Album(picUrl = coverUrl),
