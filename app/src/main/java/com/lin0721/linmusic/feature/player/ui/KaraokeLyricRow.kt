@@ -54,6 +54,9 @@ import kotlin.math.ceil
 
 private const val TAG = "KaraokeLyricRow"
 
+// 逐字心跳节流：约 30fps（33ms）发布一次帧时间戳；扫色/羽化按相邻已发布帧的时间差计算，观感不变
+private const val KARAOKE_TICK_NANOS = 33_000_000L
+
 // 扫色分界处的羽化带总宽度：过大像光晕、过小退化成硬竖线，16.dp 约一个字宽，观感最轻微
 private val KaraokeEdgeFeather: Dp = 16.dp
 private val RubyGap: Dp = 1.dp
@@ -677,8 +680,16 @@ private fun NormalKaraokeLyricRow(
         if (isPlaying && isActive) {
             // 用 while(true) 而非 kotlinx.coroutines.isActive：后者会被同名参数 isActive 遮蔽。
             // withFrameNanos 在协程取消时会抛出 CancellationException，循环自然退出。
+            // 心跳限到约 30fps：帧回调仍逐帧等待，但间隔不足 33ms 不写状态，
+            // 扫色/羽化位置按相邻已发布帧的时间差计算，观感不变
+            var lastTick = 0L
             while (true) {
-                withFrameNanos { frameNano -> frameTick = frameNano }
+                withFrameNanos { frameNano ->
+                    if (frameNano - lastTick >= KARAOKE_TICK_NANOS) {
+                        lastTick = frameNano
+                        frameTick = frameNano
+                    }
+                }
             }
         }
     }
@@ -837,8 +848,15 @@ private fun RubyKaraokeLyricRow(
     var frameTick by remember(line) { mutableLongStateOf(0L) }
     LaunchedEffect(isPlaying, isActive, line) {
         if (isPlaying && isActive) {
+            // 心跳限到约 30fps（同上）：不足 33ms 间隔不写状态，观感不变
+            var lastTick = 0L
             while (true) {
-                withFrameNanos { frameNano -> frameTick = frameNano }
+                withFrameNanos { frameNano ->
+                    if (frameNano - lastTick >= KARAOKE_TICK_NANOS) {
+                        lastTick = frameNano
+                        frameTick = frameNano
+                    }
+                }
             }
         }
     }

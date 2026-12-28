@@ -183,47 +183,71 @@ class PortraitQueueLayoutTest {
     }
 
     @Test
-    fun `return trip reuses the same frozen endpoint pair as the forward trip`() {
-        // 回程（全屏→侧边）容器宽已在过渡中塌回停靠宽（宿主 440dp），但全屏端点必须
-        // 仍取宿主最终铺开宽度冻结出的稳定值：去程与回程同一对端点，往返轨迹完全重合，
-        // 封面从全屏位置连续移动到侧边位置，中间不跳跃、不闪回
-        val dockedLeft = queueDockedCoverLeftRel(440.dp, 260.dp)
-        val fullCoverSize = 300.dp
-        val fullLeftForward = queueFullscreenCoverLeftRel(
-            isPortrait = false,
-            panelAtStart = false,
-            layoutWidth = 1200.dp,
-            fullLayoutWidth = 1200.dp,
-            fullCoverSize = fullCoverSize,
-            coverLeftInset = 60.dp
-        )
-        val fullLeftReturn = queueFullscreenCoverLeftRel(
-            isPortrait = false,
-            panelAtStart = false,
-            layoutWidth = 440.dp,
-            fullLayoutWidth = 1200.dp,
-            fullCoverSize = fullCoverSize,
-            coverLeftInset = 60.dp
-        )
-        assertEquals(fullLeftForward, fullLeftReturn)
-        // 端点也不随回程中变化的全屏封面尺寸漂移：尺寸冻结前后端点一致
-        val fullLeftShrinkingCover = queueFullscreenCoverLeftRel(
-            isPortrait = false,
-            panelAtStart = false,
-            layoutWidth = 440.dp,
-            fullLayoutWidth = 1200.dp,
-            fullCoverSize = 280.dp,
-            coverLeftInset = 60.dp
-        )
-        // 端点随冻结的封面尺寸精确联动（面板靠另一侧：left = 全屏宽 − 内缩 − 封面尺寸），
-        // 尺寸变化多少端点就补偿多少，不会出现额外漂移
-        assertEquals(fullLeftForward.value + 20.dp.value, fullLeftShrinkingCover.value, 1e-4f)
-        // 同一对端点插值：任一 dockT 下往返位置一致（回程进度与去程互补）
-        for (step in 0..10) {
-            val t = step / 10f
-            val forward = dockedLeft + (fullLeftForward - dockedLeft) * t
-            val backward = fullLeftReturn + (dockedLeft - fullLeftReturn) * (1f - t)
-            assertEquals(forward.value, backward.value, 1e-4f)
+    fun `return trip first frame coincides with the frozen fullscreen rect`() {
+        // 车机横屏：全屏 1920×1080、停靠面板 440、全屏封面 300（左侧内缩 68）、停靠封面 260 居中、侧边沉浸 top=88
+        val fullRect = queueFullscreenCoverRect(false, true, 1920.dp, 300.dp, 390.dp, 68.dp)
+        val sideRect = queueDockedCoverRect(440.dp, 260.dp, 88.dp)
+        // 全屏态自身渲染用的矩形与过渡插值的全屏端点是同一份冻结矩形（同一来源计算一次）
+        assertEquals(fullRect, queueFullscreenCoverRect(false, true, 1920.dp, 300.dp, 390.dp, 68.dp))
+        assertEquals(68.dp.value, fullRect.left.value, 1e-4f)
+        assertEquals(390.dp.value, fullRect.top.value, 1e-4f)
+        assertEquals(300.dp.value, fullRect.size.value, 1e-4f)
+        // 回程第 0 帧（dockT=1）与全屏静止矩形完全一致（误差 < 0.5dp）
+        val frame0 = queueCoverRectAt(sideRect, fullRect, 1f)
+        assertEquals(fullRect.left.value, frame0.left.value, 0.5f)
+        assertEquals(fullRect.top.value, frame0.top.value, 0.5f)
+        assertEquals(fullRect.size.value, frame0.size.value, 0.5f)
+        // 随后单调移动到侧边位置：全程不离开两端矩形的包络，不出现先反向再折回的额外位移
+        var prevDx = 0f
+        for (step in 1..20) {
+            val frame = queueCoverRectAt(sideRect, fullRect, 1f - step / 20f)
+            val dx = frame.left.value - fullRect.left.value
+            assertTrue("step=$step dx=$dx", dx >= prevDx - 1e-4f)
+            prevDx = dx
+            assertTrue(frame.left.value >= minOf(sideRect.left.value, fullRect.left.value) - 0.5f)
+            assertTrue(frame.left.value <= maxOf(sideRect.left.value, fullRect.left.value) + 0.5f)
         }
+        // 末帧（dockT=0）与侧边矩形完全一致
+        val frameEnd = queueCoverRectAt(sideRect, fullRect, 0f)
+        assertEquals(sideRect.left.value, frameEnd.left.value, 0.5f)
+        assertEquals(sideRect.top.value, frameEnd.top.value, 0.5f)
+        assertEquals(sideRect.size.value, frameEnd.size.value, 0.5f)
+        // 面板靠另一侧：left = 全屏宽 − 内缩 − 封面尺寸，首帧同样重合
+        val fullRectEnd = queueFullscreenCoverRect(false, false, 1920.dp, 300.dp, 390.dp, 68.dp)
+        assertEquals(
+            (1920 - 68 - 300).dp.value,
+            queueCoverRectAt(sideRect, fullRectEnd, 1f).left.value,
+            0.5f
+        )
+        // 竖屏：全屏端点同源，首帧同样重合
+        val portraitFull = queueFullscreenCoverRect(true, true, 800.dp, 260.dp, 104.dp, 68.dp)
+        assertEquals(270.dp.value, portraitFull.left.value, 0.5f)
+        assertEquals(
+            portraitFull.left.value,
+            queueCoverRectAt(sideRect, portraitFull, 1f).left.value,
+            0.5f
+        )
+    }
+
+    @Test
+    fun `forward and return trajectories are symmetric around the same frozen endpoints`() {
+        // 去程与回程共用同一对冻结矩形、同一条插值函数：
+        // 回程进度 r 处的位置必须等于去程在互补进度（1 - r）处的位置——回程就是去程的逆放；
+        // dockT 越界夹取保证过渡中不产生包络外的过冲
+        val fullRect = queueFullscreenCoverRect(false, false, 1920.dp, 300.dp, 390.dp, 68.dp)
+        val sideRect = queueDockedCoverRect(440.dp, 260.dp, 88.dp)
+        val forwardFrames = (0..10).map { step -> queueCoverRectAt(sideRect, fullRect, step / 10f) }
+        for (step in 0..10) {
+            val returnFrame = queueCoverRectAt(sideRect, fullRect, 1f - step / 10f)
+            val mirroredForward = forwardFrames[10 - step]
+            assertEquals(mirroredForward.left.value, returnFrame.left.value, 1e-4f)
+            assertEquals(mirroredForward.top.value, returnFrame.top.value, 1e-4f)
+            assertEquals(mirroredForward.size.value, returnFrame.size.value, 1e-4f)
+        }
+        // dockT 越界（弹簧过冲）时夹在两端矩形上，不会冲出包络
+        val overshoot = queueCoverRectAt(sideRect, fullRect, 1.3f)
+        assertEquals(fullRect.left.value, overshoot.left.value, 1e-4f)
+        val under = queueCoverRectAt(sideRect, fullRect, -0.3f)
+        assertEquals(sideRect.left.value, under.left.value, 1e-4f)
     }
 }

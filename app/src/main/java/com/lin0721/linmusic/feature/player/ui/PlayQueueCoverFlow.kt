@@ -835,8 +835,14 @@ internal fun PlayQueueCoverFlow(
                 }
             }
 
+            // 只响应 tick 的「变化」：唱片架子树在沉浸期间不组合、切回唱片架时整树重建，
+            // 若直接按初值判断，历史 tick（>0）会让每次形态切换都重放一次预收拢/收拢展开
+            var lastPreCollapseTick by remember { mutableIntStateOf(modePreCollapseTick) }
             LaunchedEffect(modePreCollapseTick) {
-                if (modePreCollapseTick > 0) startPreCollapse()
+                if (modePreCollapseTick != lastPreCollapseTick) {
+                    lastPreCollapseTick = modePreCollapseTick
+                    if (modePreCollapseTick > 0) startPreCollapse()
+                }
             }
 
             // 播放模式切换导致的整队替换：播放器层在队列/模式都落定后发出事件，携带前后快照，

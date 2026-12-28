@@ -81,6 +81,10 @@ import org.koin.core.context.startKoin
 import org.koin.core.logger.Level
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
+
+// 启动态同步取语言的极短超时：正常几毫秒内返回，超时则先用默认语言出首帧再由 collect 补正
+private const val APP_LANGUAGE_BOOT_TIMEOUT_MS = 150L
 
 class MelodiaApplication : Application() {
 
@@ -145,10 +149,12 @@ class MelodiaApplication : Application() {
             )
         }
 
-        // Koin 启动后立即同步初始化全局语言，确保首个界面及后台组件读取一致
+        // Koin 启动后立即同步初始化全局语言，确保首个界面及后台组件读取一致。
+        // 主线程不再无限期阻塞读 DataStore：只等一次极短超时（已初始化的 DataStore 通常几毫秒返回），
+        // 超时未就绪则先用系统语言默认值出首帧，随后的 collect 会立即补上真实值并联动刷新
         currentAppLanguage = runCatching {
-            runBlocking { settingsPreferences.appLanguage.first() }
-        }.getOrDefault(AppLanguage.SYSTEM)
+            runBlocking { withTimeoutOrNull(APP_LANGUAGE_BOOT_TIMEOUT_MS) { settingsPreferences.appLanguage.first() } }
+        }.getOrNull() ?: AppLanguage.SYSTEM
         AppI18n.update(currentAppLanguage, currentSystemLanguageTag())
 
         // 持续监听语言偏好变更并联动刷新桌面小组件与快捷磁贴

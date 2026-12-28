@@ -60,8 +60,8 @@ private const val NOISE_MAX_ALPHA = 4
 private const val NOISE_MASK_SOLID_FRACTION = 0.9f
 private const val NOISE_SEED = 20261005
 
-// 光斑游走周期十几秒、位移很小，约 20fps 推进肉眼无差别，避免整块模糊层满帧重绘
-private const val MESH_TICK_MS = 50L
+// 光斑游走周期十几秒、位移很小，约 10fps 推进肉眼无差别，避免整块模糊层满帧重绘
+private const val MESH_TICK_MS = 100L
 
 private fun createNoiseBrush(): ShaderBrush {
     val random = Random(NOISE_SEED)

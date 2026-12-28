@@ -2,23 +2,19 @@ package com.lin0721.linmusic.core.ui.components
 
 import android.os.Build
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -35,6 +31,20 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
+import kotlinx.coroutines.delay
+
+// 极光相位推进频率：约 15fps（66ms 一跳），配合模糊层观感足够平滑
+private const val AURORA_TICK_MS = 66L
+// 两个光团的往返周期：与原 infiniteRepeatable(tween(...), Reverse) 一致
+private const val AURORA_PRIMARY_PERIOD_MS = 9000L
+private const val AURORA_SECONDARY_PERIOD_MS = 10500L
+
+// 往返进度 0→1→0，单程 periodMs（与 infiniteRepeatable(tween(periodMs), Reverse) 等效）
+internal fun auroraPingPongProgress(phaseMs: Long, periodMs: Long): Float {
+    val cycle = (2 * periodMs).coerceAtLeast(1L)
+    val raw = (phaseMs % cycle) / periodMs.toFloat()
+    return if (raw <= 1f) raw else 2f - raw
+}
 
 /**
  * 极光卡片三色组合：低饱和实色底 + 同色系深浅光团。
@@ -76,31 +86,40 @@ fun AuroraCardBackground(
     var isOnScreen by remember { mutableStateOf(true) }
     val shouldAnimate = motionEnabled && isStarted && isOnScreen
 
-    val phasePrimary: State<Float>
-    val phaseSecondary: State<Float>
+    // 极光相位改用 15fps 低频推进（与 PlayerBackdrop 的 rememberMeshPhaseMs 同一模式）：
+    // 不再让 infiniteTransition 满帧跑动画，只在活跃时每 66ms 推进一次相位毫秒数，
+    // 两个光团的漂移/缩放由相位按原节奏（9s / 10.5s 往返 + FastOutSlowInEasing）换算，观感不变
+    val phaseMs = remember { mutableLongStateOf(0L) }
     if (shouldAnimate) {
-        val transition = rememberInfiniteTransition(label = "aurora_drift")
-        phasePrimary = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 9000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "aurora_blob_1"
+        LaunchedEffect(Unit) {
+            var lastNanos = 0L
+            while (true) {
+                delay(AURORA_TICK_MS)
+                withFrameNanos { now ->
+                    val nowMs = now / 1_000_000L
+                    if (lastNanos > 0L) {
+                        phaseMs.longValue += (nowMs - lastNanos).coerceIn(0L, AURORA_TICK_MS * 2)
+                    }
+                    lastNanos = nowMs
+                }
+            }
+        }
+    }
+    // 相位毫秒读进组合层：每次推进触发重组并按原节奏重算光团位置（慢速漂移，低频重绘足够）
+    val animatedPhaseMs = phaseMs.longValue
+    val p1: Float
+    val p2: Float
+    if (shouldAnimate) {
+        p1 = FastOutSlowInEasing.transform(
+            auroraPingPongProgress(animatedPhaseMs, AURORA_PRIMARY_PERIOD_MS)
         )
-        phaseSecondary = transition.animateFloat(
-            initialValue = 0.65f,
-            targetValue = 0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 10500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "aurora_blob_2"
-        )
+        p2 = 0.65f * (1f - FastOutSlowInEasing.transform(
+            auroraPingPongProgress(animatedPhaseMs, AURORA_SECONDARY_PERIOD_MS)
+        ))
     } else {
-        phasePrimary = remember { mutableFloatStateOf(0f) }
-        phaseSecondary = remember { mutableFloatStateOf(0.5f) }
+        // 与原静止态一致的光团位置
+        p1 = 0f
+        p2 = 0.5f
     }
 
     val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -126,8 +145,6 @@ fun AuroraCardBackground(
                     val w = size.width
                     val h = size.height
                     if (w <= 0f || h <= 0f) return@drawBehind
-                    val p1 = phasePrimary.value
-                    val p2 = phaseSecondary.value
 
                     val driftX1 = 18.dp.toPx() * p1
                     val driftY1 = (-12).dp.toPx() * p1
