@@ -119,52 +119,96 @@ class UpdateRepositoryTest {
     }
 
     @Test
-    fun `从发布说明解析 GoFile 镜像链接`() = withRepository(
+    fun `优先使用发布说明里的 jsDelivr 直链`() = withRepository(
         """
         [{
-          "tag_name":"v3.5.7",
-          "body":"更新说明\n下载镜像：https://gofile.io/d/AbCdEf1 备用",
-          "html_url":"https://example.com/v3.5.7"
+          "tag_name":"3.5.9",
+          "body":"更新说明\nCDN 直链：https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk 备用",
+          "html_url":"https://example.com/3.5.9",
+          "assets":[{"name":"Melodia-v3.5.9-release.apk","browser_download_url":"https://example.com/a.apk","size":10241521}]
         }]
         """.trimIndent()
     ) { repo ->
         val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
-        assertEquals("https://gofile.io/d/AbCdEf1", info?.mirrorUrl)
-        assertTrue(info?.hasMirror == true)
-    }
-
-    @Test
-    fun `GoFile 镜像链接大小写宽松且只取第一条`() = withRepository(
-        """
-        [{
-          "tag_name":"v3.5.7",
-          "body":"第一条 https://www.gofile.io/d/mirror1 第二条 https://GOFILE.IO/d/mirror2",
-          "html_url":"https://example.com/v3.5.7"
-        }]
-        """.trimIndent()
-    ) { repo ->
-        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
-        assertEquals("https://www.gofile.io/d/mirror1", info?.mirrorUrl)
-    }
-
-    @Test
-    fun `发布说明无镜像链接时 mirrorUrl 为空`() = withRepository(
-        """[{"tag_name":"v3.5.7","body":"普通更新说明","html_url":"https://example.com/v3.5.7"}]"""
-    ) { repo ->
-        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
-        assertNull(info?.mirrorUrl)
-        assertFalse(info?.hasMirror == true)
-    }
-
-    @Test
-    fun `镜像解析不匹配非 GoFile 链接`() {
-        assertNull(UpdateRepository.goFileMirrorUrl("https://example.com/d/abc123"))
-        assertNull(UpdateRepository.goFileMirrorUrl("https://gofile.io/other/abc"))
-        assertNull(UpdateRepository.goFileMirrorUrl(""))
-        // 直接解析纯函数：带 www 与不带 www 都能命中
         assertEquals(
-            "https://gofile.io/d/x9y8",
-            UpdateRepository.goFileMirrorUrl("镜像 https://gofile.io/d/x9y8 结束")
+            "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk",
+            info?.cdnUrl
+        )
+        // 下载候选源顺序：jsDelivr 在前、GitHub 资产兜底
+        assertEquals(
+            listOf(
+                "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk",
+                "https://example.com/a.apk"
+            ),
+            info?.downloadSources
+        )
+    }
+
+    @Test
+    fun `发布说明未写直链时按 dist 约定拼接 jsDelivr 地址`() = withRepository(
+        """
+        [{
+          "tag_name":"3.5.9",
+          "body":"普通更新说明",
+          "html_url":"https://example.com/3.5.9",
+          "assets":[{"name":"Melodia-v3.5.9-release.apk","browser_download_url":"https://example.com/a.apk","size":10241521}]
+        }]
+        """.trimIndent()
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertEquals(
+            "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk",
+            info?.cdnUrl
+        )
+    }
+
+    @Test
+    fun `没有 APK 资产时不拼接 jsDelivr 地址`() = withRepository(
+        """[{"tag_name":"3.5.9","body":"仅说明","html_url":"https://example.com/3.5.9"}]"""
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertNull(info?.cdnUrl)
+        assertFalse(info?.hasApkAsset == true)
+        assertTrue(info?.downloadSources.isNullOrEmpty())
+    }
+
+    @Test
+    fun `jsDelivr 解析只认本仓库且拒绝非法 tag`() {
+        // 非本仓库或非 APK 的 jsDelivr 地址不采纳
+        assertNull(UpdateRepository.jsDelivrApkUrl("https://cdn.jsdelivr.net/gh/other/repo@1.0/x.apk"))
+        assertNull(UpdateRepository.jsDelivrApkUrl("https://cdn.jsdelivr.net/npm/pkg@1.0/x.apk"))
+        assertNull(UpdateRepository.jsDelivrApkUrl(""))
+        // tag 含非法字符（空格/斜杠）时不按约定拼接，避免拼出错误地址
+        assertNull(UpdateRepository.jsDelivrUrlFor("3.5 9", "a.apk"))
+        assertNull(UpdateRepository.jsDelivrUrlFor("3.5.9", "a.txt"))
+        assertNull(UpdateRepository.jsDelivrUrlFor("", "a.apk"))
+        assertEquals(
+            "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/a.apk",
+            UpdateRepository.jsDelivrUrlFor("3.5.9", "a.apk")
+        )
+    }
+
+    @Test
+    fun `解析发布说明里的 SHA-256 校验值`() = withRepository(
+        """
+        [{
+          "tag_name":"3.5.9",
+          "body":"更新说明\nSHA-256: ca8604dbf9bfcf7b736a4457f8742898e53801aa6ddbb1dd7d83c6b84411c227",
+          "html_url":"https://example.com/3.5.9",
+          "assets":[{"name":"Melodia-v3.5.9-release.apk","browser_download_url":"https://example.com/a.apk","size":1}]
+        }]
+        """.trimIndent()
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertEquals(
+            "ca8604dbf9bfcf7b736a4457f8742898e53801aa6ddbb1dd7d83c6b84411c227",
+            info?.apkSha256
+        )
+        // 没写校验值时保持为空，下载端跳过该项校验
+        assertNull(UpdateRepository.declaredSha256("普通更新说明"))
+        assertEquals(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            UpdateRepository.declaredSha256("SHA256=0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")
         )
     }
 

@@ -246,14 +246,30 @@ internal fun modeSwitchAffectsQueue(from: PlayMode, to: PlayMode): Boolean =
 
 // 惯性滑行的最终格位：指数衰减速度率 λ = 4.2 * frictionMultiplier（槽位/秒），
 // 滑行终点 = 当前页 + (初速 − 速度阈值)/λ（与 exponentialDecay 的衰减曲线同参），
-// 再吸附到最近格位。运行时滑行段中途越过该格位即停，不甩过目标再回弹
+// 再吸附到最近格位。运行时滑行段中途越过该格位即停，不甩过目标再回弹。
+// 落点还被夹在手势方向上（正向滑行至少到 ceil、负向至多到 floor）：
+// 贴着格位边界时「最近格位」可能落在手势反方向，那一步反向回弹必须消除
 internal fun coverFlowFlingTarget(page: Float, velocitySlots: Float): Float {
     if (abs(velocitySlots) <= COVER_FLOW_FLING_ABS_VELOCITY_SLOTS) {
         return page.roundToInt().toFloat()
     }
     val glide = (velocitySlots - sign(velocitySlots) * COVER_FLOW_FLING_ABS_VELOCITY_SLOTS) /
         (COVER_FLOW_DECAY_RATE_PER_SECOND * COVER_FLOW_FLING_FRICTION_MULTIPLIER)
-    return (page + glide).roundToInt().toFloat()
+    val nearest = (page + glide).roundToInt().toFloat()
+    return if (velocitySlots > 0f) {
+        maxOf(nearest, ceil(page))
+    } else {
+        minOf(nearest, floor(page))
+    }
+}
+
+// 松手速度换算成唱片架 page 速度：draggable 给的是屏幕像素速度（向右为正），
+// 而拖动阶段 page 与手指方向相反（remaining = -delta / …，手指左滑 → page 增大），
+// 惯性滑行必须沿用同一符号，否则落点会落到手势的反方向，表现为反向弹好几格
+internal fun coverFlowFlingVelocitySlots(velocityPxPerSec: Float, coverPx: Float): Float {
+    if (coverPx <= 0f) return 0f
+    return (-velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
+        .coerceIn(-COVER_FLOW_FLING_MAX_VELOCITY_SLOTS, COVER_FLOW_FLING_MAX_VELOCITY_SLOTS)
 }
 
 // 惯性滑行用的指数衰减规格：与目标投影同一衰减率，保证滑行终点与投影一致
@@ -516,8 +532,7 @@ internal fun PlayQueueCoverFlow(
                     return
                 }
                 settleJob = scope.launch {
-                    val v0 = (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
-                        .coerceIn(-COVER_FLOW_FLING_MAX_VELOCITY_SLOTS, COVER_FLOW_FLING_MAX_VELOCITY_SLOTS)
+                    val v0 = coverFlowFlingVelocitySlots(velocityPxPerSec, coverPx)
                     val target = coverFlowFlingTarget(page, v0)
                     if (abs(target - page) > 0.001f && (target - page) * v0 > 0f) {
                         // 惯性滑行段：速度衰减到越过目标格位即停在格位上，不滑过目标再回弹
@@ -533,9 +548,10 @@ internal fun PlayQueueCoverFlow(
                             }
                         }
                     }
-                    // 收尾段：与原落位同一条临界阻尼弹簧，把剩余的亚格位距离吸干净
+                    // 收尾段：只剩不足一格的残差（衰减阈值以内的尾段），用同一条临界阻尼弹簧吸干净；
+                    // 初速必须归零，带手势速度会冲过目标再被拉回来，正是多格回弹的来源
                     if (abs(target - page) > 0.001f) {
-                        animatePageTo(target, velocityPxPerSec)
+                        animatePageTo(target, 0f)
                     }
                     browsing = false
                 }

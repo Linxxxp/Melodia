@@ -34,6 +34,8 @@ local.properties
 *.aab
 *.aar
 *.jar
+# 例外：发布用的 APK 会提交到 dist/ 供 jsDelivr 直接分发（单文件需 < 20MB）
+!dist/*.apk
 
 !gradle/wrapper/gradle-wrapper.jar
 

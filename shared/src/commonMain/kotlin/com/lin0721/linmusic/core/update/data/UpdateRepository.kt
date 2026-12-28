@@ -23,6 +23,7 @@ class UpdateRepository(private val api: GithubReleaseApi) {
                 .filter { allowPrerelease || !it.prerelease }
                 .mapNotNull { dto ->
                     val versionCode = VersionCodeResolver.resolve(dto.tagName) ?: return@mapNotNull null
+                    val body = dto.body.orEmpty()
                     val apkAsset = dto.assets.firstOrNull { asset ->
                         asset.name.endsWith(".apk", ignoreCase = true) && asset.browserDownloadUrl.isNotBlank()
                     }
@@ -30,12 +31,13 @@ class UpdateRepository(private val api: GithubReleaseApi) {
                         versionName = dto.tagName,
                         versionCode = versionCode,
                         isPrerelease = dto.prerelease,
-                        changelog = dto.body.orEmpty(),
+                        changelog = body,
                         releasePageUrl = dto.htmlUrl.ifBlank { "$RELEASES_URL/tag/${dto.tagName}" },
                         apkUrl = apkAsset?.browserDownloadUrl?.takeIf { it.isNotBlank() },
                         apkName = apkAsset?.name?.takeIf { it.isNotBlank() },
                         apkSize = apkAsset?.size ?: 0L,
-                        mirrorUrl = goFileMirrorUrl(dto.body.orEmpty())
+                        cdnUrl = jsDelivrApkUrl(body) ?: jsDelivrUrlFor(dto.tagName, apkAsset?.name),
+                        apkSha256 = declaredSha256(body)
                     )
                 }
                 .maxByOrNull { it.versionCode }
@@ -107,13 +109,31 @@ class UpdateRepository(private val api: GithubReleaseApi) {
         const val GITHUB_REPO = "Melodia"
         const val REPOSITORY_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
         const val RELEASES_URL = "$REPOSITORY_URL/releases"
+        // 发布时会把 APK 一并提交到仓库的该目录，jsDelivr 直链即指向这里
+        const val JSDELIVR_DIST_DIR = "dist"
 
-        // 发布说明里的 GoFile 镜像直链（https://gofile.io/d/<id>），
-        // GitHub 下载失败或受限时可走镜像下载
-        private val GO_FILE_MIRROR_REGEX =
-            Regex("https?://(?:www\\.)?gofile\\.io/d/[A-Za-z0-9]+", RegexOption.IGNORE_CASE)
+        // 发布说明里显式写明的 jsDelivr 直链：https://cdn.jsdelivr.net/gh/<owner>/<repo>@<tag>/<path>.apk
+        private val JSDELIVR_APK_REGEX = Regex(
+            "https?://cdn\\.jsdelivr\\.net/gh/$GITHUB_OWNER/$GITHUB_REPO@[^\\s)\"'<>]*?\\.apk",
+            RegexOption.IGNORE_CASE
+        )
+        // 发布说明里可选声明的安装包校验值：SHA-256: <64 位十六进制>
+        private val SHA256_REGEX = Regex("SHA-?256[^0-9a-fA-F]{0,4}([0-9a-fA-F]{64})", RegexOption.IGNORE_CASE)
+        private val JSDELIVR_TAG_REGEX = Regex("[A-Za-z0-9._-]+")
 
-        fun goFileMirrorUrl(changelog: String): String? =
-            GO_FILE_MIRROR_REGEX.find(changelog)?.value
+        fun jsDelivrApkUrl(changelog: String): String? =
+            JSDELIVR_APK_REGEX.find(changelog)?.value
+
+        fun declaredSha256(changelog: String): String? =
+            SHA256_REGEX.find(changelog)?.groupValues?.get(1)?.lowercase()
+
+        // 说明里没写直链时按发布约定拼：仓库 dist/ 目录下与 Release 资产同名的 APK
+        fun jsDelivrUrlFor(tagName: String, apkName: String?): String? {
+            val tag = tagName.trim()
+            val name = apkName?.trim().orEmpty()
+            if (tag.isEmpty() || !JSDELIVR_TAG_REGEX.matches(tag)) return null
+            if (name.isEmpty() || !name.endsWith(".apk", ignoreCase = true)) return null
+            return "https://cdn.jsdelivr.net/gh/$GITHUB_OWNER/$GITHUB_REPO@$tag/$JSDELIVR_DIST_DIR/$name"
+        }
     }
 }

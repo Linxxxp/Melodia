@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +64,8 @@ enum class ApkUpdateError {
     RateLimited,
     Network,
     Http,
+    // 下载内容不是完整安装包（HTML 错误页 / 截断 / 校验值不符）
+    InvalidPackage,
     InstallLaunchFailed,
     Unknown
 }
@@ -78,98 +81,121 @@ class ApkUpdateManager(
     val state: StateFlow<ApkUpdateState> = _state.asStateFlow()
     private var downloadJob: Job? = null
 
-    fun startDownload(info: UpdateInfo, urlOverride: String? = null) {
-        // urlOverride 用于镜像直链（如发布说明附带的 GoFile 链接）；镜像与 GitHub 下载共用同一套状态机
-        val url = urlOverride?.takeIf { it.isNotBlank() } ?: info.apkUrl
-        if (!info.hasApkAsset || url.isNullOrBlank()) {
+    // 下载更新包：按候选源顺序尝试（jsDelivr CDN → GitHub Release 资产），
+    // 每个源下载完都做安装包校验，HTTP 失败、内容不是 APK、大小/SHA-256 不符时自动换下一个源，
+    // 全部失败才报错，避免把 HTML 错误页当 APK 交给安装器后提示「APK 损坏」
+    fun startDownload(info: UpdateInfo) {
+        val sources = info.downloadSources
+        if (sources.isEmpty()) {
             _state.value = ApkUpdateState.Failed(info.versionName, ApkUpdateError.MissingAsset)
             return
         }
         downloadJob?.cancel()
         downloadJob = scope.launch {
-            _state.value = ApkUpdateState.Downloading(info.versionName, 0f, 0L, info.apkSize)
-            val dir = updatesDir()
-            var tempFile: File? = null
-            try {
-                if (!dir.exists() && !dir.mkdirs()) {
-                    throw IOException("无法创建更新目录: ${dir.absolutePath}")
-                }
-                dir.listFiles()?.forEach { it.deleteRecursively() }
-                val target = File(dir, ApkFileNameResolver.resolve(info))
-                val part = File(dir, "${target.name}.part")
-                tempFile = part
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Melodia-Android/${info.versionName}")
-                    .header("Accept", "application/octet-stream")
-                    .build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw DownloadHttpException(response.code)
+            var failure: ApkUpdateError = ApkUpdateError.Unknown
+            for (url in sources) {
+                try {
+                    val target = downloadApk(url, info)
+                    if (canRequestPackageInstalls()) {
+                        launchInstaller(target, info.versionName)
+                    } else {
+                        _state.value = ApkUpdateState.NeedsInstallPermission(info.versionName, target)
                     }
-                    val body = response.body ?: throw DownloadHttpException(response.code)
-                    val total = body.contentLength().takeIf { it > 0L } ?: info.apkSize
-                    var downloaded = 0L
-                    var lastReport = 0L
-                    body.byteStream().use { input ->
-                        part.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                ensureActive()
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastReport >= 100L) {
-                                    lastReport = now
-                                    _state.value = ApkUpdateState.Downloading(
-                                        versionName = info.versionName,
-                                        progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f,
-                                        downloadedBytes = downloaded,
-                                        totalBytes = total
-                                    )
-                                }
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: DownloadHttpException) {
+                    failure = if (e.code == 429) ApkUpdateError.RateLimited else ApkUpdateError.Http
+                    AppLogger.e(TAG, "下载更新包失败 HTTP ${e.code}: $url", e)
+                } catch (e: InvalidPackageException) {
+                    failure = ApkUpdateError.InvalidPackage
+                    AppLogger.e(TAG, "更新包校验失败（${e.reason}）: $url", e)
+                } catch (e: IOException) {
+                    failure = ApkUpdateError.Network
+                    AppLogger.e(TAG, "下载更新包失败（网络）: $url", e)
+                } catch (e: Exception) {
+                    failure = ApkUpdateError.Unknown
+                    AppLogger.e(TAG, "下载更新包失败: $url", e)
+                }
+            }
+            _state.value = ApkUpdateState.Failed(info.versionName, failure)
+        }
+    }
+
+    // 单源下载 + 校验；成功返回校验通过的安装包文件，失败抛异常交给上层换源
+    private suspend fun downloadApk(url: String, info: UpdateInfo): File {
+        val context = currentCoroutineContext()
+        _state.value = ApkUpdateState.Downloading(info.versionName, 0f, 0L, info.apkSize)
+        val dir = updatesDir()
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IOException("无法创建更新目录: ${dir.absolutePath}")
+        }
+        dir.listFiles()?.forEach { it.deleteRecursively() }
+        val target = File(dir, ApkFileNameResolver.resolve(info))
+        val part = File(dir, "${target.name}.part")
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Melodia-Android/${info.versionName}")
+                .header("Accept", "application/octet-stream")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw DownloadHttpException(response.code)
+                }
+                val body = response.body ?: throw DownloadHttpException(response.code)
+                // 内容类型是 HTML 说明拿到的是下载页/错误页，直接判定不是安装包并换源
+                if (body.contentType()?.subtype.equals("html", ignoreCase = true)) {
+                    throw InvalidPackageException("content-type html")
+                }
+                val total = body.contentLength().takeIf { it > 0L } ?: info.apkSize
+                var downloaded = 0L
+                var lastReport = 0L
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            context.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastReport >= 100L) {
+                                lastReport = now
+                                _state.value = ApkUpdateState.Downloading(
+                                    versionName = info.versionName,
+                                    progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total
+                                )
                             }
                         }
                     }
-                    if (downloaded <= 0L) throw DownloadHttpException(response.code)
-                    _state.value = ApkUpdateState.Downloading(
-                        versionName = info.versionName,
-                        progress = if (total > 0L) 1f else 0f,
-                        downloadedBytes = downloaded,
-                        totalBytes = total
-                    )
                 }
-                if (target.exists()) target.delete()
-                if (!part.renameTo(target)) {
-                    part.copyTo(target, overwrite = true)
-                    part.delete()
-                }
-                tempFile = null
-                if (canRequestPackageInstalls()) {
-                    launchInstaller(target, info.versionName)
-                } else {
-                    _state.value = ApkUpdateState.NeedsInstallPermission(info.versionName, target)
-                }
-            } catch (e: CancellationException) {
-                tempFile?.delete()
-                throw e
-            } catch (e: DownloadHttpException) {
-                tempFile?.delete()
-                AppLogger.e(TAG, "下载更新包失败 HTTP ${e.code}", e)
-                _state.value = ApkUpdateState.Failed(
+                if (downloaded <= 0L) throw DownloadHttpException(response.code)
+                _state.value = ApkUpdateState.Downloading(
                     versionName = info.versionName,
-                    error = if (e.code == 429) ApkUpdateError.RateLimited else ApkUpdateError.Http
-                )
-            } catch (e: Exception) {
-                tempFile?.delete()
-                AppLogger.e(TAG, "下载更新包失败", e)
-                _state.value = ApkUpdateState.Failed(
-                    versionName = info.versionName,
-                    error = if (e is IOException) ApkUpdateError.Network else ApkUpdateError.Unknown
+                    progress = if (total > 0L) 1f else 0f,
+                    downloadedBytes = downloaded,
+                    totalBytes = total
                 )
             }
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            when (val validation = ApkDownloadValidator.validate(target, info.apkSize, info.apkSha256)) {
+                ApkValidation.Ok -> return target
+                else -> {
+                    target.delete()
+                    throw InvalidPackageException(validation.name)
+                }
+            }
+        } catch (t: Throwable) {
+            part.delete()
+            throw t
         }
     }
 
@@ -254,4 +280,6 @@ class ApkUpdateManager(
     }
 
     private class DownloadHttpException(val code: Int) : Exception("HTTP $code")
+
+    private class InvalidPackageException(val reason: String) : Exception("invalid apk: $reason")
 }

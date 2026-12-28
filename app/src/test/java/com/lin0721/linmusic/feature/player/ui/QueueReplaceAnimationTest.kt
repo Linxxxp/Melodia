@@ -118,6 +118,64 @@ class QueueReplaceAnimationTest {
     }
 
     @Test
+    fun `fling velocity keeps the gesture direction instead of reversing it`() {
+        val coverPx = 320f
+        // draggable 给的是屏幕像素速度（向右为正），page 与手指方向相反：
+        // 手指左滑 → page 速度为正向增大，手指右滑 → 负向减小，绝不反向
+        assertTrue(coverFlowFlingVelocitySlots(-2000f, coverPx) > 0f)
+        assertTrue(coverFlowFlingVelocitySlots(2000f, coverPx) < 0f)
+        // 换算口径与拖动阶段一致：|px| / (封面边长 * 拖动比)，仅符号取反
+        assertEquals(
+            900f / (coverPx * 0.34f),
+            coverFlowFlingVelocitySlots(-900f, coverPx),
+            0.001f
+        )
+        // 封面尺寸未知（首帧）时不动，避免除零放大出反向巨速
+        assertEquals(0f, coverFlowFlingVelocitySlots(-900f, 0f), 0f)
+        // 超快甩动被夹到上限，不会因为速度过大冲出可视范围
+        assertEquals(
+            COVER_FLOW_FLING_MAX_VELOCITY_SLOTS,
+            coverFlowFlingVelocitySlots(-90000f, coverPx),
+            0.001f
+        )
+        // 落点方向必须始终与滑行速度同向：任何页位/速度下都不出现反向目标
+        val pages = listOf(0f, 0.15f, 0.5f, 2.35f, 3.9f, 7f, -1.4f)
+        val velocities = listOf(-16f, -9f, -4f, -1f, 1f, 4f, 9f, 16f)
+        for (page in pages) {
+            for (v in velocities) {
+                val target = coverFlowFlingTarget(page, v)
+                assertTrue("page=$page v=$v target=$target", (target - page) * v >= 0f)
+            }
+        }
+        // 贴着格位边界的反向回弹也要消除：3.9 格处向后轻滑落到 3（不是就近弹回 4），
+        // 3.1 格处向前轻滑落到 4
+        assertEquals(3f, coverFlowFlingTarget(3.9f, -1f), 0.001f)
+        assertEquals(4f, coverFlowFlingTarget(3.1f, 1f), 0.001f)
+        // 已经正好在格位上、速度又很小时不动，避免原地抖一下
+        assertEquals(4f, coverFlowFlingTarget(4f, -0.5f), 0.001f)
+    }
+
+    @Test
+    fun `fling glide distance grows with velocity from light to hard flicks`() {
+        // 轻滑约 0.5–1 格、中等 1–2 格、用力快甩 2–4 格
+        val light = coverFlowFlingTarget(0f, 3f)
+        val medium = coverFlowFlingTarget(0f, 8f)
+        val hard = coverFlowFlingTarget(0f, COVER_FLOW_FLING_MAX_VELOCITY_SLOTS)
+        assertTrue("light=$light", light in 0.5f..1f)
+        assertTrue("medium=$medium", medium in 1f..2f)
+        assertTrue("hard=$hard", hard in 2f..4f)
+        // 随速度单调不减：速度越大滑得越远，不能出现速度快反而滑得近
+        var previous = coverFlowFlingTarget(0f, 0f)
+        var v = 0.5f
+        while (v <= COVER_FLOW_FLING_MAX_VELOCITY_SLOTS) {
+            val current = coverFlowFlingTarget(0f, v)
+            assertTrue("v=$v current=$current previous=$previous", current >= previous)
+            previous = current
+            v += 0.5f
+        }
+    }
+
+    @Test
     fun `card info lifts in equal steps per slot distance and caps at distance two`() {
         // 居中卡不抬
         assertEquals(0f, coverFlowLabelLift(0f).value, 0.001f)

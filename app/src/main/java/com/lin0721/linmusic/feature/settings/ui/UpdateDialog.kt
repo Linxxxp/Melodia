@@ -197,9 +197,10 @@ fun UpdateDialog(
                 is ApkUpdateState.Failed -> {
                     if (info.hasApkAsset && current.error != ApkUpdateError.MissingAsset) {
                         Row {
-                            if (info.hasMirror) {
-                                MelodiaTextButton(onClick = { updateManager.startDownload(info, info.mirrorUrl) }) {
-                                    Text(aa.updateMirrorDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // 安装包校验不通过时，除重试外再给一条手动下载通道（两个源都可能被中间页劫持）
+                            if (current.error == ApkUpdateError.InvalidPackage) {
+                                MelodiaTextButton(onClick = openReleasePage) {
+                                    Text(aa.updateGoDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
                             }
@@ -216,16 +217,8 @@ fun UpdateDialog(
 
                 ApkUpdateState.Idle -> {
                     if (info.hasApkAsset) {
-                        Row {
-                            if (info.hasMirror) {
-                                MelodiaTextButton(onClick = { updateManager.startDownload(info, info.mirrorUrl) }) {
-                                    Text(aa.updateMirrorDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-                            MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
-                                Text(aa.updateDownloadNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                            }
+                        MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
+                            Text(aa.updateDownloadNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         MelodiaTextButton(onClick = openReleasePage) {
@@ -260,6 +253,7 @@ private fun ApkUpdateError.message(
     ApkUpdateError.MissingAsset -> aa.updateNoApkAsset
     ApkUpdateError.RateLimited -> coreUi.updateRateLimitedToast
     ApkUpdateError.Network -> coreUi.updateNetworkErrorToast
+    ApkUpdateError.InvalidPackage -> aa.updatePackageInvalid
     ApkUpdateError.Http, ApkUpdateError.Unknown -> aa.updateDownloadFailed
     ApkUpdateError.InstallLaunchFailed -> aa.updateInstallLaunchFailed
 }
