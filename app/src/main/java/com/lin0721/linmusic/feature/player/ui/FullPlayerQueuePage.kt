@@ -93,7 +93,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.BuildConfig
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.CoverSizeLarge
+import com.lin0721.linmusic.core.player.CurrentTrackLike
 import com.lin0721.linmusic.core.player.CoverSizeMid
+import com.lin0721.linmusic.core.player.LikedSnapshot
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlayModePolicy
 import com.lin0721.linmusic.core.player.QueueItem
@@ -221,6 +223,13 @@ internal fun FullPlayerQueuePage(
     val lyricMeasurer = rememberTextMeasurer(cacheSize = 8)
     val lyricsFont = LocalMelodiaFonts.current.lyrics
     val settingsPreferences: SettingsPreferences = koinInject()
+    // 红心快照：唱片架每张卡片信息行首与沉浸态顶栏歌曲信息行首的红心小红点状态来源
+    val likedSnapshot by koinInject<CurrentTrackLike>().liked
+        .collectAsStateWithLifecycle(initialValue = LikedSnapshot())
+    // 持久化的上次停靠面板宽（dp，0 = 未记录）：停靠快照缺失（首次以全屏沉浸态组合）时
+    // 侧边端点用它解析停靠宽，不再可能退回全屏实时宽
+    val persistedDockedPanelWidth by settingsPreferences.dockedPanelWidth
+        .collectAsStateWithLifecycle(initialValue = 0f)
     val fullScreenLyricTextSize by settingsPreferences.fullScreenLyricTextSize
         .collectAsStateWithLifecycle(initialValue = 22)
     val fullScreenLyricSecondaryMode by settingsPreferences.fullScreenLyricSecondaryMode
@@ -557,21 +566,47 @@ internal fun FullPlayerQueuePage(
                         // 去程与回程共用同一对冻结端点，封面从全屏位置连续移动到侧边位置。
                         // 按横竖屏区分：旋转后旧快照作废，回退到实时值重算，避免把另一方向的几何带过来
                         var fullRestRect by remember(isPortrait) { mutableStateOf<QueueCoverRect?>(null) }
+                        // 快照只在「宿主确实处于侧边停靠」时写入（hostSideDocked）：
+                        // 进入全屏沉浸的首帧，宿主容器因 edge-to-edge 沉浸直接钉在全屏宽，而 dockT 仍≈0
+                        // （容器宽进度与 dockT 不同源、不同帧）——若无此守卫，快照会在该帧被全屏宽污染，
+                        // 之后全屏沉浸→侧边的回程全程按全屏宽居中，封面表现为「闪到屏幕中间」（3.5.15 真凶）。
+                        // isSidebarFullscreen 在该帧已为 true，hostSideDocked 为 false，正好挡住污染帧
+                        val persistedDockedPanelWidthDp = persistedDockedPanelWidth.dp
                         SideEffect {
-                            if (dockT <= 0.001f) {
+                            if (dockT <= 0.001f && hostSideDocked) {
                                 dockedRestWidth = maxW
                                 dockedRestCoverSize = dockCoverSize
                                 dockedRestLayoutWidth = layoutW
                             }
                         }
-                        val dockedLayoutWidth = resolveDockedLayoutWidth(dockedRestWidth, dockedPanelWidthHint, maxW)
+                        // 停靠宽持久化（真侧边停靠且值变化时才写）：快照是进程内状态，
+                        // 进程结束/首装后首次以全屏沉浸态组合时快照缺失，用上次记录的停靠宽兜底
+                        LaunchedEffect(hostSideDocked, dockT <= 0.001f, layoutW) {
+                            if (hostSideDocked && dockT <= 0.001f && persistedDockedPanelWidthDp != layoutW) {
+                                settingsPreferences.saveDockedPanelWidth(layoutW.value)
+                            }
+                        }
+                        // 侧边端宽度兜底链（沉浸与唱片架同一套）：停靠快照 → 持久化上次停靠宽 →
+                        // 宿主停靠宽提示 → 面板默认停靠宽。每一级都做可信度校验（≤ 面板默认停靠宽 + 余量），
+                        // 全屏宽（快照被污染帧写入、或 hint 误传全屏宽）一律视为不可用逐级跳过，
+                        // 绝不让侧边端取到全屏宽按全屏居中
+                        val dockedWidthFallback = queueDockedColumnWidthFallback(maxW, sidebarWidth)
+                        val dockedLayoutWidth = resolveDockedLayoutWidth(
+                            dockedRestWidth,
+                            persistedDockedPanelWidthDp,
+                            dockedPanelWidthHint,
+                            maxW,
+                            dockedWidthFallback
+                        )
                         // 侧边端用的是「侧边布局列宽」（停靠时 min(容器宽, 面板宽)，与唱片架列同一来源
-                        // queueLayoutWidth(..., 0f)），不是面板容器原始宽：快照 → 停靠宽提示（面板宽，
-                        // 与停靠列宽一致）→ 停靠公式按实时宽兜底
+                        // queueLayoutWidth(..., 0f)），不是面板容器原始宽：快照 → 持久化停靠宽 → 停靠宽提示
+                        // （面板宽，与停靠列宽一致）→ 面板默认停靠宽兜底
                         val dockedColumnWidth = resolveDockedLayoutWidth(
                             dockedRestLayoutWidth,
+                            persistedDockedPanelWidthDp,
                             dockedPanelWidthHint,
-                            queueLayoutWidth(isPortrait, maxW, sidebarWidth, 0f)
+                            maxW,
+                            dockedWidthFallback
                         )
                         // 快照缺失（首次以全屏态组合，从未见过 dockT≈0）时按停靠列宽推导停靠封面尺寸，
                         // 不退回用全屏实时宽算出的 dockCoverSize——窄面板上两者不相等
@@ -901,6 +936,27 @@ internal fun FullPlayerQueuePage(
                             .coerceAtLeast(1.dp)
                         val immersiveLyricHeight = lyricsBoxHeight
 
+                        // 唱片架顶部歌词点击热区宽度：贴当前句文字实际占用的宽度（与共享歌词层同一字号/字重/字体测量），
+                        // 不再整条可点。左右各留 8dp 余量、下限 120dp 保证短句可点、上限不超过迷你歌词矩形宽
+                        // （超长句横向缓滚时热区等于矩形全宽）
+                        val shelfLyricText = fullLyrics.getOrNull(currentLyricIndex)?.text?.ifBlank { "♪" } ?: "♪"
+                        val miniLyricHitWidth = remember(shelfLyricText, lyricsFont) {
+                            val measured = lyricMeasurer.measure(
+                                text = AnnotatedString(shelfLyricText),
+                                style = TextStyle(
+                                    fontSize = MiniLyricFontSize,
+                                    lineHeight = (MiniLyricFontSize.value * 1.32f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = lyricsFont
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            ).size.width
+                            (with(density) { measured.toDp() } + 16.dp)
+                                .coerceAtLeast(120.dp)
+                                .coerceAtMost(miniLyricWidth)
+                        }
+
                         // 唱片架/沉浸共用的统一内容容器：顶部歌词与下方封面流/歌曲信息同处一个
                         // 可裁剪内容层，共用同一套位移（根节点下滑 translationY）与裁剪规则，不再让歌词像独立浮层。
                         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
@@ -957,28 +1013,38 @@ internal fun FullPlayerQueuePage(
                                 // 与旧 QueuePageLyricBlock 同尺寸的占位，负责为共享歌词元素预留迷你位置；
                                 // 整块歌词区域（当前句 + 下一句预览）都可点击进入沉浸，不再只算当前句文字宽度——
                                 // 旧命中区只有当前句的实测宽 × 52dp 且上移 15dp，第二句预览落在框外点不到。
-                                // 命中区仅覆盖顶部歌词块本身，封面滑动与信息条交互在下方列内，互不影响
-                                BoxWithConstraints(
+                                // 命中区仅覆盖顶部歌词块本身，封面滑动与信息条交互在下方列内，互不影响。
+                                // 3.5.16：整行容器仍占满宽度用于布局，点击热区改为居中的、贴当前句文字实际
+                                // 宽度的子 Box（左右不再留整条可点空白；短句下限 120dp 保证可点）
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = MelodiaSpacing.xl, vertical = MelodiaSpacing.sm)
-                                        .heightIn(min = 66.dp)
-                                        .pressable(MelodiaPress.None) {
-                                            if (BuildConfig.DEBUG) {
-                                                Log.d(
-                                                    "MelodiaPresentation",
-                                                    "click hit(miniLyric): visible=$visible lyricsMode=$lyricsMode hostSideDocked=$hostSideDocked isPanelFullscreen=$isSidebarFullscreen"
-                                                )
-                                            }
-                                            onToggleLyricsMode(true)
-                                        },
+                                        .heightIn(min = 66.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(miniLyricHitWidth)
+                                            .height(66.dp)
+                                            .pressable(MelodiaPress.None) {
+                                                if (BuildConfig.DEBUG) {
+                                                    Log.d(
+                                                        "MelodiaPresentation",
+                                                        "click hit(miniLyric): visible=$visible lyricsMode=$lyricsMode hostSideDocked=$hostSideDocked isPanelFullscreen=$isSidebarFullscreen"
+                                                    )
+                                                }
+                                                onToggleLyricsMode(true)
+                                            }
+                                    )
                                 }
                                 PlayQueueCoverFlow(
                                     queue = queue,
                                     currentIndex = currentIndex,
                                     isPlaying = isPlaying,
+                                    isItemLiked = remember(likedSnapshot) {
+                                        { item: QueueItem -> likedSnapshot.isLiked(item.songId, item) }
+                                    },
                                     onPlayAtIndex = stableOnPlayAtIndex,
                                     replaceEvent = shelfReplaceEvent,
                                     onReplaceEventHandled = stableOnReplaceEventHandled,
@@ -1235,6 +1301,9 @@ internal fun FullPlayerQueuePage(
                             },
                             title = title,
                             artist = artist,
+                            isLiked = queue.getOrNull(currentIndex)?.let {
+                                likedSnapshot.isLiked(it.songId, it)
+                            } ?: false,
                             hasSidebarToggle = onToggleSidebarFullscreen != null
                         )
                     }
@@ -1434,12 +1503,32 @@ internal fun queueDockedCoverSize(layoutWidth: Dp, maxHeight: Dp): Dp {
     return minOf(layoutWidth - sidePadding * 2, maxHeight * 0.36f, 260.dp).coerceAtLeast(72.dp)
 }
 
-// 停靠布局宽的解析顺序：稳定快照 → 宿主停靠宽提示 → 实时容器宽。
-// 首次以全屏态组合队列层时，停靠快照尚未写入（SideEffect 只在 dockT≈0 冻结），
+// 停靠布局宽的解析顺序：稳定快照 → 持久化上次停靠宽 → 宿主停靠宽提示 → 面板默认停靠宽。
+// 首次以全屏态组合队列层时，停靠快照尚未写入（SideEffect 只在真侧边停靠时冻结）；
 // 若退回实时宽会拿到全屏宽，侧边端点被按全屏宽居中，回程时封面先飘向错误一侧再折回；
-// 「先去一次唱片架」之所以能修复，正是因为那次往返让 dockT≈0 的快照真正写入
-internal fun resolveDockedLayoutWidth(snapshot: Dp?, hint: Dp, liveMaxWidth: Dp): Dp =
-    snapshot ?: hint.takeIf { it.isSpecified && it > 0.dp } ?: liveMaxWidth
+// 「先去一次唱片架」之所以能修复，正是因为那次往返让 dockT≈0 的快照真正写入。
+// 每一级候选都先过 isPlausibleDockedWidth 可信度校验：全屏宽（≥ 面板默认停靠宽 + 余量）
+// 一律视为被污染（快照被 edge-to-edge 沉浸首帧写入全屏宽、或 hint 误传全屏宽）并跳到下一级
+internal fun isPlausibleDockedWidth(width: Dp, dockedWidthUpperBound: Dp): Boolean =
+    width > 0.dp && width <= dockedWidthUpperBound + 16.dp
+
+internal fun resolveDockedLayoutWidth(
+    snapshot: Dp?,
+    persisted: Dp,
+    hint: Dp,
+    liveMaxWidth: Dp,
+    fallbackDockedWidth: Dp
+): Dp = when {
+    snapshot != null && isPlausibleDockedWidth(snapshot, fallbackDockedWidth) -> snapshot
+    isPlausibleDockedWidth(persisted, fallbackDockedWidth) -> persisted
+    hint.isSpecified && hint > 0.dp && isPlausibleDockedWidth(hint, fallbackDockedWidth) -> hint
+    else -> fallbackDockedWidth
+}
+
+// 沉浸与唱片架共用的侧边停靠列宽兜底（最后一级）：面板默认停靠宽与容器宽取小，
+// 两个朝向统一——横屏不允许退回全屏实时宽（queueLayoutWidth(..., 0f) 横屏返回全宽）
+internal fun queueDockedColumnWidthFallback(maxWidth: Dp, sidebarWidth: Dp): Dp =
+    minOf(maxWidth, sidebarWidth)
 
 internal fun queueFullscreenCoverLeftRel(
     isPortrait: Boolean,
@@ -1542,13 +1631,16 @@ private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 // 顶栏标题：左侧两个按钮由播放容器统一渲染（与侧边/全屏播放页同一个实例、同一落点），
 // 这里只负责纯歌词态的歌名/歌手，并留出与按钮组等宽的起始占位。
 // 歌曲信息随形态进度淡入淡出：切进沉浸淡入、切回唱片架淡出，不再瞬间出现/消失。
+// 歌名行首有红心小红点：未红心与歌名同色、已红心用红心激活色，随信息一起淡入淡出
 @Composable
 private fun QueuePageTopBar(
     infoAlpha: () -> Float,
     title: String,
     artist: String,
+    isLiked: Boolean,
     hasSidebarToggle: Boolean
 ) {
+    val likedDot = rememberLikedDotIndicator(isLiked, MaterialTheme.colorScheme.onSurface, itemKey = title)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1574,7 +1666,10 @@ private fun QueuePageTopBar(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.drawBehind {
+                    drawLikedDotIndicator(likedDot, dotDiameter = 7.dp)
+                }
             )
             Text(
                 text = artist,

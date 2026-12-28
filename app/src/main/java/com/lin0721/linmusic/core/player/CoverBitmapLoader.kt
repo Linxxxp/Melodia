@@ -24,6 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private const val COVER_SIZE_PX = 480
+// 解码完成的软件位图按 uri 记忆：切回最近播过的歌（播放队列往返/随机重播）时大图标零解码即时可用，
+// 通知不再等一次 Coil 磁盘/解码流程。条目上限 4（480×480 ARGB_8888 每张约 0.9MB，总量可控）
+private const val COVER_BITMAP_CACHE_SIZE = 4
 
 // 通知大图标与系统媒体面板共用，取缩放图且同一地址只下载一次
 @OptIn(UnstableApi::class)
@@ -36,6 +39,10 @@ internal class CoverBitmapLoader(
     private val lock = Any()
     private var lastUri: String? = null
     private var lastFuture: ListenableFuture<Bitmap>? = null
+    private val decodedByUri = object : LinkedHashMap<String, Bitmap>(0, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean =
+            size > COVER_BITMAP_CACHE_SIZE
+    }
 
     override fun supportsMimeType(mimeType: String): Boolean = Util.isBitmapFactorySupportedMimeType(mimeType)
 
@@ -60,6 +67,14 @@ internal class CoverBitmapLoader(
         synchronized(lock) {
             val cached = lastFuture
             if (cached != null && lastUri == key && !isFailed(cached)) return cached
+            // 解码完成的软件位图命中内存缓存时直接返回，不再走 Coil 请求链
+            decodedByUri[key]?.let { bitmap ->
+                val future = SettableFuture.create<Bitmap>()
+                future.set(bitmap)
+                lastUri = key
+                lastFuture = future
+                return future
+            }
             val future = SettableFuture.create<Bitmap>()
             lastUri = key
             lastFuture = future
@@ -77,7 +92,12 @@ internal class CoverBitmapLoader(
                 .allowHardware(false)
                 .build()
             val bitmap = SingletonImageLoader.get(appContext).execute(request).image?.toBitmap()
-            if (bitmap != null) future.set(bitmap) else future.setException(IOException("封面加载失败 uri=$uri"))
+            if (bitmap != null) {
+                synchronized(lock) { decodedByUri[uri.toString()] = bitmap }
+                future.set(bitmap)
+            } else {
+                future.setException(IOException("封面加载失败 uri=$uri"))
+            }
         } catch (e: CancellationException) {
             future.cancel(false)
             throw e

@@ -254,17 +254,17 @@ class PortraitQueueLayoutTest {
 
     @Test
     fun `first immersive entry without docked snapshot resolves the docked width from host hint`() {
-        // 首次以全屏态组合队列层：停靠快照尚未写入（SideEffect 只在 dockT≈0 冻结），
+        // 首次以全屏态组合队列层：停靠快照尚未写入（SideEffect 只在真侧边停靠时冻结），
         // 解析顺序必须取宿主停靠宽提示（车机面板 440），而不是全屏实时容器宽（1920）
-        assertEquals(440.dp, resolveDockedLayoutWidth(null, 440.dp, 1920.dp))
+        assertEquals(440.dp, resolveDockedLayoutWidth(null, 0.dp, 440.dp, 1920.dp, 440.dp))
         // 往返一次后快照已冻结：与首次（提示路径）结果完全一致
-        assertEquals(440.dp, resolveDockedLayoutWidth(440.dp, 440.dp, 1920.dp))
-        // 无提示（手机全屏无面板）或提示无效时维持旧行为退回实时宽
-        assertEquals(1920.dp, resolveDockedLayoutWidth(null, Dp.Unspecified, 1920.dp))
-        assertEquals(1920.dp, resolveDockedLayoutWidth(null, 0.dp, 1920.dp))
+        assertEquals(440.dp, resolveDockedLayoutWidth(440.dp, 0.dp, 440.dp, 1920.dp, 440.dp))
+        // 无提示（手机全屏无面板）或提示无效时落到面板默认停靠宽兜底，绝不退回全屏实时宽
+        assertEquals(440.dp, resolveDockedLayoutWidth(null, 0.dp, Dp.Unspecified, 1920.dp, 440.dp))
+        assertEquals(440.dp, resolveDockedLayoutWidth(null, 0.dp, 0.dp, 1920.dp, 440.dp))
         // 首次（提示路径）与往返后（快照路径）推出的侧边端点矩形完全一致：
         // 车机横屏 440 面板、封面 260、侧边沉浸 top=88 → 居中 left=90
-        val dockedWidth = resolveDockedLayoutWidth(null, 440.dp, 1920.dp)
+        val dockedWidth = resolveDockedLayoutWidth(null, 0.dp, 440.dp, 1920.dp, 440.dp)
         val dockedFromHint = queueDockedCoverRect(
             dockedWidth,
             queueDockedCoverSize(dockedWidth, 800.dp),
@@ -275,6 +275,73 @@ class PortraitQueueLayoutTest {
         assertEquals(dockedAfterRoundTrip.size.value, dockedFromHint.size.value, 1e-4f)
         // 修复前若退回全屏实时宽，侧边端点会偏到 (1920-260)/2=830——回程「先向右飘再折回」的来源
         assertTrue(dockedFromHint.left.value < 500f)
+    }
+
+    @Test
+    fun `poisoned full-width snapshot is rejected at every container width`() {
+        // 3.5.15 装机复现的真凶（量化结论）：进入全屏沉浸的首帧，宿主容器因 edge-to-edge 沉浸
+        // 直接钉在全屏宽（panelContainerWidthProgress 置 1），而 dockT 仍≈0——旧 SideEffect 在
+        // 该帧把 dockT≤0.001 的快照写成全屏宽 1920。此后兜底链第 1 级（快照）每次都返回 1920，
+        // 侧边端宽 = 1920（不是 hint 出错，是快照被污染），回程封面被按全屏宽居中 = 「闪到屏幕中间」
+        val poisonedSnapshot = 1920.dp
+        val sidebar = 440.dp
+        // 回程起点（容器仍是全屏宽）：污染快照必须被拒，落到提示 440
+        assertEquals(440.dp, resolveDockedLayoutWidth(poisonedSnapshot, 0.dp, sidebar, 1920.dp, 440.dp))
+        // 回程中途/末尾（容器已塌回停靠宽 448）：污染快照同样必须被拒（1920 > 440+16 上界）
+        assertEquals(440.dp, resolveDockedLayoutWidth(poisonedSnapshot, 0.dp, sidebar, 448.dp, 440.dp))
+        // 持久化停靠宽第二级兜底：快照污染且无 hint 时取上次记录的停靠宽
+        assertEquals(388.dp, resolveDockedLayoutWidth(poisonedSnapshot, 388.dp, Dp.Unspecified, 1920.dp, 440.dp))
+        // hint 本身误传全屏宽时同样拒收
+        assertEquals(440.dp, resolveDockedLayoutWidth(null, 0.dp, 1920.dp, 1920.dp, 440.dp))
+        // 真停靠宽快照在停靠容器宽下必须原样通过（444 = 面板 440 + 容器间隙，444 ≤ 440+16）
+        assertEquals(444.dp, resolveDockedLayoutWidth(444.dp, 0.dp, 440.dp, 444.dp, 440.dp))
+    }
+
+    @Test
+    fun `first fullscreen immersive composition without snapshot and with fullscreen-width hint lands at side position`() {
+        // 任务要求的组合：首次以全屏沉浸态组合 + 无停靠快照 + hint 等于全屏宽。
+        // 侧边端宽度不得取到全屏宽：落到持久化/默认停靠宽，回程首帧封面 left 必须在侧边位置
+        // （车机横屏 1920 全屏、面板默认 440、封面 260 → 侧边居中 left=90，绝不是 (1920-260)/2=830）
+        val fullSpread = 1920.dp
+        val sidebar = 440.dp
+        for (persisted in listOf(0.dp, 388.dp)) {
+            val width = resolveDockedLayoutWidth(null, persisted, fullSpread, fullSpread, 440.dp)
+            assertTrue("persisted=$persisted width=$width", width.value <= 456f)
+            val cover = queueDockedCoverSize(width, 800.dp)
+            val sideLeft = queueLayoutLeft(false, fullSpread, width) + queueDockedCoverLeftRel(width, cover)
+            // 全屏居中位置 = (1920-260)/2 = 830；侧边端 left 必须远小于它
+            assertTrue("persisted=$persisted sideLeft=$sideLeft", sideLeft.value < 200f)
+        }
+        // 过渡全程（dockT 1→0 采样）无居中极值：left 单调从全屏端点走向侧边端点，
+        // 中途不出现「先到全屏居中再折回」的包络外极值
+        val width = resolveDockedLayoutWidth(null, 0.dp, fullSpread, fullSpread, 440.dp)
+        val cover = queueDockedCoverSize(width, 800.dp)
+        val sideRect = queueDockedCoverRect(width, cover, 88.dp)
+        val fullRect = queueFullscreenCoverRect(false, true, fullSpread, 300.dp, 390.dp, 68.dp)
+        val sideAbs = sideRect.left
+        val fullAbs = fullRect.left
+        val centerOfScreen = (fullSpread - cover) / 2
+        // 与侧边端点的距离单调收窄（本例侧边端 left=90 在全屏端 left=68 右侧，方向取距离）
+        var previous = kotlin.math.abs(fullAbs.value - sideAbs.value)
+        for (step in 1..20) {
+            val t = 1f - step / 20f
+            val left = queueCoverRectAt(sideRect, fullRect, t).left
+            val distance = kotlin.math.abs(left.value - sideAbs.value)
+            assertTrue("t=$t left=$left", distance <= previous + 1e-4f)
+            // 不得越过侧边端点跑到比它更小的位置，也不得在任何 t 停在屏幕居中
+            assertTrue(left.value >= minOf(sideAbs.value, fullAbs.value) - 0.5f)
+            if (t > 0f && t < 1f) {
+                assertTrue(
+                    "t=$t left=$left not near screen center",
+                    kotlin.math.abs(left.value - centerOfScreen.value) > 100f
+                )
+            }
+            previous = distance
+        }
+        // 末帧（dockT=0）恰好落在侧边端点上：与侧边端点距离归零
+        assertEquals(0f, previous, 1e-4f)
+        // 静止侧边态与 3.5.12 逐 dp 一致：侧边端 left = 列内居中（440−260)/2 = 90
+        assertEquals(90.dp.value, queueDockedCoverLeftRel(width, 260.dp).value, 1e-4f)
     }
 
     @Test
@@ -295,8 +362,8 @@ class PortraitQueueLayoutTest {
         val hint = 388.dp
         val liveMaxWidth = 800.dp
         // 快照缺失（首帧）走提示路径，快照已有走快照路径——两者同值
-        assertEquals(388.dp, resolveDockedLayoutWidth(null, hint, liveMaxWidth))
-        assertEquals(388.dp, resolveDockedLayoutWidth(388.dp, hint, liveMaxWidth))
+        assertEquals(388.dp, resolveDockedLayoutWidth(null, 0.dp, hint, liveMaxWidth, 380.dp))
+        assertEquals(388.dp, resolveDockedLayoutWidth(388.dp, 0.dp, hint, liveMaxWidth, 380.dp))
         val cover = queueDockedCoverSize(388.dp, 800.dp)
         assertEquals(260.dp, cover)
         val left = queueDockedCoverLeftRel(388.dp, cover)
@@ -305,7 +372,7 @@ class PortraitQueueLayoutTest {
         assertTrue(left.value < (liveMaxWidth - cover).value / 2f)
         // 端点与实时容器宽无关：容器 600/800/1200 时首帧同为一个位置（不先闪向屏幕中心）
         for (live in listOf(600.dp, 800.dp, 1200.dp)) {
-            val width = resolveDockedLayoutWidth(null, hint, live)
+            val width = resolveDockedLayoutWidth(null, 0.dp, hint, live, 380.dp)
             assertEquals(64.dp.value, queueDockedCoverLeftRel(width, cover).value, 1f)
         }
     }
@@ -318,7 +385,7 @@ class PortraitQueueLayoutTest {
             val maxHeight = 800.dp
             val layoutW = queueLayoutWidth(true, panel, panel, 0f)
             val legacyLeft = (layoutW - queueDockedCoverSize(layoutW, maxHeight)) / 2
-            val dockedWidth = resolveDockedLayoutWidth(panel, panel, panel)
+            val dockedWidth = resolveDockedLayoutWidth(panel, 0.dp, panel, panel, panel)
             val currentLeft = queueDockedCoverLeftRel(dockedWidth, queueDockedCoverSize(dockedWidth, maxHeight))
             assertEquals(panel.value, layoutW.value, 0.01f)
             assertEquals(legacyLeft.value, currentLeft.value, 1e-4f)
@@ -330,7 +397,7 @@ class PortraitQueueLayoutTest {
         // 侧边端只用停靠面板宽：388 面板、260 封面 → 64，换更大的全屏宽输入不产生任何影响
         val dockedLeft = queueDockedCoverLeftRel(388.dp, 260.dp)
         assertEquals(64.dp.value, dockedLeft.value, 1e-4f)
-        assertEquals(dockedLeft, queueDockedCoverLeftRel(resolveDockedLayoutWidth(null, 388.dp, 1920.dp), 260.dp))
+        assertEquals(dockedLeft, queueDockedCoverLeftRel(resolveDockedLayoutWidth(null, 0.dp, 388.dp, 1920.dp, 380.dp), 260.dp))
         // 竖屏全屏端只用全屏布局宽：800 → (800−260)/2=270；1200 → 470；不随停靠宽变化
         assertEquals(
             (800.dp - 260.dp) / 2,
@@ -358,8 +425,8 @@ class PortraitQueueLayoutTest {
         val cover = 260.dp
         val cases = listOf(
             388.dp to 380.dp, // 竖屏面板：容器 388 = 面板 380 + 间隙，列收口到 380
+            448.dp to 440.dp, // 横屏面板：容器 448 = 面板 440 + 间隙，列 == 容器宽
             440.dp to 440.dp, // 横屏面板：列 == 容器宽
-            440.dp to 380.dp, // 横屏容器比面板宽：列 == 容器宽
             300.dp to 380.dp  // 容器比面板窄：列收口到容器宽
         )
         for ((panel, sidebar) in cases) {
@@ -369,8 +436,12 @@ class PortraitQueueLayoutTest {
                 val shelfLeft = queueLayoutLeft(isPortrait, panel, column) +
                     queueDockedCoverLeftRel(column, cover)
                 // 沉浸路径（快照已冻结，静止态/过渡共用）：列位置与列内居中用同一套规则
-                val dockedPanel = resolveDockedLayoutWidth(panel, sidebar, panel)
-                val dockedColumn = resolveDockedLayoutWidth(column, sidebar, 0.dp)
+                val dockedPanel = resolveDockedLayoutWidth(
+                    panel, 0.dp, sidebar, panel, queueDockedColumnWidthFallback(panel, sidebar)
+                )
+                val dockedColumn = resolveDockedLayoutWidth(
+                    column, 0.dp, sidebar, panel, queueDockedColumnWidthFallback(panel, sidebar)
+                )
                 val immersiveLeft = queueLayoutLeft(isPortrait, dockedPanel, dockedColumn) +
                     queueDockedCoverLeftRel(dockedColumn, cover)
                 assertEquals(
@@ -383,14 +454,22 @@ class PortraitQueueLayoutTest {
         // 提示宽（面板宽 380）与快照宽（停靠容器宽 388）是不同的输入，各自与同输入的唱片架输出一致
         val sidebar = 380.dp
         val column = queueLayoutWidth(true, 388.dp, sidebar, 0f)
+        val snapshotColumn = resolveDockedLayoutWidth(
+            column, 0.dp, sidebar, 388.dp, queueDockedColumnWidthFallback(388.dp, sidebar)
+        )
         val snapshotShelfLeft = queueLayoutLeft(true, 388.dp, column) + queueDockedCoverLeftRel(column, cover)
-        val snapshotImmersiveLeft = queueLayoutLeft(true, 388.dp, resolveDockedLayoutWidth(column, sidebar, 0.dp)) +
-            queueDockedCoverLeftRel(resolveDockedLayoutWidth(column, sidebar, 0.dp), cover)
+        val snapshotImmersiveLeft = queueLayoutLeft(true, 388.dp, snapshotColumn) +
+            queueDockedCoverLeftRel(snapshotColumn, cover)
         assertEquals(snapshotShelfLeft.value, snapshotImmersiveLeft.value, 1e-4f)
-        val hintColumn = resolveDockedLayoutWidth(null, sidebar, queueLayoutWidth(true, 800.dp, sidebar, 0f))
+        val hintColumn = resolveDockedLayoutWidth(
+            null, 0.dp, sidebar, 800.dp, queueDockedColumnWidthFallback(800.dp, sidebar)
+        )
         val hintShelfLeft = queueLayoutLeft(true, sidebar, hintColumn) + queueDockedCoverLeftRel(hintColumn, cover)
-        val hintImmersiveLeft = queueLayoutLeft(true, resolveDockedLayoutWidth(null, sidebar, 800.dp), hintColumn) +
-            queueDockedCoverLeftRel(hintColumn, cover)
+        val hintImmersiveLeft = queueLayoutLeft(
+            true,
+            resolveDockedLayoutWidth(null, 0.dp, sidebar, 800.dp, queueDockedColumnWidthFallback(800.dp, sidebar)),
+            hintColumn
+        ) + queueDockedCoverLeftRel(hintColumn, cover)
         assertEquals(hintShelfLeft.value, hintImmersiveLeft.value, 1e-4f)
     }
 
@@ -476,7 +555,9 @@ class PortraitQueueLayoutTest {
             // 3.5.12 实时公式：列内居中 + 列在容器内居中
             val legacyLeft = queueLayoutLeft(isPortrait, panel, layoutW) +
                 queueDockedCoverLeftRel(layoutW, cover)
-            val dockedColumn = resolveDockedLayoutWidth(layoutW, sidebar, layoutW)
+            val dockedColumn = resolveDockedLayoutWidth(
+                layoutW, 0.dp, sidebar, panel, queueDockedColumnWidthFallback(panel, sidebar)
+            )
             val frozenLeft = queueLayoutLeft(isPortrait, panel, dockedColumn) +
                 queueDockedCoverLeftRel(dockedColumn, cover)
             assertEquals("panel=$panel portrait=$isPortrait", legacyLeft.value, frozenLeft.value, 1e-4f)

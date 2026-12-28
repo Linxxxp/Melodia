@@ -10,7 +10,6 @@ class LyricFrameScratchBenchmarkTest {
 
     private val timing = EmphasisTimingModel(
         amount = 0.8f,
-        blur = 0.5f,
         durationMs = 1200.0,
         floatDurationMs = 1680.0,
         wordDelayMs = 0.0,
@@ -34,10 +33,7 @@ class LyricFrameScratchBenchmarkTest {
                 assertEquals(expected.scale, actual.scale, 0f)
                 assertEquals(expected.translateXEm, actual.translateXEm, 0f)
                 assertEquals(expected.translateYEm, actual.translateYEm, 0f)
-                assertEquals(expected.glowRadiusEm, actual.glowRadiusEm, 0f)
-                assertEquals(expected.glowAlpha, actual.glowAlpha, 0f)
                 assertEquals(expected.floatYEm, actual.floatYEm, 0f)
-                assertEquals(expected.radiusFraction, actual.radiusFraction, 0f)
             }
         }
     }
@@ -56,7 +52,7 @@ class LyricFrameScratchBenchmarkTest {
                 for (index in 0 until glyphs) {
                     val glow = legacyEmphasis(elapsed, index)
                     escape[cursor++ and 63] = glow
-                    checksum += glow.glowAlpha
+                    checksum += glow.translateYEm
                     val body = legacyEmphasis(elapsed, index)
                     escape[cursor++ and 63] = body
                     checksum += body.scale
@@ -73,7 +69,7 @@ class LyricFrameScratchBenchmarkTest {
                 val elapsed = frame * 16.0
                 for (index in 0 until glyphs) {
                     val glow = emphasisSample(elapsed, timing, index, 8, holder)
-                    checksum += glow.glowAlpha
+                    checksum += glow.translateYEm
                     val body = emphasisSample(elapsed, timing, index, 8, holder)
                     checksum += body.scale
                 }

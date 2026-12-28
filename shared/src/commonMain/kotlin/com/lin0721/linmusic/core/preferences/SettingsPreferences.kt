@@ -150,6 +150,7 @@ class SettingsPreferences(
         private val KEY_DOCKED_PLAYER_MODE = stringPreferencesKey("docked_player_mode")
         private val KEY_FULLSCREEN_PLAYER_MODE = stringPreferencesKey("fullscreen_player_mode")
         private val KEY_PLAYER_PANEL_FULLSCREEN = booleanPreferencesKey("player_panel_fullscreen")
+        private val KEY_DOCKED_PANEL_WIDTH = floatPreferencesKey("docked_panel_width")
         // 沉浸页上次停留的形态：false = 唱片架，true = 沉浸歌词；与普通播放页的歌词全屏标志互不影响
         private val KEY_IMMERSIVE_LYRICS_MODE = booleanPreferencesKey("immersive_lyrics_mode")
         // 平板全局沉浸，默认 false
@@ -853,6 +854,19 @@ class SettingsPreferences(
     suspend fun savePlayerPanelFullscreen(fullscreen: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_PLAYER_PANEL_FULLSCREEN] = fullscreen
+        }
+    }
+
+    // 上次记录的播放面板停靠宽（dp，0 = 未记录）：真侧边停靠时随快照一起写入。
+    // 沉浸层首次以全屏态组合（进程内停靠快照缺失）时，侧边端点用它解析停靠宽，
+    // 防止退回全屏实时宽把侧边封面按全屏宽居中（表现为先闪到屏幕中间）
+    val dockedPanelWidth: Flow<Float> = dataStore.data.map { prefs ->
+        prefs[KEY_DOCKED_PANEL_WIDTH] ?: 0f
+    }
+
+    suspend fun saveDockedPanelWidth(widthDp: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DOCKED_PANEL_WIDTH] = widthDp
         }
     }
 

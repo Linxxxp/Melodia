@@ -364,6 +364,8 @@ internal fun PlayQueueCoverFlow(
     centerRevealAlphaProvider: (() -> Float)? = null,
     // 后方（非居中）卡片歌曲信息是否显示：与页面触摸计时同源，播放中静置 5 秒/滑动结束 5 秒后隐藏，暂停时常显
     cardInfoVisible: Boolean = false,
+    // 每张卡片歌曲信息行首红心小红点的状态查询：未红心与文字同色，已红心用红心激活色
+    isItemLiked: (QueueItem) -> Boolean = { false },
     // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影
     centerReflectionVisible: Boolean = true,
     // 仅唱片架可见且处于稳定形态时启用队列整体替换分阶段动效；其他情况保持原即时刷新
@@ -1134,6 +1136,7 @@ internal fun PlayQueueCoverFlow(
                             item = displayedQueue[itemIndex],
                             slot = slot,
                             isCurrent = itemIndex == displayedIndex,
+                            isLiked = isItemLiked(displayedQueue[itemIndex]),
                             isPressed = pressedSlot == slot,
                             pageProvider = pageProvider,
                             coverSize = coverSize,
@@ -1277,6 +1280,7 @@ private fun CoverFlowCard(
     item: QueueItem,
     slot: Int,
     isCurrent: Boolean,
+    isLiked: Boolean,
     isPressed: Boolean,
     pageProvider: () -> Float,
     coverSize: Dp,
@@ -1421,6 +1425,7 @@ private fun CoverFlowCard(
         CoverFlowCardLabel(
             item = item,
             isCurrent = isCurrent,
+            isLiked = isLiked,
             alpha = { labelAlpha(distanceProvider()) * centerReveal() },
             onTouch = onInfoBarInteraction,
             modifier = Modifier
@@ -1521,16 +1526,19 @@ private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Floa
 }
 
 // 卡片自己的歌名/歌手：跟随本卡片的位移/缩放/透明度，两行封顶，只对视口内的项组合；
-// 正在播放的那首在歌名前加一个红点
+// 正在播放的那首在歌名前加一个红点；已红心的歌在信息行首再加红心小红点（与播放红点并存时左移让位）
 @Composable
 private fun CoverFlowCardLabel(
     item: QueueItem,
     isCurrent: Boolean,
+    isLiked: Boolean,
     alpha: () -> Float,
     onTouch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentOnTouch by rememberUpdatedState(onTouch)
+    // 红心小红点状态：颜色/缩放均在 draw 期读取，不引起文本重组；换歌（卡片复用）不跨曲播放切换动画
+    val likedDot = rememberLikedDotIndicator(isLiked, MelodiaColors.TextPrimary, itemKey = item.songId)
     // 不做任何底衬（保持干净）：对比度交给下方流光渐变背景，靠相邻卡信息按重叠程度淡出避免压字
     Column(
         modifier = modifier
@@ -1562,6 +1570,9 @@ private fun CoverFlowCardLabel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawBehind {
+                    if (isLiked) {
+                        drawLikedDotIndicator(likedDot, extraLeftShift = isCurrent)
+                    }
                     if (isCurrent) {
                         val radius = 3.dp.toPx()
                         drawCircle(

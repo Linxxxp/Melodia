@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,8 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,7 +49,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.TextMeasurer
@@ -65,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,11 +74,9 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.feature.player.presentation.secondaryText
 import java.text.BreakIterator
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
-import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -697,20 +690,6 @@ private fun SweepLyricLine(
     val lineLeftBuffer = remember(model) { FloatArray(model.lineCount) }
     val sweepSample = remember(model) { SweepSample() }
     val emphasisFrame = remember(model) { EmphasisSampleModel() }
-    // 强调字光晕整组预渲染：每个强调字把 15 次叠加 drawText 记录进一个离屏图层（按模型缓存），
-    // 动画期只对该层做透明度/缩放/位移。图层内按各自权重叠加、再整层乘公共 alpha，
-    // 预乘合成下公共系数可提出——重叠区域浓度与逐份直接绘制完全一致
-    val haloLayers = remember(model) { HashMap<Int, HaloGlyphLayer>() }
-    // 离屏图层经 GraphicsContext 工厂创建；模型变化时释放旧图层，避免 GraphicsContext 累积持有
-    val graphicsContext = LocalGraphicsContext.current
-    DisposableEffect(model) {
-        onDispose {
-            for (entry in haloLayers.values) {
-                graphicsContext.releaseGraphicsLayer(entry.layer)
-            }
-            haloLayers.clear()
-        }
-    }
     val frameTick = remember(model) { mutableLongStateOf(0L) }
     val latestPositionProvider = rememberUpdatedState(positionProvider)
     val resumed = rememberLifecycleResumed()
@@ -855,9 +834,11 @@ private fun SweepLyricLine(
                         return@withTransform
                     }
 
-                    // 以下逐字扫光/强调/辉光逻辑与基线 0e0b6c7d 保持一致；进度轴使用文本流坐标，
+                    // 逐字扫光与基线 0e0b6c7d 保持一致；进度轴使用文本流坐标，
                     // 超宽行通过 lineLeft 整体横向平移，行内按 lineLeft 摆放，高亮进度不变。
                     // 扫光中心已在上方随横滚一起采样，这里直接复用同一份结果
+                    // （3.5.16 起不再绘制强调字辉光/光晕：该效果调亮后肉眼仍不可见，整段删除以省每帧
+                    // 离屏图层 record/draw 与 GPU 填充；逐字扫光、正文与强调位移/缩放不变）
                     val fadeLeft = center - halfFeather
                     val fadeRight = center + halfFeather
                     val allSwept = !motionEnabled || fadeLeft >= model.flowWidth
@@ -872,53 +853,7 @@ private fun SweepLyricLine(
                     val brushStartColor = lyricGlyphColor(ink, brightInk, plainness)
                     val brushEndColor = lyricGlyphColor(ink.copy(alpha = 0f), brightInk.copy(alpha = 0f), plainness)
 
-                    // 1) 逐词 emphasis 的柔光先画，保证正文永远压在光晕之上（与基线一致）
-                    if (motionEnabled && emphasisWeight > 0.001f) {
-                        for ((glyphIndex, glyph) in model.glyphs.withIndex()) {
-                            val glyphLayout = glyph.layout ?: continue
-                            val group = glyph.token?.emphasisGroup ?: continue
-                            val timing = group.timing
-                            val start = timing.delayForCharacter(glyph.charIndexInGroup)
-                            if (elapsedMs <= start) continue
-                            val frame = emphasisSample(
-                                lineElapsedMs = elapsedMs,
-                                timing = timing,
-                                characterIndex = glyph.charIndexInGroup,
-                                totalCharacters = group.count,
-                                out = emphasisFrame
-                            )
-                            if (frame.glowAlpha <= 0.001f || frame.radiusFraction <= 0.001f) continue
-                            val radius = em * frame.glowRadiusEm
-                            if (radius <= 0.15f) continue
-                            val scale = 1f + (frame.scale - 1f) * emphasisWeight
-                            val tx = glyphBaseX(glyph) +
-                                glyph.width * 0.5f * (1f - scale) +
-                                em * frame.translateXEm * scale * emphasisWeight
-                            val ty = blockTop + glyph.y + pivotY * (1f - scale) +
-                                em * (frame.floatYEm + frame.translateYEm * scale) * emphasisWeight
-                            val sweepFactor = glowSweepFactor(
-                                glyph.flowStart + glyph.width * 0.5f,
-                                fadeLeft,
-                                fadeRight
-                            )
-                            val alpha = ink.alpha * k * frame.glowAlpha *
-                                frame.radiusFraction * sweepFactor * emphasisWeight
-                            if (alpha <= 0.001f) continue
-                            drawHaloGlyphLayered(
-                                cache = haloLayers,
-                                graphicsContext = graphicsContext,
-                                cacheKey = glyphIndex,
-                                layout = glyphLayout,
-                                ink = ink,
-                                tx = tx,
-                                ty = ty,
-                                radius = radius,
-                                alpha = alpha
-                            )
-                        }
-                    }
-
-                    // 2) 正文：逐字变换（普通上浮 / emphasis 缩放错位上浮），再按扫光做暗部与亮部叠加
+                    // 正文：逐字变换（普通上浮 / emphasis 缩放错位上浮），再按扫光做暗部与亮部叠加
                     for (glyph in model.glyphs) {
                         val glyphLayout = glyph.layout ?: continue
                         val token = glyph.token
@@ -1058,83 +993,6 @@ private fun DrawScope.drawGlyph(
             drawText(textLayoutResult = layout, color = color, topLeft = Offset.Zero, alpha = alpha)
         }
     }
-}
-
-// 强调字光晕的离屏图层缓存项：radiusRef 为记录时的参考光晕半径（像素）
-private class HaloGlyphLayer(val radiusRef: Float, val layer: GraphicsLayer)
-
-// 光晕整组预渲染：15 次叠加副本只记录一次进离屏图层，动画期对该层只调透明度/缩放/位移。
-// 图层内副本按各自权重叠加，重叠区域浓度与逐份直接绘制一致（预乘合成下公共 alpha 系数可提出）；
-// 副本几何按 radiusRef 归一，绘制时缩放 radius/radiusRef 还原光晕半径，
-// 核心字形在正文之下（正文后画且不透明），其随缩放的微小尺寸偏差不可见
-private fun DrawScope.drawHaloGlyphLayered(
-    cache: MutableMap<Int, HaloGlyphLayer>,
-    graphicsContext: androidx.compose.ui.graphics.GraphicsContext,
-    cacheKey: Int,
-    layout: TextLayoutResult,
-    ink: Color,
-    tx: Float,
-    ty: Float,
-    radius: Float,
-    alpha: Float
-) {
-    if (alpha <= 0.001f || radius <= 0f) return
-    val glyphW = layout.size.width.toFloat().coerceAtLeast(1f)
-    val glyphH = layout.size.height.toFloat().coerceAtLeast(1f)
-    val entry = cache.getOrPut(cacheKey) {
-        // 参考半径取字形高：常见光晕半径 (0.1~0.35em) 下缩放比接近 1，重采样形变最小
-        val radiusRef = glyphH
-        val pad = radiusRef
-        val layer = graphicsContext.createGraphicsLayer()
-        val width = ceil(glyphW + pad * 2f).toInt().coerceAtLeast(1)
-        val height = ceil(glyphH + pad * 2f).toInt().coerceAtLeast(1)
-        layer.record(
-            size = IntSize(width, height),
-            layoutDirection = layoutDirection,
-            density = this
-        ) {
-            fun recordAt(dx: Float, dy: Float, weight: Float) {
-                if (weight <= 0.001f) return
-                drawText(
-                    textLayoutResult = layout,
-                    color = ink.copy(alpha = weight),
-                    topLeft = Offset(pad + dx, pad + dy)
-                )
-            }
-            recordAt(0f, 0f, 0.28f)
-            val inner = radiusRef * 0.55f
-            for (i in 0 until 6) {
-                val angle = i * (2.0 * PI / 6.0)
-                recordAt((cos(angle) * inner).toFloat(), (sin(angle) * inner).toFloat(), 0.14f)
-            }
-            val outer = radiusRef
-            for (i in 0 until 8) {
-                val angle = (i + 0.5) * (2.0 * PI / 8.0)
-                recordAt((cos(angle) * outer).toFloat(), (sin(angle) * outer).toFloat(), 0.055f)
-            }
-        }
-        HaloGlyphLayer(radiusRef, layer)
-    }
-    val s = radius / entry.radiusRef
-    val pad = entry.radiusRef
-    // drawLayer 无 alpha 参数：整层公共透明度通过 layer.alpha 设置（预乘合成，与逐份乘 alpha 等价）
-    entry.layer.alpha = (ink.alpha * alpha).coerceIn(0f, 1f)
-    withTransform({
-        translate(left = tx - pad * s, top = ty - pad * s)
-        scale(scaleX = s, scaleY = s, pivot = Offset.Zero)
-    }) {
-        drawLayer(entry.layer)
-    }
-}
-
-private fun glowSweepFactor(x: Float, fadeLeft: Float, fadeRight: Float): Float {
-    val bright = when {
-        fadeRight <= fadeLeft -> if (x < fadeLeft) 1f else 0f
-        x <= fadeLeft -> 1f
-        x >= fadeRight -> 0f
-        else -> 1f - (x - fadeLeft) / (fadeRight - fadeLeft)
-    }
-    return UnsungAlpha + (1f - UnsungAlpha) * bright
 }
 
 private fun secondaryColor(
@@ -1782,7 +1640,6 @@ private class TokenModel(
 
 internal class EmphasisTimingModel(
     val amount: Float,
-    val blur: Float,
     val durationMs: Double,
     val floatDurationMs: Double,
     val wordDelayMs: Double,
@@ -1801,10 +1658,7 @@ internal class EmphasisSampleModel {
     var scale: Float = 1f
     var translateXEm: Float = 0f
     var translateYEm: Float = 0f
-    var glowRadiusEm: Float = 0f
-    var glowAlpha: Float = 0f
     var floatYEm: Float = 0f
-    var radiusFraction: Float = 0f
 }
 
 internal class SweepStep(val start: Double, val end: Double, val from: Float, val to: Float) {
@@ -2285,25 +2139,16 @@ private fun emphasisTiming(
 
     var amount = durationMs / 2_000.0
     amount = if (amount > 1.0) sqrt(amount) else amount.pow(3.0)
-    var blur = durationMs / 3_000.0
-    blur = if (blur > 1.0) sqrt(blur) else blur.pow(3.0)
     amount *= .6
-    blur *= .5
 
     if (lastWord) {
         amount *= 1.6
-        blur *= 1.5
         durationMs *= 1.2
     }
     amount = min(1.2, amount)
-    // 可见下限：1–2s 的短词原曲线只有 0.018–0.15，光晕半径不足 1px、肉眼不可见；
-    // 钳到 ≥0.35 让短词也有一圈柔光（glowAlpha≈0.35、半径≈0.105em），
-    // 长音仍走原曲线（上限 0.8 不变），不会糊成一团
-    blur = min(.8, max(.35, blur))
 
     return EmphasisTimingModel(
         amount = amount.toFloat(),
-        blur = blur.toFloat(),
         durationMs = durationMs,
         floatDurationMs = durationMs * 1.4,
         wordDelayMs = delayMs,
@@ -2334,15 +2179,10 @@ internal fun emphasisSample(
     val floatUpper = min(floatLower + 1, AMLL_FRAME_QUANTITY)
     val up = lerpDouble(floatFrames[floatLower], floatFrames[floatUpper], floatFrame - floatLower)
 
-    val maxGlowRadiusEm = min(.3, timing.blur * .3)
-    val radiusFraction = min(frame, 1.0)
     out.scale = lerpDouble(scaleAt(lower), scaleAt(upper), fraction).toFloat()
     out.translateXEm = (-eased * .03 * timing.amount * (totalCharacters / 2.0 - characterIndex)).toFloat()
     out.translateYEm = (-eased * .025 * timing.amount).toFloat()
-    out.glowRadiusEm = (maxGlowRadiusEm * radiusFraction).toFloat()
-    out.glowAlpha = (eased * timing.blur).toFloat()
     out.floatYEm = up.toFloat()
-    out.radiusFraction = radiusFraction.toFloat()
     return out
 }
 

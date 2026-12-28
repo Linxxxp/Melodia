@@ -690,6 +690,9 @@ class MelodiaPlaybackService : MediaSessionService() {
     }
 
     private fun onSessionMediaItemChanged(mediaItem: MediaItem?) {
+        // 元数据类事件（切歌，含下一首自动推进/心动模式切歌等程序化切歌）无条件立即刷新通知：
+        // 不依赖 media3 内部的事件合并时机，标题/歌手/红心/歌词 ticker 下一帧就落到新曲目
+        triggerNotificationUpdate()
         loadCoverBitmap(mediaItem?.mediaMetadata?.artworkUri)
         val songId = mediaItem?.mediaId?.toLongOrNull()
         if (songId != null) {
