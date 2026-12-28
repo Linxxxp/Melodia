@@ -363,7 +363,7 @@ internal fun PlayQueueCoverFlow(
     centerRevealAlphaProvider: (() -> Float)? = null,
     // 后方（非居中）卡片歌曲信息是否显示：与页面触摸计时同源，播放中静置 5 秒/滑动结束 5 秒后隐藏，暂停时常显
     cardInfoVisible: Boolean = false,
-    // 每张卡片歌曲信息行首红心小红点的状态查询：未红心与文字同色，已红心用红心激活色
+    // 每张卡片歌曲信息行首红心小红点的状态查询：未红心与文字同色，已红心用主色（primary）
     isItemLiked: (QueueItem) -> Boolean = { false },
     // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影
     centerReflectionVisible: Boolean = true,
@@ -1525,7 +1525,7 @@ private fun coverFlowAlpha(distance: Float, offsetDp: Float, edgeFadeStart: Floa
 }
 
 // 卡片自己的歌名/歌手：跟随本卡片的位移/缩放/透明度，两行封顶，只对视口内的项组合；
-// 只有当前播放且已红心的那首在信息行首显示小红点（沿用原播放红点的既有实现与视觉）
+// 只有当前播放的那首在信息行首显示小红点（未红心为信息文字同色、已红心为主色，切换时弹跳过渡）
 @Composable
 private fun CoverFlowCardLabel(
     item: QueueItem,
@@ -1536,6 +1536,10 @@ private fun CoverFlowCardLabel(
     modifier: Modifier = Modifier
 ) {
     val currentOnTouch by rememberUpdatedState(onTouch)
+    val dotVisual = rememberCurrentTrackDotVisual(
+        liked = isLiked,
+        unlikedColor = MelodiaColors.TextPrimary
+    )
     // 不做任何底衬（保持干净）：对比度交给下方流光渐变背景，靠相邻卡信息按重叠程度淡出避免压字
     Column(
         modifier = modifier
@@ -1567,7 +1571,7 @@ private fun CoverFlowCardLabel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawBehind {
-                    drawCurrentTrackInfoDot(visible = isCurrent && isLiked)
+                    drawCurrentTrackInfoDot(visual = dotVisual, visible = isCurrent)
                 }
             )
         }

@@ -1657,7 +1657,8 @@ private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 // 信息行整体（含行首红点）在按钮组宽度之外再留出呼吸间距：左上角按钮视觉右缘 =
 // 锚点 24 + 按钮组 84 − 按钮内 −4dp 偏移 = 104dp，红点向文字左侧伸出 11dp（5dp 槽 + 6dp 直径），
 // 起始 24+84+18=126dp 时红点左缘距按钮右缘约 11dp，不再贴住/重叠按钮。
-// 歌名行首红点沿用唱片架播放红点的既有实现与视觉，仅当前播放且已红心时显示
+// 歌名行首红点沿用唱片架播放红点的既有实现与视觉：顶栏信息即当前播放歌曲，
+// 未红心为信息文字同色（onSurface）、已红心为主色，切换时弹跳过渡
 @Composable
 private fun QueuePageTopBar(
     infoAlpha: () -> Float,
@@ -1666,6 +1667,10 @@ private fun QueuePageTopBar(
     isLiked: Boolean,
     hasSidebarToggle: Boolean
 ) {
+    val dotVisual = rememberCurrentTrackDotVisual(
+        liked = isLiked,
+        unlikedColor = MaterialTheme.colorScheme.onSurface
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1693,7 +1698,7 @@ private fun QueuePageTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawBehind {
-                    drawCurrentTrackInfoDot(visible = isLiked)
+                    drawCurrentTrackInfoDot(visual = dotVisual, visible = true)
                 }
             )
             Text(
