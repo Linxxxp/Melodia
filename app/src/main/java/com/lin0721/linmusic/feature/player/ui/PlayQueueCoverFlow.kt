@@ -1,9 +1,14 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.calculateTargetValue
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
@@ -65,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.CoverSizeEdge
+import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.QueueReplaceEvent
 import com.lin0721.linmusic.core.player.coverUrlForSize
@@ -81,6 +87,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -129,14 +136,19 @@ internal val CoverFlowLabelLiftStep = 24.dp
 internal fun coverFlowLabelLift(distance: Float): Dp =
     CoverFlowLabelLiftStep * minOf(distance, 2f).coerceAtLeast(0f)
 
-// 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
+// 拖动一页所需的位移同样以封面边长为单位；松手后走惯性滑行再吸附最近格位。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
 private const val COVER_FLOW_DRAG_RATIO = 0.34f
 // 轻扫阈值同样下调（200 → 130 → 90 → 70 dp/s），小幅快扫也能翻页
 private const val COVER_FLOW_FLING_THRESHOLD_DP = 70f
-// 甩动速度每超过阈值这么多倍，额外多滑一张（封顶多滑 2 张，即最多 3 张）
-private const val COVER_FLOW_FLING_EXTRA_STEP_FACTOR = 2.0f
-private const val COVER_FLOW_FLING_MAX_EXTRA_STEPS = 2
+// 松手惯性滑行：速度按指数衰减滑行，衰减率约 4.2 槽位/秒（frictionMultiplier=1 的系统基准），
+// 滑到按衰减终点投影出的目标格位即停，再交给原落位弹簧收尾——衔接自然、单调无回弹。
+// 轻扫（约 3 槽位/s）多滑约 0.7 格、快扫（8 槽位/s）多滑约 1.8 格，慢拖仍走原吸附手感
+internal const val COVER_FLOW_FLING_FRICTION_MULTIPLIER = 1.0f
+internal const val COVER_FLOW_FLING_ABS_VELOCITY_SLOTS = 0.4f
+internal const val COVER_FLOW_FLING_MAX_VELOCITY_SLOTS = 16f
+// exponentialDecay（frictionMultiplier=1）的基准速度衰减率：4.2 槽位/秒
+internal const val COVER_FLOW_DECAY_RATE_PER_SECOND = 4.2f
 // 落位/回中统一用的临界阻尼弹簧：先快后慢收敛、不回弹；
 // 峰值速度上限恢复到 8.0，刚度过刚度保持 140 以保留拉长后的落位时长
 private const val COVER_FLOW_SETTLE_DAMPING = 1.0f
@@ -167,17 +179,20 @@ private const val COVER_FLOW_PAUSED_SCALE = 0.97f
 private const val COVER_FLOW_PLAYBACK_SCALE_MS = 220
 
 // 队列整体替换（如顺序↔随机）分阶段动效：回中 → 后方旧唱片向当前唱片背后收拢 → 切换新列表 → 新唱片散开
-// 节奏收紧：整体时长与后方错峰延迟都压短，起势更即时
-internal const val QUEUE_REPLACE_GATHER_MS = 180
-internal const val QUEUE_REPLACE_SPREAD_MS = 280
+// 节奏适度放缓 + 平滑 ease-in-out：整体时长放宽、错峰层次保持很小，观感更优雅不拖沓
+internal const val QUEUE_REPLACE_GATHER_MS = 260
+internal const val QUEUE_REPLACE_SPREAD_MS = 400
+// 心动/随机切换预收拢后等待替换事件的宽限期：期内事件到达则直接切换+散开，
+// 期后仍无事件（切换实际没改队列，如心动入口校验失败）则平滑散回原位，不卡在收拢态
+internal const val QUEUE_REPLACE_PRE_COLLAPSE_EVENT_GRACE_MS = 700L
 // 越靠后的唱片起势略晚，形成由近及远的汇聚/散开层次；首尾进度仍严格落在 0/1
 internal const val QUEUE_REPLACE_MAX_STAGGER = 0.06f
 // 起势前回中当前播放唱片用的弹簧：比常规落位更硬，缩短回中等待
 internal const val QUEUE_REPLACE_RECENTER_STIFFNESS = 260f
 // 收拢终点缩放：小于居中卡（1.10），完全藏到当前播放唱片背后
 internal const val QUEUE_REPLACE_CONVERGE_SCALE = 0.78f
-private val QueueReplaceGatherEasing = CubicBezierEasing(0.25f, 0.8f, 0.3f, 1f)
-private val QueueReplaceSpreadEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private val QueueReplaceGatherEasing = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
+private val QueueReplaceSpreadEasing = CubicBezierEasing(0.45f, 0.05f, 0.25f, 1f)
 
 // 封面圆角唯一来源：唱片架中心卡、沉浸封面、普通播放页封面统一用这一个值
 internal val CoverFlowCorner = 14.dp
@@ -221,6 +236,33 @@ internal fun queueShelfCoverSize(availableWidth: Dp, availableHeight: Dp): Dp =
         (availableHeight - CoverFlowLabelReserve) / COVER_FLOW_CARD_HEIGHT_RATIO * 0.98f
     ).coerceIn(72.dp, 320.dp)
 
+// 模式切换是否会改变队列：涉及心动或随机的一定伴随整队替换（进入心动拉取心动列表、
+// 随机重排、离开心动还原原列表）；顺序 ↔ 单曲循环互换不改队列，不预收拢
+internal fun modeSwitchAffectsQueue(from: PlayMode, to: PlayMode): Boolean =
+    from != to && (
+        from == PlayMode.INTELLIGENCE || to == PlayMode.INTELLIGENCE ||
+            from == PlayMode.SHUFFLE || to == PlayMode.SHUFFLE
+        )
+
+// 惯性滑行的最终格位：指数衰减速度率 λ = 4.2 * frictionMultiplier（槽位/秒），
+// 滑行终点 = 当前页 + (初速 − 速度阈值)/λ（与 exponentialDecay 的衰减曲线同参），
+// 再吸附到最近格位。运行时滑行段中途越过该格位即停，不甩过目标再回弹
+internal fun coverFlowFlingTarget(page: Float, velocitySlots: Float): Float {
+    if (abs(velocitySlots) <= COVER_FLOW_FLING_ABS_VELOCITY_SLOTS) {
+        return page.roundToInt().toFloat()
+    }
+    val glide = (velocitySlots - sign(velocitySlots) * COVER_FLOW_FLING_ABS_VELOCITY_SLOTS) /
+        (COVER_FLOW_DECAY_RATE_PER_SECOND * COVER_FLOW_FLING_FRICTION_MULTIPLIER)
+    return (page + glide).roundToInt().toFloat()
+}
+
+// 惯性滑行用的指数衰减规格：与目标投影同一衰减率，保证滑行终点与投影一致
+internal fun coverFlowFlingDecaySpec(): DecayAnimationSpec<Float> =
+    exponentialDecay(
+        frictionMultiplier = COVER_FLOW_FLING_FRICTION_MULTIPLIER,
+        absVelocityThreshold = COVER_FLOW_FLING_ABS_VELOCITY_SLOTS
+    )
+
 // 当前播放曲目歌名前的小红点
 private val CurrentTrackDot = Color(0xFFFF453A)
 // 拖动阻力：卡位前半段完全跟手，越过大半个卡位后平滑加重阻尼直到最低灵敏度
@@ -254,6 +296,9 @@ internal fun PlayQueueCoverFlow(
     // 播放模式切换导致队列内容/顺序变化时由播放器层发出的确定性替换事件（携带前后队列快照）
     replaceEvent: QueueReplaceEvent? = null,
     onReplaceEventHandled: (Long) -> Unit = {},
+    // 心动/随机相关模式切换的预收拢请求：唱片架页在模式按钮按下瞬间递增，
+    // 唱片架先开始回中+收拢后方唱片，不等队列替换事件
+    modePreCollapseTick: Int = 0,
     // 外部（唱片架页）空白处双击时递增，用于把正在播放的那张滑回居中
     recenterRequest: Int = 0,
     // 整页任意触摸都会投递一次，用来重置静置计时
@@ -288,6 +333,9 @@ internal fun PlayQueueCoverFlow(
     var settleJob by remember { mutableStateOf<Job?>(null) }
     var replaceJob by remember { mutableStateOf<Job?>(null) }
     var replaceActive by remember { mutableStateOf(false) }
+    // 心动/随机切换预收拢进行中：收拢已启动，等待替换事件（事件到达直接切换+散开）或宽限期散回
+    var preCollapseActive by remember { mutableStateOf(false) }
+    var preCollapseJob by remember { mutableStateOf<Job?>(null) }
     // 0 = 正常散开位置，1 = 全部收拢到居中唱片背后；只由绘制期读取，不逐帧重组
     val replaceConverge = remember { Animatable(0f) }
     val replaceConvergeProvider: () -> Float = remember { { replaceConverge.value } }
@@ -299,7 +347,10 @@ internal fun PlayQueueCoverFlow(
     val latestQueue by rememberUpdatedState(queue)
     val latestIndex by rememberUpdatedState(currentIndex)
     DisposableEffect(Unit) {
-        onDispose { replaceJob?.cancel() }
+        onDispose {
+            replaceJob?.cancel()
+            preCollapseJob?.cancel()
+        }
     }
 
     // 浏览中（拖动或落位动画未结束）：每张可见唱片下方显示自己的歌名/歌手；
@@ -448,6 +499,48 @@ internal fun PlayQueueCoverFlow(
                 }
             }
 
+            // 取消预收拢协程：替换事件到达或普通队列变化时调用；收拢进度保留给后续流程续用
+            fun cancelPreCollapse() {
+                preCollapseJob?.cancel()
+                preCollapseJob = null
+                preCollapseActive = false
+            }
+
+            // 松手惯性滑行：按手势初速继续滑行并指数衰减，越过按衰减距离算出的目标格位即停，
+            // 再用原落位弹簧收尾到该格位（衔接自然、单调不回弹）；轻扫自然多滑一两格，
+            // 慢速松手（低于阈值）仍走原吸附手感；点击/长按/拖动排序等其余手势不受影响
+            fun flingAndSettle(velocityPxPerSec: Float) {
+                settleJob?.cancel()
+                if (!motion.enabled) {
+                    settleTo(page.roundToInt().toFloat(), 0f)
+                    return
+                }
+                settleJob = scope.launch {
+                    val v0 = (velocityPxPerSec / (coverPx * COVER_FLOW_DRAG_RATIO))
+                        .coerceIn(-COVER_FLOW_FLING_MAX_VELOCITY_SLOTS, COVER_FLOW_FLING_MAX_VELOCITY_SLOTS)
+                    val target = coverFlowFlingTarget(page, v0)
+                    if (abs(target - page) > 0.001f && (target - page) * v0 > 0f) {
+                        // 惯性滑行段：速度衰减到越过目标格位即停在格位上，不滑过目标再回弹
+                        AnimationState(initialValue = page, initialVelocity = v0).animateDecay(
+                            coverFlowFlingDecaySpec()
+                        ) {
+                            val value = this.value
+                            if ((v0 > 0f && value >= target) || (v0 < 0f && value <= target)) {
+                                page = target
+                                cancelAnimation()
+                            } else {
+                                page = value
+                            }
+                        }
+                    }
+                    // 收尾段：与原落位同一条临界阻尼弹簧，把剩余的亚格位距离吸干净
+                    if (abs(target - page) > 0.001f) {
+                        animatePageTo(target, velocityPxPerSec)
+                    }
+                    browsing = false
+                }
+            }
+
             val dragState = rememberDraggableState { delta ->
                 settleJob?.cancel()
                 // 拖动跟手阶段轻快；越过大半个卡位后阻力平滑增大，不把阻尼平均摊到整段
@@ -529,6 +622,7 @@ internal fun PlayQueueCoverFlow(
             ) {
                 if (fromQueue.isEmpty() || targetQueueFallback.isEmpty()) return
                 settleJob?.cancel()
+                cancelPreCollapse()
                 replaceJob?.cancel()
                 replaceJob = null
                 // 视觉起点：连续快速切换时事件携带的 from 可能是界面从未展示过的中间队列，
@@ -628,6 +722,60 @@ internal fun PlayQueueCoverFlow(
                 job.start()
             }
 
+            // 心动/随机切换预收拢：模式按钮按下即开始（不等队列替换事件）。
+            // 复用替换动效的前两段（回中 + 收拢，同一节奏参数）；收拢到位后等待替换事件——
+            // 事件到达走完整替换流程（收拢已到位，直接切换+散开）；宽限期内没有事件
+            // （切换实际没改队列，如心动入口校验失败）则平滑散回原位，不卡在收拢态
+            fun startPreCollapse() {
+                if (replaceActive || preCollapseActive) return
+                if (displayedQueue.isEmpty()) return
+                settleJob?.cancel()
+                preCollapseActive = true
+                preCollapseJob = scope.launch {
+                    try {
+                        val oldSize = displayedQueue.size
+                        val oldCurrentSlot = displayedIndex +
+                            ((page - displayedIndex) / oldSize).roundToInt() * oldSize
+                        if (abs(oldCurrentSlot - page) > 0.01f) {
+                            browsing = true
+                            animatePageTo(
+                                target = oldCurrentSlot.toFloat(),
+                                velocityPxPerSec = 0f,
+                                stiffness = QUEUE_REPLACE_RECENTER_STIFFNESS
+                            )
+                            browsing = false
+                        }
+                        replaceConverge.animateTo(
+                            targetValue = 1f,
+                            animationSpec = motion.tween(
+                                durationMillis = QUEUE_REPLACE_GATHER_MS,
+                                easing = QueueReplaceGatherEasing
+                            )
+                        )
+                        delay(QUEUE_REPLACE_PRE_COLLAPSE_EVENT_GRACE_MS)
+                        if (preCollapseActive && !replaceActive) {
+                            preCollapseActive = false
+                            replaceConverge.animateTo(
+                                targetValue = 0f,
+                                animationSpec = motion.tween(
+                                    durationMillis = QUEUE_REPLACE_SPREAD_MS,
+                                    easing = QueueReplaceSpreadEasing
+                                )
+                            )
+                        }
+                    } finally {
+                        if (preCollapseActive) {
+                            preCollapseActive = false
+                            preCollapseJob = null
+                        }
+                    }
+                }
+            }
+
+            LaunchedEffect(modePreCollapseTick) {
+                if (modePreCollapseTick > 0) startPreCollapse()
+            }
+
             // 播放模式切换导致的整队替换：播放器层在队列/模式都落定后发出事件，携带前后快照，
             // 不再依赖多个 StateFlow 的到达顺序；不在唱片架态时事件保留到回到唱片架再播
             LaunchedEffect(replaceEvent?.id, animateQueueReplace) {
@@ -672,6 +820,12 @@ internal fun PlayQueueCoverFlow(
                 val indexChanged = newIndex != observedIndex
                 observedQueue = newQueue
                 observedIndex = newIndex
+                if (preCollapseActive && !replaceActive && (queueChanged || indexChanged)) {
+                    // 预收拢期间来了普通队列/下标变化（非模式替换）：取消预收拢并恢复散开，按即时逻辑刷新
+                    cancelPreCollapse()
+                    replaceConverge.snapTo(0f)
+                    settleJob?.cancel()
+                }
                 if (newQueue.isEmpty() || newIndex !in newQueue.indices) {
                     replaceGeneration++
                     replaceJob?.cancel()
@@ -764,21 +918,15 @@ internal fun PlayQueueCoverFlow(
                     .draggable(
                         state = dragState,
                         orientation = Orientation.Horizontal,
-                        enabled = !replaceActive,
+                        enabled = !replaceActive && !preCollapseActive,
                         onDragStarted = {
                             settleJob?.cancel()
                             browsing = true
                         },
                         onDragStopped = { velocity ->
                             val threshold = COVER_FLOW_FLING_THRESHOLD_DP * density.density
-                            val absVelocity = abs(velocity)
-                            if (absVelocity >= threshold) {
-                                // 甩动越快滑过越多张：按速度分档决定滑 1～3 张，并由弹簧初速自然减速落位
-                                val direction = if (velocity < 0f) 1f else -1f
-                                val extra = ((absVelocity - threshold) / (threshold * COVER_FLOW_FLING_EXTRA_STEP_FACTOR))
-                                    .toInt().coerceIn(0, COVER_FLOW_FLING_MAX_EXTRA_STEPS)
-                                val target = (page + direction * (1 + extra)).roundToInt().toFloat()
-                                settleTo(target, velocity)
+                            if (abs(velocity) >= threshold) {
+                                flingAndSettle(velocity)
                             } else {
                                 settleTo(page.roundToInt().toFloat(), 0f)
                             }

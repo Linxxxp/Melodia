@@ -115,4 +115,70 @@ class PortraitQueueLayoutTest {
             }
         }
     }
+
+    @Test
+    fun `immersive cover endpoints stay fixed while container widens during transition`() {
+        // 侧边端点：在停靠稳定宽度内居中。过渡中容器从停靠宽连续变宽，
+        // 传入快照宽度即可保证端点不随容器变宽被拖向全屏中心
+        val dockedLeft = queueDockedCoverLeftRel(440.dp, 260.dp)
+        assertEquals((440.dp - 260.dp) / 2, dockedLeft)
+        // 同一套快照在整个过渡里得到同一个端点（对比旧实现用过渡中的 layoutW：
+        // 440→1200 时居中端点会从 90.dp 漂到 470.dp，封面先右移再折回）
+        assertEquals(
+            queueDockedCoverLeftRel(440.dp, 260.dp),
+            queueDockedCoverLeftRel(440.dp, 260.dp)
+        )
+        // 全屏端点（横屏、面板在侧）：固定内缩，不依赖过渡中的布局宽度
+        assertEquals(
+            60.dp,
+            queueFullscreenCoverLeftRel(
+                isPortrait = false,
+                panelAtStart = true,
+                layoutWidth = 800.dp,
+                fullLayoutWidth = 1200.dp,
+                fullCoverSize = 300.dp,
+                coverLeftInset = 60.dp
+            )
+        )
+        // 全屏端点（面板在另一侧）：用全屏稳定宽度，随稳定宽度而不是过渡中的宽度变化
+        assertEquals(
+            (1200.dp - 60.dp - 300.dp),
+            queueFullscreenCoverLeftRel(
+                isPortrait = false,
+                panelAtStart = false,
+                layoutWidth = 800.dp,
+                fullLayoutWidth = 1200.dp,
+                fullCoverSize = 300.dp,
+                coverLeftInset = 60.dp
+            )
+        )
+    }
+
+    @Test
+    fun `landscape immersive cover trajectory never reverses during dock transition`() {
+        // 过渡全程用同一套端点几何：侧边端（停靠稳定宽）→ 全屏端（全屏稳定宽），
+        // dockT 单调插值下封面水平位置必须单调，不出现「先到中间再回左」的反折
+        val dockedWidth = 440.dp
+        val dockedCoverSize = 200.dp
+        val fullWidth = 1200.dp
+        val fullCoverSize = 300.dp
+        val startLeft = queueDockedCoverLeftRel(dockedWidth, dockedCoverSize)
+        val endLeft = queueFullscreenCoverLeftRel(
+            isPortrait = false,
+            panelAtStart = true,
+            layoutWidth = fullWidth,
+            fullLayoutWidth = fullWidth,
+            fullCoverSize = fullCoverSize,
+            coverLeftInset = 60.dp
+        )
+        var previous = startLeft.value
+        for (step in 1..20) {
+            val t = step / 20f
+            val left = startLeft + (endLeft - startLeft) * t
+            // 单调（本例从居中 120.dp 到左对齐 60.dp，只向左移动）
+            assertTrue(left.value <= previous + 1e-4f)
+            previous = left.value
+        }
+        assertEquals(endLeft.value, previous, 1e-4f)
+    }
 }

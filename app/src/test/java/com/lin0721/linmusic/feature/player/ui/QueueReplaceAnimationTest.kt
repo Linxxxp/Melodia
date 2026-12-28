@@ -1,12 +1,14 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // 唱片架队列整体替换的分阶段动效：替换判定、逐卡汇聚进度与几何连续过渡
 class QueueReplaceAnimationTest {
@@ -60,11 +62,59 @@ class QueueReplaceAnimationTest {
     }
 
     @Test
-    fun `replace animation timing is tightened`() {
-        assertTrue(QUEUE_REPLACE_GATHER_MS in 120..220)
-        assertTrue(QUEUE_REPLACE_SPREAD_MS in 220..320)
+    fun `replace animation timing is relaxed to an elegant pace`() {
+        // 节奏适度回调：收拢约 260ms、散开约 400ms，缓动平滑但不拖沓
+        assertTrue(QUEUE_REPLACE_GATHER_MS in 240..300)
+        assertTrue(QUEUE_REPLACE_SPREAD_MS in 360..440)
+        assertTrue(QUEUE_REPLACE_SPREAD_MS > QUEUE_REPLACE_GATHER_MS)
         assertTrue(QUEUE_REPLACE_MAX_STAGGER in 0.03f..0.10f)
         assertTrue(QUEUE_REPLACE_RECENTER_STIFFNESS > 140f)
+        // 预收拢等待替换事件的宽限期：给即时切换留足余量又不至于卡在收拢态
+        assertTrue(QUEUE_REPLACE_PRE_COLLAPSE_EVENT_GRACE_MS in 400..1500)
+    }
+
+    @Test
+    fun `only heart and shuffle related mode switches pre collapse the shelf`() {
+        // 四态循环里涉及心动或随机的切换都会改队列 → 按下瞬间预收拢
+        assertTrue(modeSwitchAffectsQueue(PlayMode.LIST_LOOP, PlayMode.INTELLIGENCE))
+        assertTrue(modeSwitchAffectsQueue(PlayMode.INTELLIGENCE, PlayMode.SINGLE_LOOP))
+        assertTrue(modeSwitchAffectsQueue(PlayMode.SINGLE_LOOP, PlayMode.SHUFFLE))
+        assertTrue(modeSwitchAffectsQueue(PlayMode.SHUFFLE, PlayMode.LIST_LOOP))
+        // 独立按钮的心动/随机进出同样预收拢
+        assertTrue(modeSwitchAffectsQueue(PlayMode.SHUFFLE, PlayMode.INTELLIGENCE))
+        assertTrue(modeSwitchAffectsQueue(PlayMode.INTELLIGENCE, PlayMode.SHUFFLE))
+        // 顺序 ↔ 单曲循环互换不改队列 → 不播放收拢动画
+        assertFalse(modeSwitchAffectsQueue(PlayMode.LIST_LOOP, PlayMode.SINGLE_LOOP))
+        assertFalse(modeSwitchAffectsQueue(PlayMode.SINGLE_LOOP, PlayMode.LIST_LOOP))
+        // 同模式点击不算切换
+        assertFalse(modeSwitchAffectsQueue(PlayMode.LIST_LOOP, PlayMode.LIST_LOOP))
+    }
+
+    @Test
+    fun `fling inertia glides one or two extra slots and settles exactly on nearest slot`() {
+        // 目标格位 = 按指数衰减距离（初速/摩擦系数）投影后吸附最近格位
+        // 轻扫（约 3 槽位/s）：多滑不到 1 格，落点在 1 格外
+        assertEquals(1f, coverFlowFlingTarget(0f, 3f), 0.001f)
+        // 快扫（8 槽位/s）：自然多滑约 2 格
+        assertEquals(2f, coverFlowFlingTarget(0f, 8f), 0.001f)
+        // 更快扫过：滑行更远但仍吸附到整数格位
+        val far = coverFlowFlingTarget(2f, 16f)
+        assertEquals(far.roundToInt().toFloat(), far, 0f)
+        assertTrue(far > 3f)
+        // 方向保持：负向初速向负向滑，从 5 回滑约 1.3 格吸附到 4
+        assertEquals(4f, coverFlowFlingTarget(5f, -6f), 0.001f)
+        assertTrue(coverFlowFlingTarget(5f, -6f) < 5f)
+        // 极小速度不会滑过半格：落点仍是当前最近格位
+        assertEquals(3f, coverFlowFlingTarget(3.2f, 0.2f), 0.001f)
+        // 衰减规格与目标投影共用同一套参数：指数衰减率 = 4.2 * multiplier（槽位/秒），
+        // 滑到速度阈值对应的投影终点即停在格位上，不出现甩过头再明显回弹
+        assertTrue(COVER_FLOW_FLING_FRICTION_MULTIPLIER in 0.8f..1.3f)
+        assertEquals(COVER_FLOW_DECAY_RATE_PER_SECOND, 4.2f * COVER_FLOW_FLING_FRICTION_MULTIPLIER, 0.01f)
+        assertTrue(COVER_FLOW_FLING_ABS_VELOCITY_SLOTS in 0.1f..1f)
+        assertTrue(COVER_FLOW_FLING_MAX_VELOCITY_SLOTS >= 3f * COVER_FLOW_FLING_FRICTION_MULTIPLIER)
+        // 惯性滑行距离上界受初速上限约束：16 槽位/s 最远多滑约 3.7 格
+        val maxTarget = coverFlowFlingTarget(0f, COVER_FLOW_FLING_MAX_VELOCITY_SLOTS)
+        assertTrue(abs(maxTarget) <= COVER_FLOW_FLING_MAX_VELOCITY_SLOTS / COVER_FLOW_DECAY_RATE_PER_SECOND + 0.5f)
     }
 
     @Test
