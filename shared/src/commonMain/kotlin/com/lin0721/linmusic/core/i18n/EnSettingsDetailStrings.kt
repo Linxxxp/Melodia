@@ -591,6 +591,7 @@ internal val EnSettingsDetailStrings: SettingsDetailStrings = object : SettingsD
         override val updateOpenPermissionSettings = "Open Settings"
         override val updateInstallLaunchFailed = "Unable to open the system installer. Please install the downloaded APK manually"
         override fun updateDownloadingProgress(percent: Int) = "Downloading… $percent%"
+        override fun updateDownloadingFrom(source: String) = "Downloading from $source…"
 
         override val creditsIntro = "Built with inspiration and references from these open-source projects:"
         override val creditNeteaseCloudMusicApi = "NetEase Cloud Music API reference"

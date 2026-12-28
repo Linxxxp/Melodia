@@ -538,6 +538,8 @@ interface SettingsAccountAboutStrings {
     val updateOpenPermissionSettings: String
     val updateInstallLaunchFailed: String
     fun updateDownloadingProgress(percent: Int): String
+    // 多源下载：当前正在尝试的下载源名称（如 ghfast、gh-proxy、GitHub、jsDelivr）
+    fun updateDownloadingFrom(source: String): String
 
     // 开源致谢
     val creditsIntro: String

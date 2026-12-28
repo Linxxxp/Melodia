@@ -591,6 +591,7 @@ internal val ZhCnSettingsDetailStrings: SettingsDetailStrings = object : Setting
         override val updateOpenPermissionSettings = "去设置授权"
         override val updateInstallLaunchFailed = "无法调起系统安装器，请手动安装下载好的 APK"
         override fun updateDownloadingProgress(percent: Int) = "正在下载… $percent%"
+        override fun updateDownloadingFrom(source: String) = "正在从 $source 下载…"
 
         override val creditsIntro = "本项目的开发离不开以下项目的参考与支持："
         override val creditNeteaseCloudMusicApi = "网易云音乐 API 分析与实现参考"

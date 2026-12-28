@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.core.update.data
 
 import com.lin0721.linmusic.core.update.domain.UpdateError
+import com.lin0721.linmusic.core.update.domain.apkDownloadSources
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -134,14 +135,39 @@ class UpdateRepositoryTest {
             "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk",
             info?.cdnUrl
         )
-        // 下载候选源顺序：jsDelivr 在前、GitHub 资产兜底
+        // 下载候选源顺序：原始资产在前、jsDelivr 兜底（该资产非 GitHub 域名，不套反代前缀）
         assertEquals(
             listOf(
-                "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk",
-                "https://example.com/a.apk"
+                "https://example.com/a.apk",
+                "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.9/dist/Melodia-v3.5.9-release.apk"
             ),
             info?.downloadSources
         )
+    }
+
+    @Test
+    fun `GitHub 资产派生下载源时反代前缀优先`() {
+        // GitHub Release 资产 → 反代前缀（ghfast、gh-proxy）→ GitHub 原始 → jsDelivr
+        val apkUrl = "https://github.com/Linxxxp/Melodia/releases/download/3.5.13/Melodia-v3.5.13-release.apk"
+        val cdnUrl = "https://cdn.jsdelivr.net/gh/Linxxxp/Melodia@3.5.13/dist/Melodia-v3.5.13-release.apk"
+        assertEquals(
+            listOf(
+                "https://ghfast.top/$apkUrl",
+                "https://gh-proxy.com/$apkUrl",
+                apkUrl,
+                cdnUrl
+            ),
+            apkDownloadSources(apkUrl, cdnUrl)
+        )
+        // 非 GitHub 资产的直链不套反代前缀，原样在前
+        assertEquals(
+            listOf("https://example.com/a.apk", cdnUrl),
+            apkDownloadSources("https://example.com/a.apk", cdnUrl)
+        )
+        // 只有 jsDelivr 时单独作为唯一源
+        assertEquals(listOf(cdnUrl), apkDownloadSources(null, cdnUrl))
+        // 空输入为空列表
+        assertTrue(apkDownloadSources(null, null).isEmpty())
     }
 
     @Test

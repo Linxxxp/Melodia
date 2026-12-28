@@ -40,7 +40,9 @@ sealed interface ApkUpdateState {
         override val versionName: String,
         val progress: Float,
         val downloadedBytes: Long,
-        val totalBytes: Long
+        val totalBytes: Long,
+        // 当前正在尝试的下载源名称（ghfast / gh-proxy / GitHub / jsDelivr），用于 UI 提示正在换源
+        val sourceLabel: String? = null
     ) : ApkUpdateState
 
     data class InstallerLaunched(
@@ -122,24 +124,43 @@ class ApkUpdateManager(
         }
     }
 
-    // 单源下载 + 校验；成功返回校验通过的安装包文件，失败抛异常交给上层换源
+    // 单源下载 + 校验；成功返回校验通过的安装包文件，失败抛异常交给上层换源。
+    // 支持断点续传：.part 已存在时带 Range 头续传（206 追加，200 或长度不符则从头重下），
+    // 中断/换源都不会留下半截 .apk 交给安装器
     private suspend fun downloadApk(url: String, info: UpdateInfo): File {
         val context = currentCoroutineContext()
-        _state.value = ApkUpdateState.Downloading(info.versionName, 0f, 0L, info.apkSize)
+        val sourceLabel = ApkDownloadPlan.sourceLabel(url)
+        _state.value = ApkUpdateState.Downloading(
+            versionName = info.versionName,
+            progress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = info.apkSize,
+            sourceLabel = sourceLabel
+        )
         val dir = updatesDir()
         if (!dir.exists() && !dir.mkdirs()) {
             throw IOException("无法创建更新目录: ${dir.absolutePath}")
         }
-        dir.listFiles()?.forEach { it.deleteRecursively() }
         val target = File(dir, ApkFileNameResolver.resolve(info))
         val part = File(dir, "${target.name}.part")
+        // 只清掉上次残留的其它文件与已完成的同名包，保留 .part 以便续传
+        dir.listFiles()?.forEach { stale ->
+            if (stale.name != part.name) stale.deleteRecursively()
+        }
+        val resumeFrom = part.length().takeIf { it > 0L && it < info.apkSize } ?: 0L
+        if (resumeFrom == 0L && part.exists()) part.delete()
         try {
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Melodia-Android/${info.versionName}")
                 .header("Accept", "application/octet-stream")
+                .apply {
+                    if (resumeFrom > 0L) header("Range", "bytes=$resumeFrom-")
+                }
                 .build()
             httpClient.newCall(request).execute().use { response ->
+                // 续传请求若被忽略（200 而非 206），从响应头拿到的内容是从头开始的，需要清空重写
+                val resumed = resumeFrom > 0L && response.code == 206
                 if (!response.isSuccessful) {
                     throw DownloadHttpException(response.code)
                 }
@@ -148,17 +169,37 @@ class ApkUpdateManager(
                 if (body.contentType()?.subtype.equals("html", ignoreCase = true)) {
                     throw InvalidPackageException("content-type html")
                 }
-                val total = body.contentLength().takeIf { it > 0L } ?: info.apkSize
-                var downloaded = 0L
+                val remaining = body.contentLength().takeIf { it > 0L }
+                val total = when {
+                    resumed && remaining != null -> resumeFrom + remaining
+                    remaining != null -> remaining
+                    else -> info.apkSize
+                }
+                var downloaded = if (resumed) resumeFrom else 0L
                 var lastReport = 0L
+                if (downloaded > 0L) {
+                    _state.value = ApkUpdateState.Downloading(
+                        versionName = info.versionName,
+                        progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                        downloadedBytes = downloaded,
+                        totalBytes = total,
+                        sourceLabel = sourceLabel
+                    )
+                }
                 body.byteStream().use { input ->
-                    part.outputStream().use { output ->
+                    // 续传时以追加模式打开，否则从头覆盖（避免先截断把已下载内容丢掉）
+                    val output = if (resumed) {
+                        java.io.FileOutputStream(part, true)
+                    } else {
+                        java.io.FileOutputStream(part, false)
+                    }
+                    output.use { out ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
                             context.ensureActive()
                             val read = input.read(buffer)
                             if (read < 0) break
-                            output.write(buffer, 0, read)
+                            out.write(buffer, 0, read)
                             downloaded += read
                             val now = SystemClock.elapsedRealtime()
                             if (now - lastReport >= 100L) {
@@ -167,7 +208,8 @@ class ApkUpdateManager(
                                     versionName = info.versionName,
                                     progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f,
                                     downloadedBytes = downloaded,
-                                    totalBytes = total
+                                    totalBytes = total,
+                                    sourceLabel = sourceLabel
                                 )
                             }
                         }
@@ -178,7 +220,8 @@ class ApkUpdateManager(
                     versionName = info.versionName,
                     progress = if (total > 0L) 1f else 0f,
                     downloadedBytes = downloaded,
-                    totalBytes = total
+                    totalBytes = total,
+                    sourceLabel = sourceLabel
                 )
             }
             if (target.exists()) target.delete()
@@ -190,11 +233,13 @@ class ApkUpdateManager(
                 ApkValidation.Ok -> return target
                 else -> {
                     target.delete()
+                    part.delete()
                     throw InvalidPackageException(validation.name)
                 }
             }
         } catch (t: Throwable) {
-            part.delete()
+            // 校验/内容类错误丢弃残留；网络中断保留 .part 供下一次续传
+            if (t is InvalidPackageException) part.delete()
             throw t
         }
     }

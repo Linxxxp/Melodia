@@ -32,9 +32,11 @@ import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
+import com.lin0721.linmusic.core.update.ApkFailureAction
 import com.lin0721.linmusic.core.update.ApkUpdateError
 import com.lin0721.linmusic.core.update.ApkUpdateManager
 import com.lin0721.linmusic.core.update.ApkUpdateState
+import com.lin0721.linmusic.core.update.apkFailureAction
 import com.lin0721.linmusic.core.update.domain.UpdateInfo
 import org.koin.compose.koinInject
 
@@ -117,7 +119,9 @@ fun UpdateDialog(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = aa.updateDownloading,
+                                // 多源轮询：显示当前正在尝试的源，换源时随之变化
+                                text = current.sourceLabel?.let { aa.updateDownloadingFrom(it) }
+                                    ?: aa.updateDownloading,
                                 color = MelodiaColors.TextSecondary,
                                 fontSize = 13.sp
                             )
@@ -195,22 +199,22 @@ fun UpdateDialog(
                 }
 
                 is ApkUpdateState.Failed -> {
-                    if (info.hasApkAsset && current.error != ApkUpdateError.MissingAsset) {
-                        Row {
-                            // 安装包校验不通过时，除重试外再给一条手动下载通道（两个源都可能被中间页劫持）
-                            if (current.error == ApkUpdateError.InvalidPackage) {
-                                MelodiaTextButton(onClick = openReleasePage) {
-                                    Text(aa.updateGoDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
+                    when (apkFailureAction(info.hasApkAsset, current.error)) {
+                        // 全部源失败（含反代被封锁/内容被劫持）：重试 + 打开下载页兜底，保证有手动路径
+                        ApkFailureAction.RetryWithManual -> Row {
+                            MelodiaTextButton(onClick = openReleasePage) {
+                                Text(aa.updateGoDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            Spacer(modifier = Modifier.width(4.dp))
                             MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
                                 Text(aa.updateRetry, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                             }
                         }
-                    } else {
-                        MelodiaTextButton(onClick = openReleasePage) {
-                            Text(aa.updateGoDownload, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        // 没有可下载资产：只能去发布页
+                        ApkFailureAction.ManualOnly -> {
+                            MelodiaTextButton(onClick = openReleasePage) {
+                                Text(aa.updateGoDownload, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
