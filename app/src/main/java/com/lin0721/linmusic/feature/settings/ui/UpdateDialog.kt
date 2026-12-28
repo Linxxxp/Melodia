@@ -196,8 +196,16 @@ fun UpdateDialog(
 
                 is ApkUpdateState.Failed -> {
                     if (info.hasApkAsset && current.error != ApkUpdateError.MissingAsset) {
-                        MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
-                            Text(aa.updateRetry, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Row {
+                            if (info.hasMirror) {
+                                MelodiaTextButton(onClick = { updateManager.startDownload(info, info.mirrorUrl) }) {
+                                    Text(aa.updateMirrorDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
+                                Text(aa.updateRetry, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         MelodiaTextButton(onClick = openReleasePage) {
@@ -208,8 +216,16 @@ fun UpdateDialog(
 
                 ApkUpdateState.Idle -> {
                     if (info.hasApkAsset) {
-                        MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
-                            Text(aa.updateDownloadNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Row {
+                            if (info.hasMirror) {
+                                MelodiaTextButton(onClick = { updateManager.startDownload(info, info.mirrorUrl) }) {
+                                    Text(aa.updateMirrorDownload, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            MelodiaTextButton(onClick = { updateManager.startDownload(info) }) {
+                                Text(aa.updateDownloadNow, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         MelodiaTextButton(onClick = openReleasePage) {

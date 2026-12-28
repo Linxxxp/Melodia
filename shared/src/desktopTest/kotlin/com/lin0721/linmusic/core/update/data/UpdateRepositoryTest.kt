@@ -119,6 +119,56 @@ class UpdateRepositoryTest {
     }
 
     @Test
+    fun `从发布说明解析 GoFile 镜像链接`() = withRepository(
+        """
+        [{
+          "tag_name":"v3.5.7",
+          "body":"更新说明\n下载镜像：https://gofile.io/d/AbCdEf1 备用",
+          "html_url":"https://example.com/v3.5.7"
+        }]
+        """.trimIndent()
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertEquals("https://gofile.io/d/AbCdEf1", info?.mirrorUrl)
+        assertTrue(info?.hasMirror == true)
+    }
+
+    @Test
+    fun `GoFile 镜像链接大小写宽松且只取第一条`() = withRepository(
+        """
+        [{
+          "tag_name":"v3.5.7",
+          "body":"第一条 https://www.gofile.io/d/mirror1 第二条 https://GOFILE.IO/d/mirror2",
+          "html_url":"https://example.com/v3.5.7"
+        }]
+        """.trimIndent()
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertEquals("https://www.gofile.io/d/mirror1", info?.mirrorUrl)
+    }
+
+    @Test
+    fun `发布说明无镜像链接时 mirrorUrl 为空`() = withRepository(
+        """[{"tag_name":"v3.5.7","body":"普通更新说明","html_url":"https://example.com/v3.5.7"}]"""
+    ) { repo ->
+        val info = repo.fetchLatestUpdate(currentVersionCode = 1, allowPrerelease = false).getOrThrow()
+        assertNull(info?.mirrorUrl)
+        assertFalse(info?.hasMirror == true)
+    }
+
+    @Test
+    fun `镜像解析不匹配非 GoFile 链接`() {
+        assertNull(UpdateRepository.goFileMirrorUrl("https://example.com/d/abc123"))
+        assertNull(UpdateRepository.goFileMirrorUrl("https://gofile.io/other/abc"))
+        assertNull(UpdateRepository.goFileMirrorUrl(""))
+        // 直接解析纯函数：带 www 与不带 www 都能命中
+        assertEquals(
+            "https://gofile.io/d/x9y8",
+            UpdateRepository.goFileMirrorUrl("镜像 https://gofile.io/d/x9y8 结束")
+        )
+    }
+
+    @Test
     fun `versionName 更高时提示更新`() = withRepository(
         """[{"tag_name":"v3.5.0","html_url":"https://example.com/v3.5.0"}]"""
     ) { repo ->

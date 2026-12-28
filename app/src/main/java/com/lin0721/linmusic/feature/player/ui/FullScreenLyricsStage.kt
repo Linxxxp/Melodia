@@ -114,8 +114,6 @@ internal fun FullScreenLyricsStage(
     horizontalPadding: Dp = 24.dp,
     // 传入面板实际宽度后按宽度自适应字号：常见 7 字左右的当前句约铺满面板宽度的 2/3
     panelWidth: Dp? = null,
-    // 窗口尺寸变化信号（如分屏/窗口拉伸，即使 DPI 不变）：变化时强制重算字号与横滚排版
-    layoutKey: Any? = null,
     // 过渡期稳定目标盒高：形态过渡时传入目标端点盒高，布局度量与预览译文适配不随中间盒高逐帧重算
     stableBoxHeight: Dp? = null,
     // 唱片架迷你歌词 ↔ 纯歌词大字共享同一元素时，下一句透明度随 morph 连续过渡
@@ -179,8 +177,7 @@ internal fun FullScreenLyricsStage(
             fontScale = fontScale,
             maxLines = 1,
             charsPerLine = 0,
-            fixedMainFontSp = fixedMainFontSp,
-            layoutKey = layoutKey
+            fixedMainFontSp = fixedMainFontSp
         )
         val layoutWidthPx = layoutMetrics.wrapWidthPx
         val mainFontSize = layoutMetrics.fontSizeSp
@@ -494,7 +491,6 @@ internal fun FullScreenLyricsStage(
                                 positionProvider = { positionState.value() },
                                 inkAlpha = { inkAlphaAnim.value },
                                 layoutWidthPx = layoutWidthPx,
-                                layoutKey = layoutKey,
                                 maxLines = 1,
                                 maxCharsPerLine = 0,
                                 plainProvider = plainLineProvider,
@@ -662,7 +658,6 @@ private fun SweepLyricLine(
     positionProvider: () -> Long,
     inkAlpha: () -> Float,
     layoutWidthPx: Float,
-    layoutKey: Any? = null,
     maxLines: Int,
     maxCharsPerLine: Int,
     plainProvider: (() -> Float)?,
@@ -678,7 +673,6 @@ private fun SweepLyricLine(
         style,
         measurer,
         layoutWidthPx,
-        layoutKey,
         maxLines
     ) {
         buildLyricDrawModel(
@@ -764,6 +758,17 @@ private fun SweepLyricLine(
                     val k = inkAlpha().coerceIn(0f, 1f)
                     val positionMs = positionProvider()
                     val elapsedMs = (positionMs - line.timeMs).toDouble()
+                    // 逐字采样提前到横滚位移之前：横滚与高亮扫光共用同一次采样结果，
+                    // 不引入逐帧测量，采样只是对预建时间轴步的二分查找
+                    val feather = model.featherPx
+                    val halfFeather = feather * 0.5f
+                    val hasSample = motionEnabled &&
+                        model.track?.sampleInto(elapsedMs.toLong(), sweepSample) == true
+                    val center = when {
+                        !motionEnabled -> model.flowWidth + feather
+                        hasSample -> sweepSample.distance + sweepSample.featherOffset * feather
+                        else -> model.flowWidth + feather
+                    }
                     // 横向缓滚跟随当前句播放进度：播放推进时移动，暂停/关闭动效时停住
                     val marqueeElapsedMs = lyricMarqueeElapsedMs(
                         positionMs = positionMs,
@@ -777,11 +782,23 @@ private fun SweepLyricLine(
                         val overflow = lineWidth - size.width
                         lineLeft[index] = if (overflow > 0.5f) {
                             if (marqueeEnabled) {
-                                -lyricMarqueeOffsetPx(
-                                    elapsedMs = marqueeElapsedMs,
-                                    overflowPx = overflow,
-                                    speedPxPerSec = LyricMarqueeSpeed.toPx()
-                                )
+                                if (hasSample) {
+                                    // 逐字歌词：按当前唱到的字推导平移，保证正在高亮的字始终留在可视区内，
+                                    // 不再用独立的匀速时间推进（避免高亮已到后面、文字还没滚到位）
+                                    -lyricWordMarqueeOffsetPx(
+                                        sungCenterPx = center,
+                                        overflowPx = overflow,
+                                        visibleWidthPx = size.width,
+                                        keepInViewMarginPx = LyricMarqueeKeepInViewMargin.toPx()
+                                    )
+                                } else {
+                                    // 整句高亮（无逐字时间轴）：保持原有按播放进度的匀速缓滚节奏
+                                    -lyricMarqueeOffsetPx(
+                                        elapsedMs = marqueeElapsedMs,
+                                        overflowPx = overflow,
+                                        speedPxPerSec = LyricMarqueeSpeed.toPx()
+                                    )
+                                }
                             } else {
                                 0f
                             }
@@ -820,15 +837,7 @@ private fun SweepLyricLine(
 
                     // 以下逐字扫光/强调/辉光逻辑与基线 0e0b6c7d 保持一致；进度轴使用文本流坐标，
                     // 超宽行通过 lineLeft 整体横向平移，行内按 lineLeft 摆放，高亮进度不变。
-                    val hasSample = motionEnabled &&
-                        model.track?.sampleInto(elapsedMs.toLong(), sweepSample) == true
-                    val feather = model.featherPx
-                    val halfFeather = feather * 0.5f
-                    val center = when {
-                        !motionEnabled -> model.flowWidth + feather
-                        hasSample -> sweepSample.distance + sweepSample.featherOffset * feather
-                        else -> model.flowWidth + feather
-                    }
+                    // 扫光中心已在上方随横滚一起采样，这里直接复用同一份结果
                     val fadeLeft = center - halfFeather
                     val fadeRight = center + halfFeather
                     val allSwept = !motionEnabled || fadeLeft >= model.flowWidth
@@ -1225,8 +1234,8 @@ internal fun chooseFullImmersiveLyricLayout(
 
 // 沉浸歌词字号不再逐句按文本宽度自适应：歌词块高度固定为封面高度的 2/3（当前句 + 行距 + 下一句），
 // 再由排版比例反推高度上限（当前句字号 = 下一句字号 × 1.8）。
-// 字号同时不得低于「可用宽度 ÷ 11」的宽度下限（单行最多约 11 个当前字号宽汉字），
-// 同一设备/分辨率/横竖屏/侧边或全屏形态下字号恒定，超宽句交由行内横向缓滚展示。
+// 字号同时受「可用宽度 ÷ 11」的宽度上限约束（单行最多约 11 个当前字号宽汉字），
+// 分屏/拖拽改变宽度时随可用宽度即时重算；超宽句交由行内横向缓滚展示。
 internal fun immersiveLyricBlockHeight(coverSize: Dp): Dp =
     coverSize * ImmersiveLyricBlockHeightRatio
 
@@ -1244,17 +1253,18 @@ internal fun immersiveLyricMainFontSp(
         .coerceAtLeast(ImmersiveLyricMinFontSp)
 }
 
-// 宽度下限：字号不得小于「可用宽度 ÷ 11」，保证宽屏不会把字无限缩小、每行塞过多字
-internal fun immersiveLyricWidthFloorSp(
+// 宽度上限：字号不得大于「可用宽度 ÷ 11」，保证单行放得下约 11 个当前字号宽汉字
+internal fun immersiveLyricWidthCapSp(
     contentWidth: Dp,
     fontScale: Float = 1f
 ): Float {
     val scale = fontScale.takeIf { it > 0f } ?: 1f
-    return contentWidth.value / (scale * ImmersiveLyricWidthFloorChars)
+    return contentWidth.value / (scale * ImmersiveLyricMaxCharsPerLine)
 }
 
-// 沉浸固定字号：上限来自高度（两句合计不超过封面高度 2/3），
-// 但不得低于宽度下限（可用宽度 ÷ 11）；字号仍为固定值，不随歌词文本变化。
+// 沉浸固定字号：高度上限来自歌词块（两句合计不超过块高），宽度上限保证单行约 11 个字；
+// 两者取较小值并不低于最小字号。宽度更窄（分屏/拖拽分隔条）时随可用宽度立即缩小，
+// 宽度更宽时受高度上限约束不会无限放大；字号仍为固定值，不随歌词文本变化。
 internal fun immersiveLyricFixedFontSp(
     blockHeight: Dp,
     contentWidth: Dp,
@@ -1262,8 +1272,8 @@ internal fun immersiveLyricFixedFontSp(
 ): Float {
     val heightFontSp = immersiveLyricMainFontSp(blockHeight, fontScale)
     if (blockHeight.value <= 0f || contentWidth.value <= 0f) return heightFontSp
-    val widthFloorSp = immersiveLyricWidthFloorSp(contentWidth, fontScale)
-    return maxOf(heightFontSp, widthFloorSp, ImmersiveLyricMinFontSp)
+    val widthCapSp = immersiveLyricWidthCapSp(contentWidth, fontScale)
+    return minOf(heightFontSp, widthCapSp).coerceAtLeast(ImmersiveLyricMinFontSp)
 }
 
 internal fun immersiveLyricNextFontSp(mainFontSp: Float): Float =
@@ -1273,6 +1283,8 @@ internal fun immersiveLyricNextFontSp(mainFontSp: Float): Float =
 // elapsedMs 由当前句播放进度驱动（换句后从新句起点重新计时）；未超宽或速度为 0 时恒为 0。
 internal const val LyricMarqueeHoldMs = 900L
 internal val LyricMarqueeSpeed = 36.dp
+// 逐字驱动的横滚把「正在高亮的字」保持在可视区内：扫光中心距右缘至少留出这一边距
+internal val LyricMarqueeKeepInViewMargin = 24.dp
 
 // 横向缓滚时钟直接取当前句播放进度：播放推进时缓滚，暂停、关闭动效或侧边不启用时停在起点
 internal fun lyricMarqueeElapsedMs(
@@ -1283,6 +1295,19 @@ internal fun lyricMarqueeElapsedMs(
 ): Long {
     if (!motionEnabled || !marqueeEnabled) return 0L
     return (positionMs - lineStartMs).coerceAtLeast(0L)
+}
+
+// 逐字歌词的横滚位移：按扫光中心（当前唱到的字沿文本流的位置）推导，
+// 正在高亮的字始终留在可视区内（距右缘至少一个边距），到行尾停住不回滚；
+// 扫光中心随时间单调不减，位移因此也单调不减，暂停/关闭动效时停在原地。
+internal fun lyricWordMarqueeOffsetPx(
+    sungCenterPx: Float,
+    overflowPx: Float,
+    visibleWidthPx: Float,
+    keepInViewMarginPx: Float
+): Float {
+    if (overflowPx <= 0.5f) return 0f
+    return (sungCenterPx + keepInViewMarginPx - visibleWidthPx).coerceIn(0f, overflowPx)
 }
 
 internal fun lyricMarqueeOffsetPx(
@@ -1432,8 +1457,7 @@ private fun rememberLyricLayoutMetrics(
     fontScale: Float,
     maxLines: Int,
     charsPerLine: Int,
-    fixedMainFontSp: Float? = null,
-    layoutKey: Any? = null
+    fixedMainFontSp: Float? = null
 ): LyricLayoutMetrics = remember(
     visibleWidth,
     visibleHeight,
@@ -1445,8 +1469,7 @@ private fun rememberLyricLayoutMetrics(
     fontScale,
     maxLines,
     charsPerLine,
-    fixedMainFontSp,
-    layoutKey
+    fixedMainFontSp
 ) {
     computeLyricLayoutMetrics(
         text = text,
@@ -1569,7 +1592,7 @@ internal const val ImmersiveLyricLongLineShrinkSp = 3f
 // 全屏沉浸歌词最小字号
 internal const val ImmersiveLyricMinFontSp = 20f
 // 宽度下限：字号不得小于「可用宽度 ÷ 11」，单行最多约 11 个当前字号宽汉字
-internal const val ImmersiveLyricWidthFloorChars = 11f
+internal const val ImmersiveLyricMaxCharsPerLine = 11f
 internal const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L

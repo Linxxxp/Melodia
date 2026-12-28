@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // 沉浸歌词字号固定：高度上限来自歌词块（封面高度 2/3），当前句字号 = 下一句字号 × 1.8；
-// 宽度下限 = 可用宽度 ÷ 11（单行最多约 11 个当前字号宽汉字），不再逐句按文本宽度自适应；
-// 超宽句仍沿用单行横向缓滚
+// 宽度上限 = 可用宽度 ÷ 11（单行最多约 11 个当前字号宽汉字），与高度上限取较小值；
+// 分屏/拖拽改变宽度时随可用宽度即时重算，超宽句仍沿用单行横向缓滚
 class ImmersiveLyricSizingTest {
 
     @Test
@@ -153,37 +153,64 @@ class ImmersiveLyricSizingTest {
     }
 
     @Test
-    fun `width floor keeps phone portrait and car sizes at height derived font`() {
+    fun `width cap keeps single line at about eleven chars on phone and car layouts`() {
         val blockHeight = 195.dp
         val heightSp = immersiveLyricMainFontSp(blockHeight)
-        // 手机竖屏可用宽约 348dp：宽度下限低于高度字号，维持高度上限
-        assertEquals(heightSp, immersiveLyricFixedFontSp(blockHeight, 348.dp), 0.001f)
-        // 车机横屏 16:9：宽度下限仍低于高度字号，维持高度上限
+        // 手机竖屏可用宽约 348dp：宽度上限低于高度上限，字号按 348 ÷ 11 收紧，单行放得下约 11 字
+        val phoneWidth = 348.dp
+        val phoneSp = immersiveLyricFixedFontSp(blockHeight, phoneWidth)
+        val phoneCap = immersiveLyricWidthCapSp(phoneWidth)
+        assertTrue(phoneCap < heightSp)
+        assertEquals(phoneCap, phoneSp, 0.001f)
+        assertEquals(ImmersiveLyricMaxCharsPerLine, phoneWidth.value / phoneSp, 0.0001f)
+        // 车机横屏 16:9：同样受宽度上限约束，单行不超过约 11 字
         val carBlockHeight = 218.9.dp
         val carWidth = 876.dp
-        assertEquals(
-            immersiveLyricMainFontSp(carBlockHeight),
-            immersiveLyricFixedFontSp(carBlockHeight, carWidth),
-            0.001f
-        )
+        val carSp = immersiveLyricFixedFontSp(carBlockHeight, carWidth)
+        assertEquals(immersiveLyricWidthCapSp(carWidth), carSp, 0.001f)
+        assertEquals(ImmersiveLyricMaxCharsPerLine, carWidth.value / carSp, 0.0001f)
     }
 
     @Test
-    fun `wide layout never shrinks font below available width over eleven`() {
+    fun `split screen width change recomputes font from available width immediately`() {
+        val blockHeight = 100.dp
+        val heightSp = immersiveLyricMainFontSp(blockHeight)
+        // 全屏可用宽 660dp：宽度上限高于高度上限，字号由歌词块高度封顶
+        val fullWidth = 660.dp
+        val fullSp = immersiveLyricFixedFontSp(blockHeight, fullWidth)
+        assertEquals(heightSp, fullSp, 0.001f)
+        // 同一台设备切到分屏后可用宽收窄到 315dp：不沿用高度字号，立即按 315 ÷ 11 重算变小
+        val splitWidth = 315.dp
+        val splitSp = immersiveLyricFixedFontSp(blockHeight, splitWidth)
+        assertTrue(splitSp < fullSp)
+        assertEquals(immersiveLyricWidthCapSp(splitWidth), splitSp, 0.001f)
+        assertEquals(ImmersiveLyricMaxCharsPerLine, splitWidth.value / splitSp, 0.0001f)
+        // 拖拽分隔条继续收窄：字号连续跟随可用宽度变化
+        val narrowerSp = immersiveLyricFixedFontSp(blockHeight, 264.dp)
+        assertTrue(narrowerSp < splitSp)
+        assertEquals(24f, narrowerSp, 0.001f)
+    }
+
+    @Test
+    fun `wide layout is capped by block height and narrow layout stops at min font`() {
         val blockHeight = 195.dp
         val heightSp = immersiveLyricMainFontSp(blockHeight)
-        // 超宽可用宽：宽度下限高于高度上限，字号抬到 可用宽度 ÷ 11，单行最多约 11 字
-        val wideWidth = 1200.dp
-        val wideFloor = immersiveLyricWidthFloorSp(wideWidth)
+        // 超宽可用宽：字号不再随宽度无限放大，仍由歌词块高度上限封顶
+        val wideWidth = 2000.dp
         val wideSp = immersiveLyricFixedFontSp(blockHeight, wideWidth)
-        assertTrue(wideFloor > heightSp)
-        assertEquals(wideFloor, wideSp, 0.001f)
-        assertEquals(ImmersiveLyricWidthFloorChars, wideWidth.value / wideSp, 0.0001f)
-        // 仍是固定字号，与歌词文本无关
-        assertEquals(wideSp, immersiveLyricFixedFontSp(blockHeight, wideWidth), 0.0001f)
-        // 系统字号缩放时按同一物理宽度换算下限
-        val scaled = immersiveLyricFixedFontSp(blockHeight, wideWidth, fontScale = 1.5f)
-        assertEquals(wideFloor / 1.5f, scaled, 0.01f)
+        assertTrue(immersiveLyricWidthCapSp(wideWidth) > heightSp)
+        assertEquals(heightSp, wideSp, 0.001f)
+        // 圆角小窗极窄：触到最小字号后不再继续缩小
+        assertEquals(
+            ImmersiveLyricMinFontSp,
+            immersiveLyricFixedFontSp(blockHeight, 110.dp),
+            0.001f
+        )
+        // 系统字号缩放时按同一物理宽度换算宽度上限
+        val normal = immersiveLyricFixedFontSp(blockHeight, 660.dp)
+        val scaled = immersiveLyricFixedFontSp(blockHeight, 660.dp, fontScale = 2f)
+        assertTrue(immersiveLyricWidthCapSp(660.dp) < heightSp)
+        assertEquals(normal / 2f, scaled, 0.01f)
     }
 
     @Test
@@ -197,16 +224,17 @@ class ImmersiveLyricSizingTest {
         val genericFont = immersiveLyricMainFontSp(genericBlock)
         val portraitFont = immersiveLyricMainFontSp(portraitBlock)
         assertEquals(genericFont * 0.75f, portraitFont, 0.01f)
-        // 宽度下限与最小字号仍生效
+        // 宽度上限与最小字号仍生效
         assertEquals(
-            maxOf(portraitFont, immersiveLyricWidthFloorSp(348.dp), ImmersiveLyricMinFontSp),
+            minOf(portraitFont, immersiveLyricWidthCapSp(348.dp))
+                .coerceAtLeast(ImmersiveLyricMinFontSp),
             immersiveLyricFixedFontSp(portraitBlock, 348.dp),
             0.001f
         )
     }
 
     @Test
-    fun `long line shrink never goes below width floor`() {
+    fun `long line shrink never goes below min font`() {
         val fixed = 54f
         val floor = 42f
         // 缩 3 个字号后仍高于下限：使用缩小后字号
@@ -245,5 +273,49 @@ class ImmersiveLyricSizingTest {
         )
         assertEquals(base * 2f, doubled, 0.001f)
         assertEquals(60f, base, 0.001f)
+    }
+
+    @Test
+    fun `word marquee keeps highlighted char inside view and never exceeds line tail`() {
+        val visibleWidth = 300f
+        val overflow = 220f
+        val textWidth = visibleWidth + overflow
+        val margin = LyricMarqueeKeepInViewMargin.value
+        // 唱到的字还在可视区内：不滚动
+        assertEquals(0f, lyricWordMarqueeOffsetPx(0f, overflow, visibleWidth, margin), 0.001f)
+        assertEquals(0f, lyricWordMarqueeOffsetPx(visibleWidth - margin, overflow, visibleWidth, margin), 0.001f)
+        // 唱到的字逼近右缘：平移把它保持在可视区内（距右缘一个边距）
+        val sung = visibleWidth - margin + 60f
+        assertEquals(60f, lyricWordMarqueeOffsetPx(sung, overflow, visibleWidth, margin), 0.001f)
+        // 行尾：平移封顶在溢出量，整句全部露出后停住
+        assertEquals(overflow, lyricWordMarqueeOffsetPx(textWidth, overflow, visibleWidth, margin), 0.001f)
+        assertEquals(overflow, lyricWordMarqueeOffsetPx(textWidth + 500f, overflow, visibleWidth, margin), 0.001f)
+        // 未超宽行不滚
+        assertEquals(0f, lyricWordMarqueeOffsetPx(800f, 0f, visibleWidth, margin), 0.001f)
+    }
+
+    @Test
+    fun `word marquee moves monotonically with sung progress and tracks it without fixed speed`() {
+        val visibleWidth = 300f
+        val overflow = 400f
+        val margin = LyricMarqueeKeepInViewMargin.value
+        // 逐字进度单调推进 → 位移单调不减，永不回滚
+        var previous = 0f
+        for (step in 0..40) {
+            val sung = step * 18f
+            val offset = lyricWordMarqueeOffsetPx(sung, overflow, visibleWidth, margin)
+            assertTrue(offset >= previous - 1e-4f)
+            previous = offset
+        }
+        // 与匀速时间轴脱钩：同样“时间过了 1 秒”，唱得快滚得快、唱得慢滚得慢
+        // （位移只由唱到的字位置决定，本测试用不同 sung 值表达同一时刻的两种演唱速度）
+        val fastSung = 400f
+        val slowSung = 340f
+        val fast = lyricWordMarqueeOffsetPx(fastSung, overflow, visibleWidth, margin)
+        val slow = lyricWordMarqueeOffsetPx(slowSung, overflow, visibleWidth, margin)
+        assertTrue(fast > slow)
+        // 正在高亮的字（sung 前沿）减去位移后始终留在可视区内
+        assertTrue(fastSung - fast <= visibleWidth - margin + 1e-3f)
+        assertTrue(slowSung - slow <= visibleWidth - margin + 1e-3f)
     }
 }

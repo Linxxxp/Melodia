@@ -579,6 +579,7 @@ internal val ZhCnSettingsDetailStrings: SettingsDetailStrings = object : Setting
         override val updateLater = "稍后"
         override val updateNoApkAsset = "该版本未提供 APK 安装包，请前往 GitHub 发布页下载"
         override val updateDownloadNow = "立即更新"
+        override val updateMirrorDownload = "镜像下载"
         override val updateDownloading = "正在下载…"
         override val updateDownloadFailed = "下载失败，请稍后重试"
         override val updateDownloadComplete = "下载完成，正在调起系统安装器"

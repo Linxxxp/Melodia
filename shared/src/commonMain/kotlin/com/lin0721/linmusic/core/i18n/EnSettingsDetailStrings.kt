@@ -579,6 +579,7 @@ internal val EnSettingsDetailStrings: SettingsDetailStrings = object : SettingsD
         override val updateLater = "Later"
         override val updateNoApkAsset = "This release has no APK asset. Please download from GitHub Releases"
         override val updateDownloadNow = "Update Now"
+        override val updateMirrorDownload = "Mirror Download"
         override val updateDownloading = "Downloading…"
         override val updateDownloadFailed = "Download failed. Please try again later"
         override val updateDownloadComplete = "Download complete. Opening installer…"

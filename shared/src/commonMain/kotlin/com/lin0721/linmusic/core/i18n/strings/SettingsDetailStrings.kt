@@ -526,6 +526,7 @@ interface SettingsAccountAboutStrings {
     val updateLater: String
     val updateNoApkAsset: String
     val updateDownloadNow: String
+    val updateMirrorDownload: String
     val updateDownloading: String
     val updateDownloadFailed: String
     val updateDownloadComplete: String

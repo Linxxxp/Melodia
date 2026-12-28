@@ -34,7 +34,8 @@ class UpdateRepository(private val api: GithubReleaseApi) {
                         releasePageUrl = dto.htmlUrl.ifBlank { "$RELEASES_URL/tag/${dto.tagName}" },
                         apkUrl = apkAsset?.browserDownloadUrl?.takeIf { it.isNotBlank() },
                         apkName = apkAsset?.name?.takeIf { it.isNotBlank() },
-                        apkSize = apkAsset?.size ?: 0L
+                        apkSize = apkAsset?.size ?: 0L,
+                        mirrorUrl = goFileMirrorUrl(dto.body.orEmpty())
                     )
                 }
                 .maxByOrNull { it.versionCode }
@@ -106,5 +107,13 @@ class UpdateRepository(private val api: GithubReleaseApi) {
         const val GITHUB_REPO = "Melodia"
         const val REPOSITORY_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
         const val RELEASES_URL = "$REPOSITORY_URL/releases"
+
+        // 发布说明里的 GoFile 镜像直链（https://gofile.io/d/<id>），
+        // GitHub 下载失败或受限时可走镜像下载
+        private val GO_FILE_MIRROR_REGEX =
+            Regex("https?://(?:www\\.)?gofile\\.io/d/[A-Za-z0-9]+", RegexOption.IGNORE_CASE)
+
+        fun goFileMirrorUrl(changelog: String): String? =
+            GO_FILE_MIRROR_REGEX.find(changelog)?.value
     }
 }

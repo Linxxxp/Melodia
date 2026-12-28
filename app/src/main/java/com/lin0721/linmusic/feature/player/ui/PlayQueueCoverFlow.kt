@@ -121,6 +121,13 @@ private val CoverFlowLabelReserve = 37.dp
 private val CoverFlowVerticalShift = 26.dp
 // 信息条相对封面单独再往上收一点，与封面分开调
 private val CoverFlowLabelUpShift = 3.dp
+// 信息条垂直避让的等步长：居中卡不抬，距离每 +1 多抬一个步长（距离 1 与距离 2 各差同一步）。
+// 可见信息只有约 5 张（距离 0..2），距离 2 封顶不再继续抬
+internal val CoverFlowLabelLiftStep = 24.dp
+
+// 信息条按槽位距离等步长抬高的阶梯：0 → 1 步 → 2 步封顶；左右对称共用同一高度
+internal fun coverFlowLabelLift(distance: Float): Dp =
+    CoverFlowLabelLiftStep * minOf(distance, 2f).coerceAtLeast(0f)
 
 // 拖动一页所需的位移同样以封面边长为单位；松手按速度决定是否再翻一项。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -174,6 +181,8 @@ private val QueueReplaceSpreadEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 // 封面圆角唯一来源：唱片架中心卡、沉浸封面、普通播放页封面统一用这一个值
 internal val CoverFlowCorner = 14.dp
+// 卡片圆角形状复用同一实例：跨半格/按下等父级重组时不为每张卡重复创建
+private val CoverFlowCardShape = RoundedCornerShape(CoverFlowCorner)
 // 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块
 private val CoverFlowReflectionFade = coverFlowReflectionBrush(1f)
 
@@ -458,7 +467,6 @@ internal fun PlayQueueCoverFlow(
             val edgeFadeEnd = edgeFadeStart + 80f + coverSize.value * 0.5f
             // 拖动/落位过程中 page 每帧都在变，所以整条链路上不在（组合期）读它：
             // 只有「整页跨到下一格」「越过半格」时用 derivedStateOf 触发一次重组，逐卡的几何全部放到绘制期算
-            val baseSlot by remember { derivedStateOf { floor(page).toInt() } }
             val centerSlot by remember { derivedStateOf { page.roundToInt() } }
             // 叠放层级按与连续中心位置的距离决定：越近越后画（在上）；排序只在跨过半格时变化，
             // 用半格刻度做 derivedStateOf，拖动过程中不会逐帧重组
@@ -493,14 +501,22 @@ internal fun PlayQueueCoverFlow(
                     occurrence
                 }
             }
-            val pageProvider = { page }
-            val labelAlphaProvider: (Float) -> Float = { distance ->
-                val centered = if (distance < 0.5f) 1f else 0f
-                // 相邻卡的歌名会在重叠区压到中心卡下面：按重叠程度淡出，中心卡信息始终最清晰
-                val overlapFade = ((distance - 0.42f) / 0.58f).coerceIn(0f, 1f)
-                val browsingAlpha = labelAlpha.value * overlapFade *
-                    (COVER_FLOW_LABEL_MAX_DISTANCE - distance).coerceIn(0f, 1f)
-                maxOf(centered, browsingAlpha)
+            // 稳定 lambda 身份：跨半格 / 按下反馈等父级重组时，逐卡参数保持一致才能整排跳过重组
+            val pageProvider: () -> Float = remember { { page } }
+            val labelAlphaProvider: (Float) -> Float = remember {
+                { distance ->
+                    val centered = if (distance < 0.5f) 1f else 0f
+                    // 相邻卡的歌名会在重叠区压到中心卡下面：按重叠程度淡出，中心卡信息始终最清晰
+                    val overlapFade = ((distance - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                    val browsingAlpha = labelAlpha.value * overlapFade *
+                        (COVER_FLOW_LABEL_MAX_DISTANCE - distance).coerceIn(0f, 1f)
+                    maxOf(centered, browsingAlpha)
+                }
+            }
+            // 卡片落点 modifier 也保持稳定身份：centeredLeft/cardTop 只随容器尺寸变化，
+            // 拖动、按下、跨半格引发的父级重组不再为每张卡新建 Modifier
+            val cardOffsetModifier = remember(centeredLeft, cardTop) {
+                Modifier.offset(x = centeredLeft, y = cardTop)
             }
 
             // 启动四段替换动效：回中 → 旧唱片收拢 → 切换新列表 → 新唱片散开。
@@ -910,14 +926,14 @@ internal fun PlayQueueCoverFlow(
                             labelAlpha = labelAlphaProvider,
                             centerCardAlphaProvider = centerCardAlphaProvider,
                             centerRevealAlphaProvider = centerRevealAlphaProvider,
-                            centerSlot = centerSlot,
+                            isCenterCard = slot == centerSlot,
                             centerTargetPx = centerTargetPx,
                             highResDistance = highResDistance,
                             centerReflectionVisible = centerReflectionVisible,
                             liked = isLiked && itemIndex == displayedIndex,
                             convergeProvider = replaceConvergeProvider,
                             onInfoBarInteraction = onInfoBarInteraction,
-                            modifier = Modifier.offset(x = centeredLeft, y = cardTop)
+                            modifier = cardOffsetModifier
                         )
                     }
                 }
@@ -1054,7 +1070,8 @@ private fun CoverFlowCard(
     labelAlpha: (Float) -> Float,
     centerCardAlphaProvider: (() -> Float)?,
     centerRevealAlphaProvider: (() -> Float)?,
-    centerSlot: Int,
+    // 仅传入本卡是否居中：跨整格时只有新旧两张卡的参数变化，其余可见卡片保持跳过重组
+    isCenterCard: Boolean,
     centerTargetPx: Int,
     highResDistance: Float,
     centerReflectionVisible: Boolean,
@@ -1065,7 +1082,6 @@ private fun CoverFlowCard(
     modifier: Modifier = Modifier
 ) {
     val rawCoverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
-    val isCenterCard = slot == centerSlot
     // 接近中心的卡提前切到高清档，并保持到离开可见窗口外一格才降回 240，
     // 避免滑到中心时才换 URL/缓存键造成可见重载
     val nearCenter by remember(slot, highResDistance) {
@@ -1075,7 +1091,7 @@ private fun CoverFlowCard(
     val coverUrl = remember(rawCoverUrl, coverTargetPx) {
         coverUrlForSize(rawCoverUrl, coverTargetPx)
     }
-    val shape = RoundedCornerShape(CoverFlowCorner)
+    val shape = CoverFlowCardShape
     // 旋转/缩放的支点由统一变换层固定在「封面 + 倒影」中心（不含下方信息条）
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) MelodiaPress.Card.scale else 1f,
@@ -1083,7 +1099,9 @@ private fun CoverFlowCard(
         label = "cover_flow_press_scale"
     )
     // 位移/旋转/缩放/透明度全部在绘制期按 page 现算：拖动时这里不重组，只重画图层
-    val distanceProvider = { abs(slot - pageProvider()) }
+    val distanceProvider: () -> Float = remember(slot, pageProvider) {
+        { abs(slot - pageProvider()) }
+    }
     // 形态切换过渡期间，居中封面与浮动封面在同一帧交接：封面立即让位，避免旧封面残留闪帧
     val centerSuppress: () -> Float = {
         if (slot == pageProvider().roundToInt()) centerCardAlphaProvider?.invoke() ?: 1f else 1f
@@ -1209,9 +1227,9 @@ private fun CoverFlowCard(
                     val transform = coverFlowConvergeTransform(delta, coverSize.value, converge)
                     val normalOffsetDp = coverFlowOffsetDp(delta, coverSize.value)
                     translationX = transform.offsetDp * this@graphicsLayer.density
-                    // 越靠后的卡片信息抬高一点，与中心卡底部信息错开；两侧用 |slot-page| 同一比例，
-                    // 左右对称保持同一高度，不偏向任一侧
-                    translationY = -24.dp.toPx() * minOf(distance, 1f)
+                    // 信息条按槽位距离等步长抬成阶梯：距离 1 比居中卡高一个步长、距离 2 再高一个，
+                    // 两侧对称保持同一高度，不偏向任一侧
+                    translationY = -coverFlowLabelLift(distance).toPx()
                     val playbackScale = playbackScaleState.value
                     scaleX = transform.scale * playbackScale
                     scaleY = transform.scale * playbackScale

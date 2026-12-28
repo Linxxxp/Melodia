@@ -78,8 +78,9 @@ class ApkUpdateManager(
     val state: StateFlow<ApkUpdateState> = _state.asStateFlow()
     private var downloadJob: Job? = null
 
-    fun startDownload(info: UpdateInfo) {
-        val url = info.apkUrl
+    fun startDownload(info: UpdateInfo, urlOverride: String? = null) {
+        // urlOverride 用于镜像直链（如发布说明附带的 GoFile 链接）；镜像与 GitHub 下载共用同一套状态机
+        val url = urlOverride?.takeIf { it.isNotBlank() } ?: info.apkUrl
         if (!info.hasApkAsset || url.isNullOrBlank()) {
             _state.value = ApkUpdateState.Failed(info.versionName, ApkUpdateError.MissingAsset)
             return

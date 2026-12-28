@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.core.player.QueueItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +65,32 @@ class QueueReplaceAnimationTest {
         assertTrue(QUEUE_REPLACE_SPREAD_MS in 220..320)
         assertTrue(QUEUE_REPLACE_MAX_STAGGER in 0.03f..0.10f)
         assertTrue(QUEUE_REPLACE_RECENTER_STIFFNESS > 140f)
+    }
+
+    @Test
+    fun `card info lifts in equal steps per slot distance and caps at distance two`() {
+        // 居中卡不抬
+        assertEquals(0f, coverFlowLabelLift(0f).value, 0.001f)
+        // 距离 1 抬一个步长
+        assertEquals(CoverFlowLabelLiftStep.value, coverFlowLabelLift(1f).value, 0.001f)
+        // 距离 2 再抬同样的一个步长：1、5 比 2、4 高出的差值与 2、4 比居中卡的差值相同
+        assertEquals(
+            CoverFlowLabelLiftStep.value * 2f,
+            coverFlowLabelLift(2f).value,
+            0.001f
+        )
+        assertEquals(
+            coverFlowLabelLift(1f).value - coverFlowLabelLift(0f).value,
+            coverFlowLabelLift(2f).value - coverFlowLabelLift(1f).value,
+            0.001f
+        )
+        // 可见信息只有约 5 张：距离超过 2 封顶，不再继续抬
+        assertEquals(coverFlowLabelLift(2f).value, coverFlowLabelLift(3f).value, 0.001f)
+        assertEquals(coverFlowLabelLift(2f).value, coverFlowLabelLift(8f).value, 0.001f)
+        // 半格拖动中按比例连续插值
+        assertEquals(CoverFlowLabelLiftStep.value / 2f, coverFlowLabelLift(0.5f).value, 0.001f)
+        // 负值防御：不产生向下位移
+        assertEquals(0f, coverFlowLabelLift(-0.4f).value, 0.001f)
     }
 
     @Test

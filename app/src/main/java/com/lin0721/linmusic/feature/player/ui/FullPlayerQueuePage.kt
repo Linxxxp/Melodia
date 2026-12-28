@@ -76,7 +76,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -91,11 +90,11 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.BuildConfig
 import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.player.CoverSizeLarge
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.QueueReplaceEvent
 import com.lin0721.linmusic.core.player.coverUrlForSize
-import com.lin0721.linmusic.core.player.quantizedCoverTargetPx
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
@@ -495,10 +494,6 @@ internal fun FullPlayerQueuePage(
                     ) {
                         val maxW = maxWidth
                         val maxH = maxHeight
-                        // 窗口实际像素尺寸：车机分屏、窗口拉伸等宽高变化都会更新（即使 DPI 不变），
-                        // 作为全屏沉浸可用宽度、字号与横滚状态的重算信号
-                        val windowSize = LocalWindowInfo.current.containerSize
-                        val windowSizeKey = windowSize.width to windowSize.height
                         // 六形态分层：侧边停靠层（面板存在且非全屏）与全屏层各自维护状态，
                         // 但侧边↔全屏过渡使用宿主同一条全屏进度，避免容器宽度与内容各自跑一套弹簧导致抖动/跳变
                         val hasDockToggle = onToggleSidebarFullscreen != null
@@ -625,7 +620,6 @@ internal fun FullPlayerQueuePage(
                                 horizontalPadding * 2
                         )
                         val coverSize = geometry.coverSize
-                        val coverSizePx = with(density) { coverSize.toPx() }
                         val coverTargetLeft = geometry.coverTargetLeft
                         val coverTargetTop = geometry.coverTargetTop
                         val lyricsBoxTop = geometry.lyricsBoxTop
@@ -636,9 +630,10 @@ internal fun FullPlayerQueuePage(
                         val coverShape = RoundedCornerShape(CoverFlowCorner)
                         val coverOutlineColor = MelodiaColors.Outline
                         // 平移/层间过渡期间沿用稳定端点的测量宽度，避免每帧按中间宽度重算字号造成抖动；
-                        // 到位后再落成目标排版；窗口尺寸变化时立即按新宽度重建，保证分屏/拉伸后字号与横滚同步重算
+                        // 到位后再落成目标排版；可用宽度变化（分屏/拖拽分隔条/窗口拉伸）时随实际约束重置，
+                        // 直接由歌词区实际宽度驱动，不依赖窗口级尺寸信号
                         val dockSettled = dockT <= 0.001f || dockT >= 0.999f
-                        val stableImmersiveWidthState = remember(windowSizeKey) {
+                        val stableImmersiveWidthState = remember(maxW) {
                             mutableStateOf(lyricsColumnWidth)
                         }
                         if (dockSettled) stableImmersiveWidthState.value = lyricsColumnWidth
@@ -661,7 +656,7 @@ internal fun FullPlayerQueuePage(
                             )?.text?.ifBlank { "♪" }
                         val fontScale = lyricsStyle?.fontScale ?: 1f
                         // 侧边停靠沉浸回归旧版布局：歌词在封面下方、占用剩余高度，字号按旧版文本宽度自适应；
-                        // 全屏沉浸保持按封面高度 2/3 推出的固定字号（不低于可用宽度 ÷ 11），并能与侧边态连续插值过渡。
+                        // 全屏沉浸保持固定字号（高度上限与可用宽度 ÷ 11 取较小值），并能与侧边态连续插值过渡。
                         // 仅在 dockT < 0.999（侧边或过渡中）计算侧边字号；全屏稳定态直接取 full 字号，避免每句白算两次拟合
                         val sideFontActive = dockT < 0.999f
                         val sideMainFontSp: Float? = remember(
@@ -728,13 +723,13 @@ internal fun FullPlayerQueuePage(
                         val fullContentWidth = (fullLyricsWidthRel - horizontalPadding * 2)
                             .coerceAtLeast(1.dp)
                         // 全屏沉浸固定字号：高度上限来自封面高（竖屏全屏为 1/2，横屏/车机为 2/3），
-                        // 且不得低于可用宽度 ÷ 11；只在封面尺寸/可用宽度/分辨率/横竖屏变化时重算
+                        // 宽度上限保证单行约 11 个字（可用宽度 ÷ 11），两者取较小值并不低于最小字号；
+                        // 直接按歌词区实际可用宽度重算，分屏/拖拽分隔条连续改宽时立即生效
                         val fullFixedMainFontSp = remember(
                             fullCoverSize,
                             fullContentWidth,
                             density,
-                            isPortrait,
-                            windowSizeKey
+                            isPortrait
                         ) {
                             immersiveLyricFixedFontSp(
                                 blockHeight = if (isPortrait) {
@@ -746,34 +741,21 @@ internal fun FullPlayerQueuePage(
                                 fontScale = density.fontScale
                             )
                         }
-                        val fullFixedMinFontSp = remember(
-                            fullContentWidth,
-                            density,
-                            isPortrait,
-                            windowSizeKey
-                        ) {
-                            maxOf(
-                                ImmersiveLyricMinFontSp,
-                                immersiveLyricWidthFloorSp(fullContentWidth, density.fontScale)
-                            )
-                        }
 
-                        val fullContentWidthPx = remember(fullContentWidth, density, windowSizeKey) {
+                        val fullContentWidthPx = remember(fullContentWidth, density) {
                             with(density) { fullContentWidth.toPx() }
                         }
-                        // 全屏超长句：固定字号单行放不下先缩 3 个字号再试（不低于宽度下限），仍放不下保持单行横向缓滚
+                        // 全屏超长句：固定字号单行放不下先缩 3 个字号再试（不低于最小字号），仍放不下保持单行横向缓滚
                         val fullMainLayout = remember(
                             currentFullText,
                             fullFixedMainFontSp,
-                            fullFixedMinFontSp,
                             fullContentWidthPx,
                             lyricsFont,
-                            lyricMeasurer,
-                            windowSizeKey
+                            lyricMeasurer
                         ) {
                             chooseFullImmersiveLyricLayout(
                                 fixedFontSp = fullFixedMainFontSp,
-                                minFontSp = fullFixedMinFontSp,
+                                minFontSp = ImmersiveLyricMinFontSp,
                                 singleLineFitsAt = { fontSizeSp ->
                                     val layout = lyricMeasurer.measure(
                                         text = currentFullText.ifBlank { "♪" },
@@ -841,7 +823,6 @@ internal fun FullPlayerQueuePage(
                             isPlaying = isPlaying,
                             horizontalPadding = horizontalPadding,
                             panelWidth = lyricMeasureContentWidth,
-                            layoutKey = windowSizeKey,
                             morphProgress = morphRead,
                             presenceProvider = { presence.value },
                             shelfFontSp = MiniLyricFontSize.value,
@@ -950,7 +931,11 @@ internal fun FullPlayerQueuePage(
                         val reflectionProgressProvider: () -> Float = {
                             sharedCoverReflectionProgress(presence.value, morphRead())
                         }
-                        val sharedCoverTargetPx = quantizedCoverTargetPx(coverSizePx)
+                        // 封面解码档位固定用大档（与播放页/预取/取色同一 640 缓存键）：
+                        // 侧边↔全屏过渡中 coverSize 逐帧插值，若按中间尺寸量化档位会跨越 240/480/640
+                        // 反复换 URL 重载，AntiFlickerCoverImage 的 isLoaded 按 (url,bucket) 记忆会回退成
+                        // 占位图，表现为过渡中封面抽搐/闪占位。固定档位后整个过渡零换档零闪帧。
+                        val sharedCoverTargetPx = CoverSizeLarge
                         val sharedCoverUrl = remember(coverUrl, sharedCoverTargetPx) {
                             coverUrlForSize(coverUrl, sharedCoverTargetPx)
                         }
@@ -1165,7 +1150,10 @@ internal fun FullPlayerQueuePage(
                 ) {
                     Box(modifier = Modifier.graphicsLayer { alpha = presence.value.coerceIn(0f, 1f) }) {
                         QueuePageTopBar(
-                            lyricsMode = lyricsMode,
+                            // 与共享歌词节点同一条形态进度：切进沉浸淡入、切回唱片架淡出
+                            infoAlpha = {
+                                if (motion.enabled) morph.value else if (lyricsMode) 1f else 0f
+                            },
                             title = title,
                             artist = artist,
                             hasSidebarToggle = onToggleSidebarFullscreen != null
@@ -1196,7 +1184,6 @@ private fun QueueLyricsStageMorph(
     isPlaying: Boolean,
     horizontalPadding: Dp,
     panelWidth: Dp,
-    layoutKey: Any?,
     morphProgress: () -> Float,
     presenceProvider: () -> Float,
     shelfFontSp: Float,
@@ -1242,7 +1229,6 @@ private fun QueueLyricsStageMorph(
             .graphicsLayer { alpha = presenceProvider().coerceIn(0f, 1f) },
         horizontalPadding = horizontalPadding,
         panelWidth = panelWidth,
-        layoutKey = layoutKey,
         stableBoxHeight = immersiveHeight,
         nextLineAlphaMorphProvider = morphProgress,
         // 唱片架迷你歌词整句单次绘制；沉浸态随同一进度恢复逐字着色
@@ -1397,9 +1383,10 @@ private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
 
 // 顶栏标题：左侧两个按钮由播放容器统一渲染（与侧边/全屏播放页同一个实例、同一落点），
 // 这里只负责纯歌词态的歌名/歌手，并留出与按钮组等宽的起始占位。
+// 歌曲信息随形态进度淡入淡出：切进沉浸淡入、切回唱片架淡出，不再瞬间出现/消失。
 @Composable
 private fun QueuePageTopBar(
-    lyricsMode: Boolean,
+    infoAlpha: () -> Float,
     title: String,
     artist: String,
     hasSidebarToggle: Boolean
@@ -1418,24 +1405,26 @@ private fun QueuePageTopBar(
             .padding(bottom = MelodiaSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (lyricsMode) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = artist,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .graphicsLayer { alpha = infoAlpha().coerceIn(0f, 1f) }
+        ) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = artist,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
