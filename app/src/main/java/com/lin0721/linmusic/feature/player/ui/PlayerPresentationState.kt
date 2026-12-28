@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.ui.unit.Dp
 
 // 队列页的两种内容形态：唱片架 / 沉浸歌词；与播放页一起构成单层宿主的三种状态
 enum class PlayerQueueMode {
@@ -131,6 +132,14 @@ internal fun panelContainerWidthProgress(
     isPanelFullscreen && fullscreenEdgeToEdgeLyrics -> 1f
     else -> panelFullscreenProgress.coerceIn(0f, 1f)
 }
+
+// 传给播放面板的「最终铺开宽度」：内容层在面板停靠时让出面板宽度 + 间隙，
+// 进入/退出全屏的瞬间 contentWidth 会阶跃（铺满 ↔ 塌回停靠让位宽）。
+// 取实时内容层宽与全屏期间记录宽的较大者：去程与全屏稳定态实时宽生效（随分屏等约束刷新），
+// 返回侧边的过渡全程沿用全屏稳定宽——若直接用塌回后的宽度，
+// 全屏端点会在回程第一帧塌缩，封面先跳到错位处再闪回侧边正确位置
+internal fun panelFullscreenSpreadWidth(contentWidth: Dp, frozenFullWidth: Dp): Dp =
+    maxOf(contentWidth, frozenFullWidth)
 
 internal val PlayerLayerStateSaver = listSaver<PlayerLayerState, Any>(
     save = { listOf(it.queuePageOpen, it.queueMode.name, it.legacyLyricsFullScreen) },

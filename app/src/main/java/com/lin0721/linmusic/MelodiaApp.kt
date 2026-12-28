@@ -164,6 +164,7 @@ import com.lin0721.linmusic.feature.player.ui.OutputDeviceSheet
 import com.lin0721.linmusic.feature.player.ui.PlayerLayerState
 import com.lin0721.linmusic.feature.player.ui.PlayerLayerStateSaver
 import com.lin0721.linmusic.feature.player.ui.panelContainerWidthProgress
+import com.lin0721.linmusic.feature.player.ui.panelFullscreenSpreadWidth
 import com.lin0721.linmusic.feature.player.ui.panelUsesFullscreenEdgeToEdge
 import com.lin0721.linmusic.feature.player.ui.withContentLevelOf
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
@@ -685,6 +686,19 @@ fun MelodiaApp() {
     // 重建后按上次的 dp 值起步（dp 与密度无关，换密度后依然成立），避免首帧以 0 宽排版导致播放页闪一下
     var contentLayerWidthDpValue by rememberSaveable { mutableFloatStateOf(0f) }
     val contentLayerWidth = contentLayerWidthDpValue.dp
+    // 全屏铺开的稳定宽度：面板停靠时内容层让出面板宽度 + 间隙，进入全屏瞬间让位消失、
+    // contentLayerWidth 立即铺满；返回侧边瞬间让位恢复、contentLayerWidth 又立即塌回停靠宽。
+    // 若把塌回后的宽度当「最终铺开宽度」传给面板，全屏端点会在回程第一帧塌缩，
+    // 封面表现为先跳到错位处、再闪回侧边正确位置（与去程端点冻结前的反折同源）。
+    // 因此全屏期间记录铺开宽，之后统一取两者较大值：去程/全屏实时宽生效（随分屏等约束刷新），
+    // 回程过渡全程与侧边稳定态沿用全屏稳定宽，保证侧边↔全屏始终使用同一对冻结端点
+    var fullSpreadWidthDpValue by rememberSaveable { mutableFloatStateOf(0f) }
+    SideEffect {
+        if (isPanelFullscreen && contentLayerWidthDpValue > 0f) {
+            fullSpreadWidthDpValue = contentLayerWidthDpValue
+        }
+    }
+    val fullscreenWidthForPanel = panelFullscreenSpreadWidth(contentLayerWidth, fullSpreadWidthDpValue.dp)
     // 原始系统栏高度，双卡片模式下两张卡片据此避让；此处在任何 consumeWindowInsets 之外，读到的是完整值
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1412,8 +1426,9 @@ fun MelodiaApp() {
                             }
                         },
                         fullscreenProgress = { panelFullscreen.value },
-                        // 与上面铺开宽度的计算一致：全屏时铺满内容区
-                        fullscreenWidth = contentLayerWidth,
+                        // 与上面铺开宽度的计算一致：全屏时铺满内容区；返回侧边时沿用全屏稳定宽，
+                        // 回程全程与去程共用同一对端点，不随内容层让位间隙恢复而塌缩
+                        fullscreenWidth = fullscreenWidthForPanel,
                         isPlayerVisible = isPanelVisible && !showRecognition && !showSidebarWebLogin,
                         edgeToEdgeCards = panelEdgeToEdge,
                         presentation = panelPresentation,

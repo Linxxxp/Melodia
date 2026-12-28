@@ -541,10 +541,32 @@ internal fun FullPlayerQueuePage(
                             .coerceAtLeast(72.dp)
                         val topBarButtonsBottom = FullPlayerTopBarTopInset + FullPlayerTopBarButtonSize
                         val dockCoverTop = topBarButtonsBottom + MelodiaSpacing.md
+                        // 停靠稳定端点快照：容器宽度在侧边↔全屏过渡中连续变大，横屏若用过渡中的 layoutW
+                        // 计算「侧边居中」端点，端点会被拖向全屏中心，封面表现为先右移向中间、再折回左侧。
+                        // 停靠态（dockT≈0）时容器宽就是停靠宽，把宽与封面尺寸冻结为快照；过渡全程
+                        // 侧边端与全屏端使用同一套端点几何，只由 dockT 一条插值驱动
+                        var dockedRestWidth by remember { mutableStateOf<Dp?>(null) }
+                        var dockedRestCoverSize by remember { mutableStateOf<Dp?>(null) }
+                        // 全屏稳定端点快照：全屏稳定（dockT≈1）时冻结封面尺寸与竖直位置，
+                        // 回程（全屏→侧边）第一帧容器宽高若跳变，全屏端点仍保持全屏稳定值，
+                        // 去程与回程共用同一对冻结端点，封面从全屏位置连续移动到侧边位置。
+                        // 按横竖屏区分：旋转后旧快照作废，回退到实时值重算，避免把另一方向的几何带过来
+                        var fullRestCoverSize by remember(isPortrait) { mutableStateOf<Dp?>(null) }
+                        var fullRestCoverTop by remember(isPortrait) { mutableStateOf<Dp?>(null) }
+                        SideEffect {
+                            if (dockT <= 0.001f) {
+                                dockedRestWidth = maxW
+                                dockedRestCoverSize = dockCoverSize
+                            }
+                        }
+                        val dockedLayoutWidth = dockedRestWidth ?: maxW
+                        val dockedCoverSizeStable = dockedRestCoverSize ?: dockCoverSize
                         // 侧边沉浸稳定态：封面与下方歌词整体再下移一点（竖屏全屏仍以原停靠基准计算，不受影响）
                         val sideImmersiveCoverTop = dockCoverTop + SideDockedImmersiveCoverShift
                         val dockLyricsTop = dockCoverTop + dockCoverSize + MelodiaSpacing.md
-                        val sideImmersiveLyricsTop = sideImmersiveCoverTop + dockCoverSize + MelodiaSpacing.md
+                        // 侧边端歌词几何用冻结的停靠封面尺寸：过渡中 dockCoverSize 随容器宽变大，
+                        // 直接使用会让侧边端点跟着漂、回程收尾时歌词位置不一致
+                        val sideImmersiveLyricsTop = sideImmersiveCoverTop + dockedCoverSizeStable + MelodiaSpacing.md
                         val sideImmersiveLyricsHeight =
                             (maxH - sideImmersiveLyricsTop - QueueBottomBarReserve).coerceAtLeast(80.dp)
                         val dockLyricsWidth = (layoutW - sidePadding * 2).coerceAtLeast(1.dp)
@@ -565,20 +587,6 @@ internal fun FullPlayerQueuePage(
                             ).coerceAtLeast(80.dp)
                         val dockLyricsWidthStable = (sideLayoutW - sideHorizontalPadding * 2)
                             .coerceAtLeast(1.dp)
-                        // 停靠稳定端点快照：容器宽度在侧边↔全屏过渡中连续变大，横屏若用过渡中的 layoutW
-                        // 计算「侧边居中」端点，端点会被拖向全屏中心，封面表现为先右移向中间、再折回左侧。
-                        // 停靠态（dockT≈0）时容器宽就是停靠宽，把宽与封面尺寸冻结为快照；过渡全程
-                        // 侧边端与全屏端使用同一套端点几何，只由 dockT 一条插值驱动
-                        var dockedRestWidth by remember { mutableStateOf<Dp?>(null) }
-                        var dockedRestCoverSize by remember { mutableStateOf<Dp?>(null) }
-                        SideEffect {
-                            if (dockT <= 0.001f) {
-                                dockedRestWidth = maxW
-                                dockedRestCoverSize = dockCoverSize
-                            }
-                        }
-                        val dockedLayoutWidth = dockedRestWidth ?: maxW
-                        val dockedCoverSizeStable = dockedRestCoverSize ?: dockCoverSize
                         // 全屏端稳定宽度：宿主传入的最终铺开宽度（未指定时退化为当前布局宽）
                         val fullLayoutWidth = if (fullscreenLayoutWidth.isSpecified) {
                             fullscreenLayoutWidth
@@ -593,18 +601,42 @@ internal fun FullPlayerQueuePage(
                         } else {
                             queueShelfCoverSize(fullLayoutWidth, shelfFlowHeight)
                         }
+                        val fullCoverTop = queueFullscreenCoverTop(
+                            isPortrait = isPortrait,
+                            maxHeight = maxH,
+                            fullCoverSize = fullCoverSize,
+                            dockCoverTop = dockCoverTop
+                        )
+                        // 全屏稳定（dockT≈1）时冻结全屏端封面几何；之后过渡期与侧边稳定态都读快照，
+                        // 回程第一帧容器宽高跳变（宿主让位间隙/系统栏留白恢复）不再拖动全屏端点
+                        SideEffect {
+                            if (dockT >= 0.999f) {
+                                fullRestCoverSize = fullCoverSize
+                                fullRestCoverTop = fullCoverTop
+                            }
+                        }
+                        val fullCoverSizeEff = if (dockT >= 0.999f) {
+                            fullCoverSize
+                        } else {
+                            fullRestCoverSize ?: fullCoverSize
+                        }
+                        val fullCoverTopEff = if (dockT >= 0.999f) {
+                            fullCoverTop
+                        } else {
+                            fullRestCoverTop ?: fullCoverTop
+                        }
                         val fullCoverLeftRel = queueFullscreenCoverLeftRel(
                             isPortrait = isPortrait,
                             panelAtStart = panelAtStart,
                             layoutWidth = layoutW,
                             fullLayoutWidth = fullLayoutWidth,
-                            fullCoverSize = fullCoverSize,
+                            fullCoverSize = fullCoverSizeEff,
                             coverLeftInset = coverLeftInsetStable
                         )
                         val fullLyricsStartRel = if (isPortrait) {
                             sidePadding
                         } else if (panelAtStart) {
-                            coverLeftInset + fullCoverSize + coverGap
+                            coverLeftInset + fullCoverSizeEff + coverGap
                         } else {
                             sidePadding
                         }
@@ -613,25 +645,19 @@ internal fun FullPlayerQueuePage(
                         } else if (panelAtStart) {
                             (layoutW - fullLyricsStartRel - sidePadding).coerceAtLeast(1.dp)
                         } else {
-                            (layoutW - coverLeftInset - fullCoverSize - coverGap - sidePadding)
+                            (layoutW - coverLeftInset - fullCoverSizeEff - coverGap - sidePadding)
                                 .coerceAtLeast(1.dp)
                         }
                         val horizontalPadding = lerpDp(6.dp, 12.dp, wideProgress)
                         // 全屏沉浸歌词盒仍占满内容高（垂直居中于封面中心，即满屏中轴）；
                         // 竖屏全屏沿用停靠竖排但封面整体下移，歌词盒随封面一起下移；
                         // 字号推导：竖屏全屏用专属 1/2 比例，横屏/车机仍用通用 2/3
-                        val fullCoverTop = queueFullscreenCoverTop(
-                            isPortrait = isPortrait,
-                            maxHeight = maxH,
-                            fullCoverSize = fullCoverSize,
-                            dockCoverTop = dockCoverTop
-                        )
                         val fullLyricsTop = if (isPortrait) {
                             dockLyricsTop + PortraitFullscreenImmersiveCoverShift
                         } else {
                             alignedLyricsBoxTop(
-                                coverTargetTop = fullCoverTop,
-                                coverSize = fullCoverSize,
+                                coverTargetTop = fullCoverTopEff,
+                                coverSize = fullCoverSizeEff,
                                 lyricsBoxHeight = maxH
                             )
                         }
@@ -641,13 +667,10 @@ internal fun FullPlayerQueuePage(
                             maxH
                         }
                         // 统一元素位置插值：封面、歌词、控制栏全部读取同一份 dockT 与连续宽度度量，
-                        // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为旧版「封面在上、歌词在下」布局
-                        val geometryCoverSize = if (isPortrait) {
-                            lerpDp(dockCoverSize, fullCoverSize, dockT)
-                        } else {
-                            lerpDp(dockedCoverSizeStable, fullCoverSize, dockT)
-                        }
-                        val geometryCoverTop = lerpDp(sideImmersiveCoverTop, fullCoverTop, dockT)
+                        // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为旧版「封面在上、歌词在下」布局。
+                        // 封面尺寸两端都用冻结快照：去程与回程插值曲线完全一致，回程不会出现尺寸/位置突跳
+                        val geometryCoverSize = lerpDp(dockedCoverSizeStable, fullCoverSizeEff, dockT)
+                        val geometryCoverTop = lerpDp(sideImmersiveCoverTop, fullCoverTopEff, dockT)
                         val geometryLyricsHeight = lerpDp(sideImmersiveLyricsHeight, fullLyricsHeight, dockT)
                         val geometryLyricsTop = lerpDp(sideImmersiveLyricsTop, fullLyricsTop, dockT)
                         val geometry: QueueLayerGeometry = QueueLayerGeometry(

@@ -141,12 +141,22 @@ internal fun coverFlowLabelLift(distance: Float): Dp =
 private const val COVER_FLOW_DRAG_RATIO = 0.34f
 // 轻扫阈值同样下调（200 → 130 → 90 → 70 dp/s），小幅快扫也能翻页
 private const val COVER_FLOW_FLING_THRESHOLD_DP = 70f
-// 松手惯性滑行：速度按指数衰减滑行，衰减率约 4.2 槽位/秒（frictionMultiplier=1 的系统基准），
-// 滑到按衰减终点投影出的目标格位即停，再交给原落位弹簧收尾——衔接自然、单调无回弹。
-// 轻扫（约 3 槽位/s）多滑约 0.7 格、快扫（8 槽位/s）多滑约 1.8 格，慢拖仍走原吸附手感
+// 松手惯性滑行：以松手速度做单一连续指数衰减，摩擦系数按落点投影反解，
+// 衰减自然停止处恰好落在目标格位，速度曲线全程连续、不换参；
+// 只有亚格位尾差交给初速衔接的临界阻尼弹簧（观感即一次很小的自然吸附）。
+// 轻扫（约 3 槽位/s）多滑约 1 格、快扫（8 槽位/s）约 2 格、快甩（16 槽位/s）3–4 格，
+// 慢拖仍走原吸附手感
 internal const val COVER_FLOW_FLING_FRICTION_MULTIPLIER = 1.0f
 internal const val COVER_FLOW_FLING_ABS_VELOCITY_SLOTS = 0.4f
 internal const val COVER_FLOW_FLING_MAX_VELOCITY_SLOTS = 16f
+// 反解摩擦系数的上下界：solved = (|v0| − 阈值) / (距离 × 4.2)，
+// 快甩（8–16 槽位/s 滑 2–4 格）解出约 0.9，轻扫（约 3 槽位/s 滑 1 格）约 0.62，
+// 都落在界内按原手感滑行；只有慢速松手滑整格（解出 < 0.15 会拖 2 秒以上的尾巴）
+// 或贴格位微距（解出很大）时触界，触界后剩余距离由速度连续的弹簧收尾
+internal const val COVER_FLOW_FLING_MIN_FRICTION_MULTIPLIER = 0.35f
+internal const val COVER_FLOW_FLING_MAX_FRICTION_MULTIPLIER = 6f
+// 交给收尾弹簧的最大尾速（槽位/秒）：自然衰减结束时 |末速| < 0.4，此处只拦保护分支的异常尾速
+internal const val COVER_FLOW_FLING_TAIL_VELOCITY_SLOTS = 0.8f
 // exponentialDecay（frictionMultiplier=1）的基准速度衰减率：4.2 槽位/秒
 internal const val COVER_FLOW_DECAY_RATE_PER_SECOND = 4.2f
 // 落位/回中统一用的临界阻尼弹簧：先快后慢收敛、不回弹；
@@ -276,6 +286,28 @@ internal fun coverFlowFlingVelocitySlots(velocityPxPerSec: Float, coverPx: Float
 internal fun coverFlowFlingDecaySpec(): DecayAnimationSpec<Float> =
     exponentialDecay(
         frictionMultiplier = COVER_FLOW_FLING_FRICTION_MULTIPLIER,
+        absVelocityThreshold = COVER_FLOW_FLING_ABS_VELOCITY_SLOTS
+    )
+
+// 单一连续衰减：按「落点投影」反解摩擦系数。投影公式 距离 = (|v0| − 阈值) / (4.2 × 摩擦系数)
+// 的逆运算：给定落点距离，求出让指数衰减恰好在该距离处降到速度阈值（自然停止）的摩擦系数。
+// 用它驱动 animateDecay，衰减自然停止处就是目标格位，全程同一条指数曲线、速度连续，
+// 不再有「滑行段 + 吸附段」两套参数在接缝处跳变
+internal fun coverFlowFlingFrictionMultiplier(velocitySlots: Float, distanceSlots: Float): Float {
+    if (distanceSlots <= 0.001f) return COVER_FLOW_FLING_FRICTION_MULTIPLIER
+    val solved = (abs(velocitySlots) - COVER_FLOW_FLING_ABS_VELOCITY_SLOTS) /
+        (distanceSlots * COVER_FLOW_DECAY_RATE_PER_SECOND * COVER_FLOW_FLING_FRICTION_MULTIPLIER)
+    // 下界防「慢速松手滑一整格拖出冗长尾巴」，上界防微距离时衰减过快接近生硬对齐；
+    // 触界时衰减自然停在投影点、剩余亚格位距离交给速度连续的临界阻尼弹簧吸掉，接缝仍然无感
+    return solved.coerceIn(
+        COVER_FLOW_FLING_MIN_FRICTION_MULTIPLIER,
+        COVER_FLOW_FLING_MAX_FRICTION_MULTIPLIER
+    )
+}
+
+internal fun coverFlowFlingDecaySpecFor(frictionMultiplier: Float): DecayAnimationSpec<Float> =
+    exponentialDecay(
+        frictionMultiplier = frictionMultiplier,
         absVelocityThreshold = COVER_FLOW_FLING_ABS_VELOCITY_SLOTS
     )
 
@@ -522,9 +554,11 @@ internal fun PlayQueueCoverFlow(
                 preCollapseActive = false
             }
 
-            // 松手惯性滑行：按手势初速继续滑行并指数衰减，越过按衰减距离算出的目标格位即停，
-            // 再用原落位弹簧收尾到该格位（衔接自然、单调不回弹）；轻扫自然多滑一两格，
-            // 慢速松手（低于阈值）仍走原吸附手感；点击/长按/拖动排序等其余手势不受影响
+            // 松手惯性：单一连续衰减。摩擦系数按「落点投影」反解（与投影公式同参互逆），
+            // 以松手速度做指数衰减，衰减自然停止处恰好落在目标格位，全程同一条曲线、速度连续；
+            // 只剩不足一帧的亚格位尾差时交给临界阻尼弹簧，并把衰减末速作为弹簧初速带入——
+            // 接缝处速度不跳变，观感就是一次很小的自然吸附（≤0.1 格量级），不生硬对齐也不冲过头。
+            // 落点仍由 coverFlowFlingTarget 决定（随速度单调），慢速松手（低于阈值）仍走原吸附手感
             fun flingAndSettle(velocityPxPerSec: Float) {
                 settleJob?.cancel()
                 if (!motion.enabled) {
@@ -534,24 +568,37 @@ internal fun PlayQueueCoverFlow(
                 settleJob = scope.launch {
                     val v0 = coverFlowFlingVelocitySlots(velocityPxPerSec, coverPx)
                     val target = coverFlowFlingTarget(page, v0)
-                    if (abs(target - page) > 0.001f && (target - page) * v0 > 0f) {
-                        // 惯性滑行段：速度衰减到越过目标格位即停在格位上，不滑过目标再回弹
+                    var tailVelocitySlots = 0f
+                    if (abs(target - page) > 0.001f && abs(v0) > COVER_FLOW_FLING_ABS_VELOCITY_SLOTS) {
+                        val friction = coverFlowFlingFrictionMultiplier(v0, abs(target - page))
                         AnimationState(initialValue = page, initialVelocity = v0).animateDecay(
-                            coverFlowFlingDecaySpec()
+                            coverFlowFlingDecaySpecFor(friction)
                         ) {
                             val value = this.value
+                            // 指数衰减不会越过自身投影终点；此保护只防逐帧积分的取整误差，
+                            // 命中时把衰减末速原样交给弹簧，弹簧在格位上做出一次微小自然回弹后停住
                             if ((v0 > 0f && value >= target) || (v0 < 0f && value <= target)) {
                                 page = target
+                                tailVelocitySlots = this.velocity
                                 cancelAnimation()
                             } else {
                                 page = value
+                                tailVelocitySlots = this.velocity
                             }
                         }
+                    } else if (abs(v0) > 0f) {
+                        // 松手速度低于衰减阈值：不进衰减段，速度直接由弹簧衔接（慢速轻放不生硬停住）
+                        tailVelocitySlots = v0
                     }
-                    // 收尾段：只剩不足一格的残差（衰减阈值以内的尾段），用同一条临界阻尼弹簧吸干净；
-                    // 初速必须归零，带手势速度会冲过目标再被拉回来，正是多格回弹的来源
+                    // 收尾：只吸亚格位尾差，带入衰减末速保持速度连续；临界阻尼不冲过头。
+                    // 尾速限幅：自然结束时 |末速| < 阈值(0.4)，只有防取整误差的保护分支可能更大，
+                    // 限到 0.8 槽位/s 后临界阻尼弹簧的最大过冲 ≤ 0.03 格，符合「很小的自然吸附」
                     if (abs(target - page) > 0.001f) {
-                        animatePageTo(target, 0f)
+                        val tail = tailVelocitySlots.coerceIn(
+                            -COVER_FLOW_FLING_TAIL_VELOCITY_SLOTS,
+                            COVER_FLOW_FLING_TAIL_VELOCITY_SLOTS
+                        )
+                        animatePageTo(target, tail * coverPx * COVER_FLOW_DRAG_RATIO)
                     }
                     browsing = false
                 }

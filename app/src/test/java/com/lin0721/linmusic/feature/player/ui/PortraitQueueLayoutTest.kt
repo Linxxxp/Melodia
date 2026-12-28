@@ -181,4 +181,49 @@ class PortraitQueueLayoutTest {
         }
         assertEquals(endLeft.value, previous, 1e-4f)
     }
+
+    @Test
+    fun `return trip reuses the same frozen endpoint pair as the forward trip`() {
+        // 回程（全屏→侧边）容器宽已在过渡中塌回停靠宽（宿主 440dp），但全屏端点必须
+        // 仍取宿主最终铺开宽度冻结出的稳定值：去程与回程同一对端点，往返轨迹完全重合，
+        // 封面从全屏位置连续移动到侧边位置，中间不跳跃、不闪回
+        val dockedLeft = queueDockedCoverLeftRel(440.dp, 260.dp)
+        val fullCoverSize = 300.dp
+        val fullLeftForward = queueFullscreenCoverLeftRel(
+            isPortrait = false,
+            panelAtStart = false,
+            layoutWidth = 1200.dp,
+            fullLayoutWidth = 1200.dp,
+            fullCoverSize = fullCoverSize,
+            coverLeftInset = 60.dp
+        )
+        val fullLeftReturn = queueFullscreenCoverLeftRel(
+            isPortrait = false,
+            panelAtStart = false,
+            layoutWidth = 440.dp,
+            fullLayoutWidth = 1200.dp,
+            fullCoverSize = fullCoverSize,
+            coverLeftInset = 60.dp
+        )
+        assertEquals(fullLeftForward, fullLeftReturn)
+        // 端点也不随回程中变化的全屏封面尺寸漂移：尺寸冻结前后端点一致
+        val fullLeftShrinkingCover = queueFullscreenCoverLeftRel(
+            isPortrait = false,
+            panelAtStart = false,
+            layoutWidth = 440.dp,
+            fullLayoutWidth = 1200.dp,
+            fullCoverSize = 280.dp,
+            coverLeftInset = 60.dp
+        )
+        // 端点随冻结的封面尺寸精确联动（面板靠另一侧：left = 全屏宽 − 内缩 − 封面尺寸），
+        // 尺寸变化多少端点就补偿多少，不会出现额外漂移
+        assertEquals(fullLeftForward.value + 20.dp.value, fullLeftShrinkingCover.value, 1e-4f)
+        // 同一对端点插值：任一 dockT 下往返位置一致（回程进度与去程互补）
+        for (step in 0..10) {
+            val t = step / 10f
+            val forward = dockedLeft + (fullLeftForward - dockedLeft) * t
+            val backward = fullLeftReturn + (dockedLeft - fullLeftReturn) * (1f - t)
+            assertEquals(forward.value, backward.value, 1e-4f)
+        }
+    }
 }

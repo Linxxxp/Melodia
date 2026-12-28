@@ -217,6 +217,19 @@ class PlayerPresentationStateTest {
     }
 
     @Test
+    fun `fullscreen spread width freezes during return instead of collapsing to docked content width`() {
+        // 首次启动还没记录过全屏宽：退化为实时内容层宽
+        assertEquals(760.dp, panelFullscreenSpreadWidth(760.dp, 0.dp))
+        // 去程与全屏稳定态：内容层已铺满，实时宽生效（随分屏等约束刷新）
+        assertEquals(1200.dp, panelFullscreenSpreadWidth(1200.dp, 1200.dp))
+        assertEquals(1400.dp, panelFullscreenSpreadWidth(1400.dp, 1200.dp))
+        // 返回侧边瞬间内容层让位恢复、实时宽塌回停靠让位宽：
+        // 必须沿用全屏稳定宽，否则全屏端点在回程第一帧塌缩，封面先跳错位再闪回
+        assertEquals(1200.dp, panelFullscreenSpreadWidth(760.dp, 1200.dp))
+        assertEquals(1200.dp, panelFullscreenSpreadWidth(0.dp, 1200.dp))
+    }
+
+    @Test
     fun `floating control bar shares one margin for left right and bottom`() {
         assertEquals(0.dp, floatingControlBarOffset(maxOffset = 120.dp, controlsOnRight = false))
         assertEquals(120.dp, floatingControlBarOffset(maxOffset = 120.dp, controlsOnRight = true))

@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.QueueItem
@@ -9,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 // 唱片架队列整体替换的分阶段动效：替换判定、逐卡汇聚进度与几何连续过渡
 class QueueReplaceAnimationTest {
@@ -173,6 +175,48 @@ class QueueReplaceAnimationTest {
             previous = current
             v += 0.5f
         }
+    }
+
+    @Test
+    fun `single decay with solved friction naturally stops exactly on the target slot`() {
+        // 反解摩擦系数与落点投影同参互逆：以松手速度做单一指数衰减，
+        // 衰减自然停止处（速度降到阈值）恰好落在目标格位，全程不换参、速度连续
+        val cases = listOf(
+            0f to 3f,     // 轻扫约 1 格
+            0f to 8f,     // 快扫约 2 格
+            2f to 16f,    // 快甩约 4 格
+            5f to -6f,    // 反向回滑约 1 格
+            1.4f to 2.5f  // 半格起点向前轻扫
+        )
+        for ((page, v) in cases) {
+            val target = coverFlowFlingTarget(page, v)
+            val friction = coverFlowFlingFrictionMultiplier(v, abs(target - page))
+            // 轻扫/快扫/快甩都解在正常区间内，不触界（触界才有弹簧收尾段）
+            assertTrue(
+                "page=$page v=$v friction=$friction",
+                friction in COVER_FLOW_FLING_MIN_FRICTION_MULTIPLIER..COVER_FLOW_FLING_MAX_FRICTION_MULTIPLIER
+            )
+            // 用正向速度验证衰减投影（衰减终点与方向无关），再按手势方向镜像回原页位
+            val glide = coverFlowFlingDecaySpecFor(friction).calculateTargetValue(0f, abs(v))
+            assertEquals("page=$page v=$v", target, page + sign(v) * glide, 0.01f)
+        }
+    }
+
+    @Test
+    fun `friction clamp keeps the tail velocity matched instead of snapping`() {
+        // 慢速松手滑一整格解出过小的摩擦系数，触下界后衰减自然停在投影点、
+        // 剩余亚格位距离交给速度连续的临界阻尼弹簧，接缝速度不跳变
+        assertEquals(COVER_FLOW_FLING_MIN_FRICTION_MULTIPLIER, coverFlowFlingFrictionMultiplier(0.6f, 1f), 0f)
+        val stop = coverFlowFlingDecaySpecFor(COVER_FLOW_FLING_MIN_FRICTION_MULTIPLIER)
+            .calculateTargetValue(0f, 0.6f)
+        assertTrue("stop=$stop", stop in 0.01f..0.99f)
+        // 贴格位微距解出过大的摩擦系数，触上界防止衰减快到接近生硬对齐
+        assertEquals(COVER_FLOW_FLING_MAX_FRICTION_MULTIPLIER, coverFlowFlingFrictionMultiplier(2f, 0.01f), 0f)
+        // 零距离与无效输入退回基准摩擦系数
+        assertEquals(COVER_FLOW_FLING_FRICTION_MULTIPLIER, coverFlowFlingFrictionMultiplier(3f, 0f), 0f)
+        // 尾速限幅高于自然衰减末速阈值（衔接无感），且足够小（临界阻尼过冲远小于 0.1 格）
+        assertTrue(COVER_FLOW_FLING_TAIL_VELOCITY_SLOTS > COVER_FLOW_FLING_ABS_VELOCITY_SLOTS)
+        assertTrue(COVER_FLOW_FLING_TAIL_VELOCITY_SLOTS < 1.5f)
     }
 
     @Test
