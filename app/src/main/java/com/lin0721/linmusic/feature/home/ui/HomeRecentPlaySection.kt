@@ -38,6 +38,7 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaOrientationClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.feature.home.domain.HomeSectionCard
 
 // 紧凑横条列表，不带标题；手机 2 列 4 行、平板竖屏 3 列 3 行、平板横屏 4 列 2 行
@@ -117,7 +118,8 @@ private fun RecentPlayRow(
         modifier = modifier
             .height(rowHeight)
             .pressable(MelodiaPress.Card) { onClick() }
-            .clip(RoundedCornerShape(4.dp))
+            // 行卡片与贴边封面统一走封面圆角常量，与首页其它封面一致
+            .clip(RoundedCornerShape(RadiusCompact))
             .background(rowBg),
         verticalAlignment = Alignment.CenterVertically
     ) {

@@ -364,7 +364,6 @@ internal fun PlayQueueCoverFlow(
     centerRevealAlphaProvider: (() -> Float)? = null,
     // 后方（非居中）卡片歌曲信息是否显示：与页面触摸计时同源，播放中静置 5 秒/滑动结束 5 秒后隐藏，暂停时常显
     cardInfoVisible: Boolean = false,
-    isLiked: Boolean = false,
     // 仅当共享封面交接完成、居中卡倒影可见时才组合居中卡镜像倒影
     centerReflectionVisible: Boolean = true,
     // 仅唱片架可见且处于稳定形态时启用队列整体替换分阶段动效；其他情况保持原即时刷新
@@ -1148,7 +1147,6 @@ internal fun PlayQueueCoverFlow(
                             centerTargetPx = centerTargetPx,
                             highResDistance = highResDistance,
                             centerReflectionVisible = centerReflectionVisible,
-                            liked = isLiked && itemIndex == displayedIndex,
                             convergeProvider = replaceConvergeProvider,
                             onInfoBarInteraction = onInfoBarInteraction,
                             modifier = cardOffsetModifier
@@ -1293,7 +1291,6 @@ private fun CoverFlowCard(
     centerTargetPx: Int,
     highResDistance: Float,
     centerReflectionVisible: Boolean,
-    liked: Boolean,
     // 队列整体替换过渡进度：0 正常位置，1 收拢到居中唱片背后（居中卡自身恒为 0）
     convergeProvider: () -> Float = { 0f },
     onInfoBarInteraction: () -> Unit = {},
@@ -1376,16 +1373,11 @@ private fun CoverFlowCard(
                     modifier = Modifier.fillMaxSize(),
                     targetPx = coverTargetPx
                 )
-                // 描边先画、丝带后画：丝带外沿贴到最外沿并盖住描边外沿
+                // 描边：贴封面最外沿
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .border(width = 1.dp, color = MelodiaColors.Outline.copy(alpha = 0.35f), shape = shape)
-                )
-                LikedCoverRibbon(
-                    liked = liked,
-                    coverUrl = rawCoverUrl,
-                    modifier = Modifier.matchParentSize()
                 )
             }
             // 倒影：所有卡片共用同一个镜像层，以封面底边为「地」上下对称贴着本体；

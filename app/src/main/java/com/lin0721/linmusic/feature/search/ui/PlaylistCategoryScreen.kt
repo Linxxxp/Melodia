@@ -44,6 +44,7 @@ import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaGridColumns
 import org.koin.androidx.compose.koinViewModel
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
@@ -259,7 +260,7 @@ private fun PlaylistCategoryCard(playlist: PlaylistDetail, onClick: () -> Unit) 
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(RadiusCompact))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             if (playlist.coverImgUrl.isNotBlank()) {

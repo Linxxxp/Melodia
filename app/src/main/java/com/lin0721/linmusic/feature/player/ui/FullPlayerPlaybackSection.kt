@@ -186,8 +186,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
                 dynamicCoverUrl = dynamicCoverUrl,
                 dynamicCoverCacheKey = dynamicCoverCacheKey,
                 isDynamicCoverPlaying = isDynamicCoverPlaying,
-                onDynamicCoverPlaybackFailed = onDynamicCoverPlaybackFailed,
-                isLiked = songState.isLiked
+                onDynamicCoverPlaybackFailed = onDynamicCoverPlaybackFailed
             )
         }
     }

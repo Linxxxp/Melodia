@@ -50,6 +50,7 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaOrientationClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.CoverColorMemory
 import com.lin0721.linmusic.core.ui.theme.extractBaseColorFromUrl
 import com.lin0721.linmusic.core.ui.theme.rememberCoverBase
@@ -250,7 +251,7 @@ internal fun DailySpotlightCard(
                 contentDescription = null,
                 modifier = Modifier
                     .size(SpotlightCoverSize)
-                    .clip(RoundedCornerShape(4.dp)),
+                    .clip(RoundedCornerShape(RadiusCompact)),
                 contentScale = ContentScale.Crop,
                 loading = { CoverPlaceholder() },
                 error = { CoverPlaceholder() }

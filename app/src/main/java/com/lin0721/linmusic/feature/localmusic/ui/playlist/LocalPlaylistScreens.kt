@@ -69,6 +69,7 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.feature.library.ui.LibrarySpecialCover
 import com.lin0721.linmusic.feature.library.ui.SpecialCoverKind
 import com.lin0721.linmusic.feature.localmusic.domain.LocalPlaylist
@@ -584,7 +585,7 @@ private fun EditPlaylistContent(
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
-                    LocalCover(sourceUri = track.uri, size = 44.dp, shape = RoundedCornerShape(6.dp))
+                    LocalCover(sourceUri = track.uri, size = 44.dp, shape = RoundedCornerShape(RadiusCompact))
                     Spacer(Modifier.width(MelodiaSpacing.sm))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(track.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

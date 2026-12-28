@@ -349,4 +349,149 @@ class PortraitQueueLayoutTest {
             )
         )
     }
+
+    @Test
+    fun `immersive side endpoint equals the shelf side endpoint for the same width inputs`() {
+        // 同一宽度输入（停靠容器宽 / 侧边栏宽 / 封面尺寸）下，沉浸侧边端与唱片架侧边端
+        // 最终位置逐 dp 相等：唱片架列 = queueLayoutWidth(...,0f) 由容器内居中（TopCenter）摆放、
+        // 封面在列内居中；沉浸用同一套 queueLayoutWidth/queueLayoutLeft 规则冻结端点
+        val cover = 260.dp
+        val cases = listOf(
+            388.dp to 380.dp, // 竖屏面板：容器 388 = 面板 380 + 间隙，列收口到 380
+            440.dp to 440.dp, // 横屏面板：列 == 容器宽
+            440.dp to 380.dp, // 横屏容器比面板宽：列 == 容器宽
+            300.dp to 380.dp  // 容器比面板窄：列收口到容器宽
+        )
+        for ((panel, sidebar) in cases) {
+            for (isPortrait in listOf(true, false)) {
+                val column = queueLayoutWidth(isPortrait, panel, sidebar, 0f)
+                // 唱片架参照实现：列在停靠容器内居中 + 封面在列内居中
+                val shelfLeft = queueLayoutLeft(isPortrait, panel, column) +
+                    queueDockedCoverLeftRel(column, cover)
+                // 沉浸路径（快照已冻结，静止态/过渡共用）：列位置与列内居中用同一套规则
+                val dockedPanel = resolveDockedLayoutWidth(panel, sidebar, panel)
+                val dockedColumn = resolveDockedLayoutWidth(column, sidebar, 0.dp)
+                val immersiveLeft = queueLayoutLeft(isPortrait, dockedPanel, dockedColumn) +
+                    queueDockedCoverLeftRel(dockedColumn, cover)
+                assertEquals(
+                    "panel=$panel sidebar=$sidebar portrait=$isPortrait",
+                    shelfLeft.value, immersiveLeft.value, 1e-4f
+                )
+            }
+        }
+        // 首帧（停靠快照尚未写入，走宿主停靠宽提示路径）：同一宽度输入下仍与唱片架规则相等——
+        // 提示宽（面板宽 380）与快照宽（停靠容器宽 388）是不同的输入，各自与同输入的唱片架输出一致
+        val sidebar = 380.dp
+        val column = queueLayoutWidth(true, 388.dp, sidebar, 0f)
+        val snapshotShelfLeft = queueLayoutLeft(true, 388.dp, column) + queueDockedCoverLeftRel(column, cover)
+        val snapshotImmersiveLeft = queueLayoutLeft(true, 388.dp, resolveDockedLayoutWidth(column, sidebar, 0.dp)) +
+            queueDockedCoverLeftRel(resolveDockedLayoutWidth(column, sidebar, 0.dp), cover)
+        assertEquals(snapshotShelfLeft.value, snapshotImmersiveLeft.value, 1e-4f)
+        val hintColumn = resolveDockedLayoutWidth(null, sidebar, queueLayoutWidth(true, 800.dp, sidebar, 0f))
+        val hintShelfLeft = queueLayoutLeft(true, sidebar, hintColumn) + queueDockedCoverLeftRel(hintColumn, cover)
+        val hintImmersiveLeft = queueLayoutLeft(true, resolveDockedLayoutWidth(null, sidebar, 800.dp), hintColumn) +
+            queueDockedCoverLeftRel(hintColumn, cover)
+        assertEquals(hintShelfLeft.value, hintImmersiveLeft.value, 1e-4f)
+    }
+
+    @Test
+    fun `portrait immersive transition left never snaps to screen center when container jumps ahead`() {
+        // 复现旧缺陷场景：进入全屏沉浸时 edge-to-edge 让宽在切换瞬间直接跳满（实时容器 388→800），
+        // 而 dockT 仍≈0。列位置与侧边端只由冻结端点 + dockT 决定、与实时容器宽无关，
+        // 封面不再先闪向屏幕居中 (800−260)/2=270 再折回
+        val sidebar = 380.dp
+        val dockedPanel = 388.dp
+        val fullSpread = 800.dp
+        val cover = 260.dp
+        val column = queueLayoutWidth(true, dockedPanel, sidebar, 0f) // 380
+        val dockedLeft = queueLayoutLeft(true, dockedPanel, column) // 4
+        val fullLeft = queueLayoutLeft(true, fullSpread, queueLayoutWidth(true, fullSpread, sidebar, 1f)) // 152
+        val dockedRect = queueDockedCoverRect(column, cover, 88.dp)
+        val fullRect = queueFullscreenCoverRect(true, true, fullSpread, cover, 104.dp, 68.dp)
+        for (t in listOf(0f, 0.02f, 0.05f, 0.1f)) {
+            val left = dockedLeft + (fullLeft - dockedLeft) * t +
+                (dockedRect.left + (fullRect.left - dockedRect.left) * t)
+            // 过渡刚起步时封面仍贴侧边端（≈64），绝不先跳到屏幕居中
+            assertTrue("t=$t left=$left", left.value < 120f)
+        }
+        // 对照（修复前的实时宽路径）：同一 dockT=0.05 的帧按实时容器宽 800 居中，
+        // 会把封面拖到 ≈271 ≈ 屏幕居中——这正是要消除的闪跳
+        val legacyLayoutW = queueLayoutWidth(true, fullSpread, sidebar, 0.05f)
+        val legacyLeft = queueLayoutLeft(true, fullSpread, legacyLayoutW) +
+            queueDockedCoverLeftRel(dockedPanel, cover)
+        assertTrue("legacy=$legacyLeft", legacyLeft.value > 200f)
+    }
+
+    @Test
+    fun `portrait immersive transition left moves monotonically inside the endpoint envelope`() {
+        // 过渡全程（dockT 0→1 采样）：列偏移与封面矩形都按同一 dockT 在冻结端点间线性插值，
+        // 叠加后仍单调趋向目标，不出现「先跳到居中再折回」的极值；往返轨迹重合
+        val sidebar = 380.dp
+        val dockedPanel = 388.dp
+        val fullSpread = 800.dp
+        val cover = 260.dp
+        val column = queueLayoutWidth(true, dockedPanel, sidebar, 0f)
+        val dockedLeft = queueLayoutLeft(true, dockedPanel, column)
+        val fullLeft = queueLayoutLeft(true, fullSpread, queueLayoutWidth(true, fullSpread, sidebar, 1f))
+        val dockedRect = queueDockedCoverRect(column, cover, 88.dp)
+        val fullRect = queueFullscreenCoverRect(true, true, fullSpread, cover, 104.dp, 68.dp)
+        val sideAbs = dockedLeft + dockedRect.left
+        val fullAbs = fullLeft + fullRect.left
+        var previous = sideAbs.value
+        for (step in 1..20) {
+            val t = step / 20f
+            val left = dockedLeft + (fullLeft - dockedLeft) * t +
+                queueCoverRectAt(dockedRect, fullRect, t).left
+            assertTrue("t=$t left=$left", left.value >= previous - 1e-4f)
+            assertTrue(left.value >= minOf(sideAbs.value, fullAbs.value) - 0.5f)
+            assertTrue(left.value <= maxOf(sideAbs.value, fullAbs.value) + 0.5f)
+            previous = left.value
+        }
+        assertEquals(fullAbs.value, previous, 1e-4f)
+        // 回程（dockT 1→0）：沿同一条冻结端点轨迹单调回到侧边端，无反向极值
+        var returnPrev = fullAbs.value
+        for (step in 1..20) {
+            val t = 1f - step / 20f
+            val left = dockedLeft + (fullLeft - dockedLeft) * t +
+                queueCoverRectAt(dockedRect, fullRect, t).left
+            assertTrue("t=$t left=$left", left.value <= returnPrev + 1e-4f)
+            returnPrev = left.value
+        }
+        assertEquals(sideAbs.value, returnPrev, 1e-4f)
+    }
+
+    @Test
+    fun `immersive rest geometry stays dp-identical to the 3_5_12 live formulas`() {
+        // 静止停靠态（maxW == 停靠容器宽）：冻结列位置/端点与 3.5.12 实时公式逐 dp 相等，
+        // 竖屏与横屏都不能被改歪
+        val maxHeight = 800.dp
+        val cases = listOf(
+            Triple(388.dp, 380.dp, true),
+            Triple(448.dp, 440.dp, false),
+            Triple(440.dp, 440.dp, false)
+        )
+        for ((panel, sidebar, isPortrait) in cases) {
+            val cover = queueDockedCoverSize(panel, maxHeight)
+            val layoutW = queueLayoutWidth(isPortrait, panel, sidebar, 0f)
+            // 3.5.12 实时公式：列内居中 + 列在容器内居中
+            val legacyLeft = queueLayoutLeft(isPortrait, panel, layoutW) +
+                queueDockedCoverLeftRel(layoutW, cover)
+            val dockedColumn = resolveDockedLayoutWidth(layoutW, sidebar, layoutW)
+            val frozenLeft = queueLayoutLeft(isPortrait, panel, dockedColumn) +
+                queueDockedCoverLeftRel(dockedColumn, cover)
+            assertEquals("panel=$panel portrait=$isPortrait", legacyLeft.value, frozenLeft.value, 1e-4f)
+        }
+        // 静止全屏态（全屏铺开宽 == 全屏容器宽）：冻结 fullLayoutLeft 与 3.5.12 实时 layoutLeft
+        // 逐 dp 相等（竖屏 0.62 列居中 / 横屏恒 0）
+        val fullSpread = 800.dp
+        val sidebar = 380.dp
+        val legacyFullLeft = (fullSpread - queuePortraitLayoutWidth(fullSpread, sidebar, 1f)) / 2
+        val frozenFullLeft = queueLayoutLeft(true, fullSpread, queueLayoutWidth(true, fullSpread, sidebar, 1f))
+        assertEquals(legacyFullLeft.value, frozenFullLeft.value, 1e-4f)
+        assertEquals(
+            0.dp.value,
+            queueLayoutLeft(false, fullSpread, queueLayoutWidth(false, fullSpread, sidebar, 1f)).value,
+            1e-4f
+        )
+    }
 }

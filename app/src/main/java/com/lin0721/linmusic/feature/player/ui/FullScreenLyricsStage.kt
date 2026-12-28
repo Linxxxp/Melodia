@@ -2296,7 +2296,10 @@ private fun emphasisTiming(
         durationMs *= 1.2
     }
     amount = min(1.2, amount)
-    blur = min(.8, blur)
+    // 可见下限：1–2s 的短词原曲线只有 0.018–0.15，光晕半径不足 1px、肉眼不可见；
+    // 钳到 ≥0.35 让短词也有一圈柔光（glowAlpha≈0.35、半径≈0.105em），
+    // 长音仍走原曲线（上限 0.8 不变），不会糊成一团
+    blur = min(.8, max(.35, blur))
 
     return EmphasisTimingModel(
         amount = amount.toFloat(),

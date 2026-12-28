@@ -79,6 +79,7 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
+import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.feature.home.data.PersonalizedPlaylist
 import com.lin0721.linmusic.feature.home.domain.ToplistInfo
 import com.lin0721.linmusic.feature.home.domain.pickHotlist
@@ -505,7 +506,7 @@ private fun HotChartCardVisual(
 
         ForYouCoverSlot(
             coverUrl = coverUrl,
-            shape = RoundedCornerShape(5.dp),
+            shape = RoundedCornerShape(RadiusCompact),
             shadowElevation = 6.dp,
             modifier = Modifier
                 .offset(x = scale * 22f, y = scale * 28f)

@@ -433,7 +433,7 @@ internal fun PlaylistTagCard(
     Box(
         modifier = modifier
             .pressable(MelodiaPress.Card, onClick = onClick)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(RadiusCompact))
             .background(if (tag.coverUrl.isBlank()) fallbackColor else MaterialTheme.colorScheme.surface)
     ) {
         if (tag.coverUrl.isNotBlank()) {

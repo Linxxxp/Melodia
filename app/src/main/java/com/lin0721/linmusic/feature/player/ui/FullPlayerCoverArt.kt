@@ -128,8 +128,7 @@ fun FullPlayerCoverArt(
     dynamicCoverUrl: String? = null,
     dynamicCoverCacheKey: String? = null,
     isDynamicCoverPlaying: Boolean = false,
-    onDynamicCoverPlaybackFailed: (String) -> Unit = {},
-    isLiked: Boolean = false
+    onDynamicCoverPlaybackFailed: (String) -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -294,11 +293,6 @@ fun FullPlayerCoverArt(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
-                                LikedCoverRibbon(
-                                    liked = isLiked,
-                                    coverUrl = coverUrl,
-                                    modifier = Modifier.fillMaxSize()
-                                )
                             }
                         )
                     }

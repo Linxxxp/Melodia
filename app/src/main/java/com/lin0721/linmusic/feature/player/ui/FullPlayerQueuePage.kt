@@ -212,7 +212,6 @@ internal fun FullPlayerQueuePage(
     onBarVisibleChange: (Boolean) -> Unit = {},
     // 从普通播放页切进唱片架/沉浸时递增，强制显示按钮并重置 5 秒静置计时
     visibilityResetKey: Int = 0,
-    isLiked: Boolean = false,
     onToggleLike: () -> Unit = {},
     // 心动模式是否可用（未登录/服务不可用为 false）：控制栏模式按钮从「顺序」进心动的那步不可用
     isHeartModeAvailable: Boolean = true
@@ -531,7 +530,6 @@ internal fun FullPlayerQueuePage(
                         val isPortrait = rememberMelodiaOrientationClass() != MelodiaOrientationClass.Landscape
                         val sidebarWidth = rememberMelodiaPlayerPanelWidth()
                         val layoutW = queueLayoutWidth(isPortrait, maxW, sidebarWidth, dockT)
-                        val layoutLeft = queueLayoutLeft(isPortrait, maxW, layoutW)
                         // 宽度相关度量全部连续插值，避免过渡经过 600dp 阈值时几何来源瞬间切换造成跳变
                         val wideProgress = ((layoutW - 560.dp) / 80.dp).coerceIn(0f, 1f)
                         val panelAtStart = LocalMelodiaPlayerPanelAtStart.current
@@ -553,6 +551,8 @@ internal fun FullPlayerQueuePage(
                         // 侧边端与全屏端使用同一套端点几何，只由 dockT 一条插值驱动
                         var dockedRestWidth by remember { mutableStateOf<Dp?>(null) }
                         var dockedRestCoverSize by remember { mutableStateOf<Dp?>(null) }
+                        // 停靠态的侧边布局列宽快照：侧边端点与列位置都用它，过渡中不读实时容器宽
+                        var dockedRestLayoutWidth by remember { mutableStateOf<Dp?>(null) }
                         // 全屏稳定端点矩形快照：全屏稳定（dockT≈1）时冻结，回程（全屏→侧边）期间沿用，
                         // 去程与回程共用同一对冻结端点，封面从全屏位置连续移动到侧边位置。
                         // 按横竖屏区分：旋转后旧快照作废，回退到实时值重算，避免把另一方向的几何带过来
@@ -561,12 +561,21 @@ internal fun FullPlayerQueuePage(
                             if (dockT <= 0.001f) {
                                 dockedRestWidth = maxW
                                 dockedRestCoverSize = dockCoverSize
+                                dockedRestLayoutWidth = layoutW
                             }
                         }
                         val dockedLayoutWidth = resolveDockedLayoutWidth(dockedRestWidth, dockedPanelWidthHint, maxW)
-                        // 快照缺失（首次以全屏态组合，从未见过 dockT≈0）时按停靠宽推导停靠封面尺寸，
+                        // 侧边端用的是「侧边布局列宽」（停靠时 min(容器宽, 面板宽)，与唱片架列同一来源
+                        // queueLayoutWidth(..., 0f)），不是面板容器原始宽：快照 → 停靠宽提示（面板宽，
+                        // 与停靠列宽一致）→ 停靠公式按实时宽兜底
+                        val dockedColumnWidth = resolveDockedLayoutWidth(
+                            dockedRestLayoutWidth,
+                            dockedPanelWidthHint,
+                            queueLayoutWidth(isPortrait, maxW, sidebarWidth, 0f)
+                        )
+                        // 快照缺失（首次以全屏态组合，从未见过 dockT≈0）时按停靠列宽推导停靠封面尺寸，
                         // 不退回用全屏实时宽算出的 dockCoverSize——窄面板上两者不相等
-                        val dockedCoverSizeStable = dockedRestCoverSize ?: queueDockedCoverSize(dockedLayoutWidth, maxH)
+                        val dockedCoverSizeStable = dockedRestCoverSize ?: queueDockedCoverSize(dockedColumnWidth, maxH)
                         // 侧边沉浸稳定态：封面与下方歌词整体再下移一点（竖屏全屏仍以原停靠基准计算，不受影响）
                         val sideImmersiveCoverTop = dockCoverTop + SideDockedImmersiveCoverShift
                         val dockLyricsTop = dockCoverTop + dockCoverSize + MelodiaSpacing.md
@@ -599,6 +608,20 @@ internal fun FullPlayerQueuePage(
                         } else {
                             layoutW
                         }
+                        // 列的水平位置两端都由冻结宽推出、过渡中按 dockT 插值，全程不读实时容器宽：
+                        // 全屏沉浸 edge-to-edge 让宽在切换瞬间直接跳满，而 dockT 仍接近 0，
+                        // 按实时容器宽居中会把整列（含封面）先拖向屏幕中心再折回（去/回程对称出现）。
+                        // 两端偏移与列宽都出自唱片架同一套 queueLayoutWidth/queueLayoutLeft 居中规则：
+                        // 停靠端 = 停靠容器宽内的停靠列位置，全屏端 = 全屏铺开宽内的全屏列位置；
+                        // 横屏列恒贴容器左侧（queueLayoutLeft 横屏恒 0），两端偏移均为 0，退化为原路径。
+                        // 静止态时冻结值与实时值逐 dp 相等（快照即静止实时值、全屏铺开宽即全屏容器宽）
+                        val dockedLayoutLeft = queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth)
+                        val fullLayoutLeft = queueLayoutLeft(
+                            isPortrait,
+                            fullLayoutWidth,
+                            queueLayoutWidth(isPortrait, fullLayoutWidth, sidebarWidth, 1f)
+                        )
+                        val layoutLeft = lerpDp(dockedLayoutLeft, fullLayoutLeft, dockT)
                         val fullWideProgress = ((fullLayoutWidth - 560.dp) / 80.dp).coerceIn(0f, 1f)
                         val coverLeftInsetStable = lerpDp(52.dp, 68.dp, fullWideProgress)
                         // 竖屏全屏沿用侧边竖排几何（封面在上、歌词在下），只随布局宽度放宽，不套用横屏左右分栏
@@ -672,13 +695,12 @@ internal fun FullPlayerQueuePage(
                         // 切换瞬间不重置中间值；侧边稳定时 dockT=0 自动退化为旧版「封面在上、歌词在下」布局。
                         // 封面矩形两端都用冻结快照、走同一条插值函数：去程与回程轨迹完全重合，
                         // 回程第 0 帧与全屏静止矩形重合，中间不出现向左/向右的额外位移或闪跳。
-                        // 侧边端分母统一用冻结停靠宽（快照 → 宿主停靠宽提示 dockedPanelWidthHint →
-                        // 实时宽兜底）：竖屏与横屏同一来源，静止态时 dockedLayoutWidth==layoutW、
-                        // dockedCoverSizeStable==dockCoverSize（快照冻结自同一实时值），与 3.5.12 逐 dp 一致；
-                        // 过渡中/首帧侧边端固定在侧边内容列宽内居中（与唱片架同一容器宽度来源），
-                        // 不再按实时容器宽先闪向屏幕中心。全屏端仍只用 fullscreenLayoutWidth，两侧互不串用
+                        // 侧边端封面在侧边布局列宽（dockedColumnWidth）内居中，与唱片架居中卡同一容器
+                        // 宽度来源与居中规则（横屏列宽==容器宽，退化为原停靠容器居中）；竖屏列位置由
+                        // 冻结的 dockedLayoutLeft/fullLayoutLeft 按 dockT 插值提供，不读实时容器宽。
+                        // 全屏端仍只用 fullscreenLayoutWidth，两侧互不串用
                         val dockedRect = QueueCoverRect(
-                            left = queueDockedCoverLeftRel(dockedLayoutWidth, dockedCoverSizeStable),
+                            left = queueDockedCoverLeftRel(dockedColumnWidth, dockedCoverSizeStable),
                             top = sideImmersiveCoverTop,
                             size = dockedCoverSizeStable
                         )
@@ -970,7 +992,6 @@ internal fun FullPlayerQueuePage(
                                     centerBounds = coverCenterBounds,
                                     // 过渡一开始居中卡片立即让位给浮动封面（同一帧互补，避免旧封面闪帧）
                                     centerCardAlphaProvider = centerCardAlphaProvider,
-                                    isLiked = isLiked,
                                     // 倒影/信息条随同一条形态进度淡出/淡入，不做额外动画通道
                                     centerRevealAlphaProvider = centerRevealAlphaProvider,
                                     centerReflectionVisible = centerReflectionVisible,
@@ -1074,7 +1095,7 @@ internal fun FullPlayerQueuePage(
                                         modifier = Modifier.fillMaxSize(),
                                         targetPx = sharedCoverTargetPx
                                     )
-                                    // 描边先画、丝带后画：丝带外沿贴到封面最外沿并盖住描边外沿
+                                    // 描边：贴封面最外沿
                                     Box(
                                         modifier = Modifier
                                             .matchParentSize()
@@ -1097,11 +1118,6 @@ internal fun FullPlayerQueuePage(
                                                     )
                                                 }
                                             }
-                                    )
-                                    LikedCoverRibbon(
-                                        liked = isLiked,
-                                        coverUrl = coverUrl,
-                                        modifier = Modifier.matchParentSize()
                                     )
                                 }
                                 // 倒影：以「地」为 pivot 的物理镜像；进度为 0（含沉浸歌词）不组合

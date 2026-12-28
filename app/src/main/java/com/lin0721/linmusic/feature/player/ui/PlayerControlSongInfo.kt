@@ -1,15 +1,20 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -21,6 +26,7 @@ import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.PersonalFmModeOrb
 import com.lin0721.linmusic.core.ui.interaction.copyOnLongClick
 import com.lin0721.linmusic.core.ui.interaction.pressable
+import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
@@ -68,7 +74,8 @@ fun PersonalFmModePill(
     }
 }
 
-// 封面下方的歌名歌手行，右侧带收藏按钮；私人FM 上下文时在歌名上方展示模式胶囊
+// 封面下方的歌名歌手行，右侧带收藏按钮；标题行前用小红点指示红心状态；
+// 私人FM 上下文时在歌名上方展示模式胶囊
 @Composable
 fun SongInfo(
     title: String,
@@ -100,12 +107,49 @@ fun SongInfo(
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
-            SongTitleText(title, onAlbumClick)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LikedDotIndicator(isLiked = isLiked)
+                Spacer(modifier = Modifier.width(8.dp))
+                SongTitleText(title, onAlbumClick, Modifier.weight(1f))
+            }
             Spacer(modifier = Modifier.height(4.dp))
             SongArtistText(artist, onArtistClick)
         }
         SongLikeButton(isLiked, onToggleLike, podcast, onToggleSubscribe, Modifier.offset(x = 10.dp))
     }
+}
+
+// 歌曲信息行前的红心指示小红点：未红心时与信息文字同色（主文字色），已红心为红心激活色；
+// 状态切换时先放大再缩回原尺寸（峰值 1.42x、共约 250ms），颜色同步渐变过渡，不做瞬变；
+// 指示本身不设独立点击热区，红心点击沿用右侧原有红心按钮热区，未缩小任何可点范围
+@Composable
+private fun LikedDotIndicator(isLiked: Boolean, modifier: Modifier = Modifier) {
+    val motion = LocalUiMotion.current
+    val dotColor by animateColorAsState(
+        targetValue = if (isLiked) MaterialTheme.colorScheme.primary else MelodiaColors.TextPrimary,
+        animationSpec = motion.tween(durationMillis = 250),
+        label = "liked_dot_color"
+    )
+    val dotScale = remember { Animatable(1f) }
+    var animatedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(isLiked) {
+        if (!animatedOnce) {
+            animatedOnce = true
+            return@LaunchedEffect
+        }
+        dotScale.animateTo(1.42f, motion.tween(durationMillis = 120, easing = FastOutSlowInEasing))
+        dotScale.animateTo(1f, motion.tween(durationMillis = 130, easing = FastOutSlowInEasing))
+    }
+    Box(
+        modifier = modifier
+            .size(8.dp)
+            .graphicsLayer {
+                scaleX = dotScale.value
+                scaleY = dotScale.value
+            }
+            .clip(CircleShape)
+            .background(dotColor)
+    )
 }
 
 // 单行时过长滚动显示，多行时按行数截断

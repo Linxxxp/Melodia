@@ -55,7 +55,9 @@ private const val MOSAIC_SIZE = 4
 // 满 4 首拼 2×2，不足时用第一首封面
 @Composable
 fun LocalPlaylistCover(tracks: List<LocalTrack>, size: Dp, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(if (size >= 80.dp) 8.dp else RadiusCompact)
+    // 歌单封面圆角统一走共享常量 RadiusCompact（皮肤 style.radius.cover 可覆盖），
+    // 不再按尺寸分支（旧逻辑：≥80dp 用 8dp、小图用 6dp）
+    val shape = RoundedCornerShape(RadiusCompact)
     when {
         tracks.isEmpty() -> Box(
             modifier = modifier.size(size).clip(shape).background(MelodiaColors.SurfaceLight),
@@ -87,8 +89,8 @@ fun NewPlaylistTile(size: Dp, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, MelodiaColors.Overlay.copy(alpha = 0.3f), RoundedCornerShape(8.dp)),
+            .clip(RoundedCornerShape(RadiusCompact))
+            .border(1.dp, MelodiaColors.Overlay.copy(alpha = 0.3f), RoundedCornerShape(RadiusCompact)),
         contentAlignment = Alignment.Center
     ) {
         Icon(

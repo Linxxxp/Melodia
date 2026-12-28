@@ -279,7 +279,7 @@ fun LocalAlbumCard(
             .width(width)
             .pressable(MelodiaPress.Card, onClick = onClick)
     ) {
-        LocalCover(sourceUri = coverSourceUri, size = width, shape = RoundedCornerShape(8.dp), fallbackIcon = MelodiaIcons.Album)
+        LocalCover(sourceUri = coverSourceUri, size = width, shape = RoundedCornerShape(RadiusCompact), fallbackIcon = MelodiaIcons.Album)
         Spacer(Modifier.height(6.dp))
         Text(
             text = title,
