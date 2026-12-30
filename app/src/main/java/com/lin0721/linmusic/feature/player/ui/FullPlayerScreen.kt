@@ -57,6 +57,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -180,6 +181,8 @@ fun FullPlayerScreen(
     // 播放内容列的最大宽度，超出部分只铺背景、内容列居中
     contentMaxWidth: Dp = Dp.Unspecified,
     onToggleSidebarFullscreen: (() -> Unit)? = null,
+    // 3.5.25 全屏层横滑收起的方向回调：宿主按方向写入停靠侧（既有侧边栏左/右设置）后再收起；null 时退回上面的回调
+    onFullscreenCollapseSwipeByDirection: ((SwipeDirectionIntent) -> Unit)? = null,
     isSidebarFullscreen: Boolean = false,
     // 侧栏→全屏的铺开进度（0 侧栏、1 全屏）与全屏时的卡片宽度。横屏全屏换成宽屏两栏排版，
     // 铺开过程中两套排版各按最终宽度排一次、交叉淡入淡出；竖屏全屏沿用竖排列表，按比例放宽并居中
@@ -250,6 +253,7 @@ fun FullPlayerScreen(
             // 停靠面板宽（contentMaxWidth 即停靠面板宽）：首次以全屏态组合时侧边端点用它解析停靠宽
             dockedPanelWidthHint = contentMaxWidth,
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+            onFullscreenCollapseSwipeByDirection = onFullscreenCollapseSwipeByDirection,
             isSidebarFullscreen = isSidebarFullscreen,
             sidebarFullscreenProgress = sidebarFullscreenProgress,
             fullscreenContentWidth = fullscreenContentWidth,
@@ -315,6 +319,8 @@ private fun FullPlayerScreenContent(
     // 播放内容列的最大宽度，超出部分只铺背景、内容列居中
     contentMaxWidth: Dp = Dp.Unspecified,
     onToggleSidebarFullscreen: (() -> Unit)? = null,
+    // 3.5.25 全屏层横滑收起的方向回调：宿主按方向写入停靠侧（既有侧边栏左/右设置）后再收起；null 时退回上面的回调
+    onFullscreenCollapseSwipeByDirection: ((SwipeDirectionIntent) -> Unit)? = null,
     isSidebarFullscreen: Boolean = false,
     // 侧栏→全屏的铺开进度（0 侧栏、1 全屏）与全屏时的卡片宽度。横屏全屏换成宽屏两栏排版，
     // 铺开过程中两套排版各按最终宽度排一次、交叉淡入淡出；竖屏全屏沿用竖排列表，按比例放宽并居中
@@ -923,6 +929,8 @@ private fun FullPlayerScreenContent(
     }
 
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
+    // 手势层 pointerInput(Unit) 不随重组重启：停靠侧经 rememberUpdatedState 读取最新值
+    val latestPanelAtStart = rememberUpdatedState(isPanelAtStart)
     val fullscreenProgress: () -> Float = { sidebarFullscreenProgress?.invoke()?.coerceIn(0f, 1f) ?: 0f }
     val canUseWideLayout = sidebarFullscreenProgress != null && isLandscape && fullscreenContentWidth.isSpecified
     // 插件宽屏布局自带左栏或左右分栏比例，没法折进宿主的单列结构，仍按铺开进度与竖排交叉淡化
@@ -1232,10 +1240,11 @@ private fun FullPlayerScreenContent(
                     Modifier
                 }
             )
-            // 侧边停靠层普通播放页：右滑展开全屏（唱片架/沉浸形态在队列层内各自注册同款手势）。
+            // 侧边停靠层普通播放页：滑向全屏展开（方向按停靠侧镜像：停靠左侧右滑、停靠右侧左滑，3.5.25）。
+            // 唱片架/沉浸形态在队列层内各自注册同款手势。
             // 冲突避让不走矩形枚举，交给子层认领结果：在 Main pass 观察，进度条拖动、封面滑动切歌、
             // 横向卡片列表等任何子手势已消费位移就立即整段放行；竖向滚动/点击/长按照常透传。
-            // 阈值与方向判定与全屏左滑收起共用同一套常量与纯函数
+            // 阈值与方向判定与全屏横滑收起共用同一套常量与纯函数
             .then(
                 if (sideDockedLayer && !queueFormVisible) {
                     Modifier.pointerInput(Unit) {
@@ -1248,13 +1257,14 @@ private fun FullPlayerScreenContent(
                                 down = down,
                                 pass = PointerEventPass.Main,
                                 respectDescendantConsumption = true,
-                                shouldClaim = { it == SwipeDirectionIntent.Right }
+                                shouldClaim = { it == fullscreenExpandClaimIntent(latestPanelAtStart.value) }
                             ) ?: return@awaitEachGesture
                             val releaseVelocityX = claimed.tracker.calculateVelocity().x
-                            if (isFullscreenExpandSwipe(
+                            if (isFullscreenExpandSwipeDirectional(
                                     totalDx = claimed.totalDx,
                                     releaseVelocityX = releaseVelocityX,
-                                    panelWidthPx = size.width.toFloat()
+                                    panelWidthPx = size.width.toFloat(),
+                                    panelAtStart = latestPanelAtStart.value
                                 )
                             ) {
                                 onToggleSidebarFullscreen?.invoke()
@@ -2045,6 +2055,7 @@ private fun FullPlayerScreenContent(
             controlsOnRight = controlsOnRight,
             onControlsSideChange = { controlsOnRight = it },
             onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+            onFullscreenCollapseSwipeByDirection = onFullscreenCollapseSwipeByDirection,
             isSidebarFullscreen = isSidebarFullscreen,
             // 层归属唯一来源是宿主的真实面板全屏状态；沉浸不再维护会写回面板的独立全屏标志
             isImmersiveFullscreen = isSidebarFullscreen,
@@ -2392,6 +2403,7 @@ private fun FullPlayerQueueFormHost(
     controlsOnRight: Boolean,
     onControlsSideChange: (Boolean) -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
+    onFullscreenCollapseSwipeByDirection: ((SwipeDirectionIntent) -> Unit)? = null,
     isSidebarFullscreen: Boolean,
     isImmersiveFullscreen: Boolean,
     onToggleImmersiveFullscreen: () -> Unit,
@@ -2439,6 +2451,7 @@ private fun FullPlayerQueueFormHost(
         onControlsSideChange = onControlsSideChange,
         onDismiss = onExitImmersive,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        onFullscreenCollapseSwipeByDirection = onFullscreenCollapseSwipeByDirection,
         isSidebarFullscreen = isSidebarFullscreen,
         isImmersiveFullscreen = isImmersiveFullscreen,
         layerFullscreenProgress = layerFullscreenProgress,
@@ -2544,6 +2557,7 @@ private fun FullPlayerQueueOverlay(
     onControlsSideChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onToggleSidebarFullscreen: (() -> Unit)?,
+    onFullscreenCollapseSwipeByDirection: ((SwipeDirectionIntent) -> Unit)? = null,
     isSidebarFullscreen: Boolean,
     isImmersiveFullscreen: Boolean,
     layerFullscreenProgress: (() -> Float)? = null,
@@ -2595,6 +2609,7 @@ private fun FullPlayerQueueOverlay(
         controlsOnRight = controlsOnRight,
         onControlsSideChange = onControlsSideChange,
         onToggleSidebarFullscreen = onToggleSidebarFullscreen,
+        onFullscreenCollapseSwipeByDirection = onFullscreenCollapseSwipeByDirection,
         isSidebarFullscreen = isSidebarFullscreen,
         isImmersiveFullscreen = isImmersiveFullscreen,
         layerFullscreenProgress = layerFullscreenProgress,

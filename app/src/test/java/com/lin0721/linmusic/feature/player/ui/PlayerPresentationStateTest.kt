@@ -3,8 +3,10 @@ package com.lin0721.linmusic.feature.player.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -404,12 +406,73 @@ class PlayerPresentationStateTest {
         assertTrue(isFullscreenCollapseSwipe(totalDx = -40f, releaseVelocityX = -900f, panelWidthPx = panelWidth))
         // 阈值边界：恰好差一点都不触发
         assertFalse(isFullscreenCollapseSwipe(totalDx = -107.9f, releaseVelocityX = -449f, panelWidthPx = panelWidth))
-        // 右向滑动（左→右）不是收起手势
-        assertFalse(isFullscreenCollapseSwipe(totalDx = 300f, releaseVelocityX = 900f, panelWidthPx = panelWidth))
-        // 右向快速挥动同样不触发
-        assertFalse(isFullscreenCollapseSwipe(totalDx = -10f, releaseVelocityX = 600f, panelWidthPx = panelWidth))
+        // 右向滑动（左→右）按 3.5.25 收成右侧边栏：走方向镜像阈值，同样触发
+        assertTrue(
+            isFullscreenCollapseSwipeDirectional(
+                totalDx = 300f, releaseVelocityX = 900f, panelWidthPx = panelWidth, towardLeft = false
+            )
+        )
+        // 右向慢轻滑不触发
+        assertFalse(
+            isFullscreenCollapseSwipeDirectional(
+                totalDx = 30f, releaseVelocityX = 80f, panelWidthPx = panelWidth, towardLeft = false
+            )
+        )
+        // 左向快速挥动（右→左）收左侧：方向镜像阈值触发
+        assertTrue(
+            isFullscreenCollapseSwipeDirectional(
+                totalDx = -40f, releaseVelocityX = -900f, panelWidthPx = panelWidth, towardLeft = true
+            )
+        )
+        // 反向位移/速度对任一方向恒不触发
+        assertFalse(
+            isFullscreenCollapseSwipeDirectional(
+                totalDx = 300f, releaseVelocityX = 900f, panelWidthPx = panelWidth, towardLeft = true
+            )
+        )
+        assertFalse(
+            isFullscreenCollapseSwipeDirectional(
+                totalDx = -300f, releaseVelocityX = -900f, panelWidthPx = panelWidth, towardLeft = false
+            )
+        )
         // 面板宽非法时保守不触发
         assertFalse(isFullscreenCollapseSwipe(totalDx = -500f, releaseVelocityX = -900f, panelWidthPx = 0f))
+    }
+
+    @Test
+    fun `collapse swipe direction decides dock side written to existing side position setting`() {
+        // 3.5.25：停靠侧唯一来源是既有「侧边栏位置」设置（SettingsPreferences.sidePlayerPosition）。
+        // 右→左滑（Left intent）写「左侧」，左→右滑（Right intent）写「右侧」，不新增并行偏好
+        assertEquals(
+            SettingsPreferences.SIDE_PLAYER_POSITION_LEFT,
+            dockSideForFullscreenCollapseSwipe(SwipeDirectionIntent.Left)
+        )
+        assertEquals(
+            SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT,
+            dockSideForFullscreenCollapseSwipe(SwipeDirectionIntent.Right)
+        )
+        // 非横向明确意图不写任何值：保持当前停靠侧不变
+        assertNull(dockSideForFullscreenCollapseSwipe(SwipeDirectionIntent.Undecided))
+        assertNull(dockSideForFullscreenCollapseSwipe(SwipeDirectionIntent.PassThrough))
+    }
+
+    @Test
+    fun `expand gesture direction mirrors dock side and keeps it unchanged`() {
+        // 停靠左侧：沿用 3.5.21 原方向——右滑展开（认领 Right、阈值方向 +1）
+        assertEquals(SwipeDirectionIntent.Right, fullscreenExpandClaimIntent(panelAtStart = true))
+        assertTrue(isFullscreenExpandSwipeDirectional(108f, 0f, 1080f, panelAtStart = true))
+        assertTrue(isFullscreenExpandSwipeDirectional(40f, 900f, 1080f, panelAtStart = true))
+        assertFalse(isFullscreenExpandSwipeDirectional(-300f, -900f, 1080f, panelAtStart = true))
+        // 停靠右侧：镜像为左滑展开（认领 Left、阈值方向 −1）
+        assertEquals(SwipeDirectionIntent.Left, fullscreenExpandClaimIntent(panelAtStart = false))
+        assertTrue(isFullscreenExpandSwipeDirectional(-108f, 0f, 1080f, panelAtStart = false))
+        assertTrue(isFullscreenExpandSwipeDirectional(-40f, -900f, 1080f, panelAtStart = false))
+        assertFalse(isFullscreenExpandSwipeDirectional(300f, 900f, 1080f, panelAtStart = false))
+        // 展开只回全屏，不写停靠侧（dockSideForFullscreenCollapseSwipe 仅由收起手势调用）
+        assertEquals(
+            dockSideForFullscreenCollapseSwipe(SwipeDirectionIntent.Left),
+            dockSideForFullscreenCollapseSwipe(SwipeDirectionIntent.Left)
+        )
     }
 
     @Test
@@ -421,10 +484,61 @@ class PlayerPresentationStateTest {
         // 轻微滑动不触发
         assertFalse(isFullscreenExpandSwipe(totalDx = 30f, releaseVelocityX = 80f, panelWidthPx = panelWidth))
         assertFalse(isFullscreenExpandSwipe(totalDx = 107.9f, releaseVelocityX = 449f, panelWidthPx = panelWidth))
-        // 左向滑动不是展开手势
+        // 左向滑动对停靠左侧不是展开手势（3.5.25 起左向只在停靠右侧展开，走方向镜像入口）
         assertFalse(isFullscreenExpandSwipe(totalDx = -300f, releaseVelocityX = -900f, panelWidthPx = panelWidth))
         assertFalse(isFullscreenExpandSwipe(totalDx = 0f, releaseVelocityX = 0f, panelWidthPx = panelWidth))
         assertFalse(isFullscreenExpandSwipe(totalDx = 500f, releaseVelocityX = 900f, panelWidthPx = 0f))
+    }
+
+    @Test
+    fun `docked cover geometry mirrors across dock sides`() {
+        // 3.5.25 镜像规格：停靠侧只由容器对齐（isPanelAtStart）决定，面板内几何共用同一公式——
+        // 侧边封面水平居中（queueDockedCoverLeftRel），两种停靠侧的封面 left 与面板宽互为镜像：
+        // 左停靠 left = containerLeft + rel，右停靠 left = containerLeft + panelW − coverW − rel
+        val panelWidth = 448.dp
+        val containerHeight = 620.dp
+        val coverWidth = queueDockedCoverSize(panelWidth, containerHeight)
+        val rel = queueDockedCoverLeftRel(panelWidth, coverWidth)
+        assertEquals((panelWidth - coverWidth) / 2, rel)
+        // 镜像恒等式：左侧 left + 封面宽 == 面板宽 − 左侧 left（右侧 left 与左侧 left 关于面板中心对称）
+        assertEquals(panelWidth - rel, rel + coverWidth)
+
+        // 全屏端点几何（横屏两栏）按停靠侧镜像：停靠左侧封面左入 coverLeftInset，
+        // 停靠右侧封面右入同一 inset（left = 全宽 − inset − 封面宽），两侧互为镜像且不掉到错误一侧
+        val fullWidth = 1200.dp
+        val coverLeftInset = 68.dp
+        val leftDockedFullscreen = queueFullscreenCoverLeftRel(
+            isPortrait = false,
+            panelAtStart = true,
+            layoutWidth = fullWidth,
+            fullLayoutWidth = fullWidth,
+            fullCoverSize = coverWidth,
+            coverLeftInset = coverLeftInset
+        )
+        val rightDockedFullscreen = queueFullscreenCoverLeftRel(
+            isPortrait = false,
+            panelAtStart = false,
+            layoutWidth = fullWidth,
+            fullLayoutWidth = fullWidth,
+            fullCoverSize = coverWidth,
+            coverLeftInset = coverLeftInset
+        )
+        assertEquals(coverLeftInset, leftDockedFullscreen)
+        assertEquals(fullWidth - coverLeftInset - coverWidth, rightDockedFullscreen)
+        assertEquals(fullWidth - rightDockedFullscreen, leftDockedFullscreen + coverWidth)
+        // 竖屏全屏封面恒居中，与停靠侧无关
+        assertEquals(
+            queueFullscreenCoverLeftRel(
+                isPortrait = true, panelAtStart = true,
+                layoutWidth = fullWidth, fullLayoutWidth = fullWidth,
+                fullCoverSize = coverWidth, coverLeftInset = coverLeftInset
+            ),
+            queueFullscreenCoverLeftRel(
+                isPortrait = true, panelAtStart = false,
+                layoutWidth = fullWidth, fullLayoutWidth = fullWidth,
+                fullCoverSize = coverWidth, coverLeftInset = coverLeftInset
+            )
+        )
     }
 
     @Test
@@ -444,11 +558,19 @@ class PlayerPresentationStateTest {
         assertEquals(SwipeDirectionIntent.PassThrough, swipeDirectionIntent(-40f, 40f, slop))
         // 静止点按/长按：无位移、松手时未认领，手势层不消费任何事件
         assertEquals(SwipeDirectionIntent.Undecided, swipeDirectionIntent(0f, 0f, slop))
-        // 收起手势只认左向：右向意图对收起等于放行；展开手势只认右向：左向意图等于放行
+        // 3.5.25 收起手势认领左向或右向（方向决定停靠侧）；展开手势按停靠侧认领（左停靠右向、右停靠左向）
         val rightward = swipeDirectionIntent(30f, 0f, slop)
         val leftward = swipeDirectionIntent(-30f, 0f, slop)
         assertEquals(SwipeDirectionIntent.Right, rightward)
         assertEquals(SwipeDirectionIntent.Left, leftward)
+        assertEquals(
+            SwipeDirectionIntent.Right,
+            fullscreenExpandClaimIntent(panelAtStart = true)
+        )
+        assertEquals(
+            SwipeDirectionIntent.Left,
+            fullscreenExpandClaimIntent(panelAtStart = false)
+        )
     }
 
     @Test

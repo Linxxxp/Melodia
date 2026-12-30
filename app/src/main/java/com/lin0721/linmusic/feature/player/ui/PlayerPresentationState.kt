@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import kotlin.math.abs
 
 // 队列页的两种内容形态：唱片架 / 沉浸歌词；与播放页一起构成单层宿主的三种状态
@@ -132,8 +133,9 @@ internal const val FullscreenCollapseSwipeVelocityPx = 450f
 // 拖动方向分流判定：位移过 slop 后手上方向一确定就给出结论，手势层立刻认领或放行，
 // 不等手势结束才决定，原有手势不会被延迟。
 // Left/Right = 明确的横向意图（供收起/展开认领）；PassThrough = 竖向明确（歌词滚动、面板拖动等）或
-// 斜向均衡（放行给原逻辑）；Undecided = 还在 slop 内继续观察
-internal enum class SwipeDirectionIntent { Undecided, Left, Right, PassThrough }
+// 斜向均衡（放行给原逻辑）；Undecided = 还在 slop 内继续观察。
+// public：3.5.25 起出现在公开 Composable 签名（onFullscreenCollapseSwipeByDirection）里
+enum class SwipeDirectionIntent { Undecided, Left, Right, PassThrough }
 
 internal fun swipeDirectionIntent(
     totalDx: Float,
@@ -179,6 +181,46 @@ internal fun isFullscreenExpandSwipe(
     releaseVelocityX: Float,
     panelWidthPx: Float
 ): Boolean = isPresentationSwipeBeyondThreshold(totalDx, releaseVelocityX, panelWidthPx, direction = 1)
+
+// 3.5.25 全屏横滑收起按方向决定停靠侧：右→左滑（Left）收成左侧边栏、左→右滑（Right）收成右侧边栏。
+// 停靠侧唯一来源是既有「侧边栏位置」设置（SettingsPreferences.sidePlayerPosition），手势直接写入该设置，
+// 不新增并行停靠侧状态；非横向明确意图（Undecided/PassThrough）不写任何值
+internal fun dockSideForFullscreenCollapseSwipe(intent: SwipeDirectionIntent): String? = when (intent) {
+    SwipeDirectionIntent.Left -> SettingsPreferences.SIDE_PLAYER_POSITION_LEFT
+    SwipeDirectionIntent.Right -> SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT
+    else -> null
+}
+
+// 全屏层横滑收起阈值（按方向）：towardLeft = 右→左滑收左侧（direction −1），否则左→右滑收右侧（direction +1）。
+// 两个方向共用同一组阈值（10% 面板宽 / 450px/s），反向位移与反向速度恒不触发
+internal fun isFullscreenCollapseSwipeDirectional(
+    totalDx: Float,
+    releaseVelocityX: Float,
+    panelWidthPx: Float,
+    towardLeft: Boolean
+): Boolean = isPresentationSwipeBeyondThreshold(
+    totalDx,
+    releaseVelocityX,
+    panelWidthPx,
+    direction = if (towardLeft) -1 else 1
+)
+
+// 侧边停靠层展开全屏的认领方向按停靠侧镜像：停靠左侧右滑展开（沿用 3.5.21 原方向），停靠右侧左滑展开
+internal fun fullscreenExpandClaimIntent(panelAtStart: Boolean): SwipeDirectionIntent =
+    if (panelAtStart) SwipeDirectionIntent.Right else SwipeDirectionIntent.Left
+
+// 侧边停靠层展开阈值按停靠侧镜像：停靠左侧右向（+1）位移/速度有效，停靠右侧左向（−1）有效
+internal fun isFullscreenExpandSwipeDirectional(
+    totalDx: Float,
+    releaseVelocityX: Float,
+    panelWidthPx: Float,
+    panelAtStart: Boolean
+): Boolean = isPresentationSwipeBeyondThreshold(
+    totalDx,
+    releaseVelocityX,
+    panelWidthPx,
+    direction = if (panelAtStart) 1 else -1
+)
 
 // 起手点封面避让：沉浸取居中共享封面外接框，矩形内起手不拦截，封面自身拖动/点击照常
 internal fun swipeStartsOnQueueCover(startInRoot: Offset, coverBoundsInRoot: Rect?): Boolean =

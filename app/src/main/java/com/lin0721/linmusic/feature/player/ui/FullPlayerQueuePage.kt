@@ -199,6 +199,9 @@ internal fun FullPlayerQueuePage(
     lyricPositionProvider: () -> Long = currentPositionProvider,
     // 侧边停靠面板的「侧边 ↔ 全屏」切换；手机全屏页为 null
     onToggleSidebarFullscreen: (() -> Unit)? = null,
+    // 3.5.25 全屏层横滑收起的方向回调：宿主按滑动方向写入停靠侧（既有侧边栏左/右设置）后再走收起路径；
+    // 为 null 时退回 onToggleSidebarFullscreen（方向不参与，行为与 3.5.24 一致）
+    onFullscreenCollapseSwipeByDirection: ((SwipeDirectionIntent) -> Unit)? = null,
     isSidebarFullscreen: Boolean = false,
     // 沉浸态自己的侧边/全屏状态：不写回普通播放页的面板标志，避免「在沉浸点过展开/收起后回普通页开关失效」
     isImmersiveFullscreen: Boolean = false,
@@ -476,9 +479,16 @@ internal fun FullPlayerQueuePage(
     // 本交互层原点在 root 坐标系中的位置：手势起手点是层内局部坐标，封面矩形是 root 坐标，比较前需换算
     var swipeLayerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     val latestCollapseSwipeEnabled by rememberUpdatedState(panelFullscreenToggle && visible)
-    // 侧边停靠层左缘右滑展开全屏的开关：只挂侧边层，全屏层与手机全屏页不注册
+    // 侧边停靠层滑向全屏展开手势的开关：只挂侧边层，全屏层与手机全屏页不注册；方向按停靠侧镜像决定
     val latestExpandSwipeEnabled by rememberUpdatedState(panelSideDocked && visible)
     val latestOnCollapseSwipe = rememberUpdatedState(onToggleSidebarFullscreen)
+    // 3.5.25 按方向收起的回调与停靠侧（面板停靠左/右由既有侧边栏位置设置决定）：
+    // 手势层用 pointerInput(Unit) 注册不随重组重启，方向与停靠侧一律经 rememberUpdatedState 读取最新值
+    val latestOnCollapseSwipeByDirection = rememberUpdatedState(onFullscreenCollapseSwipeByDirection)
+    val latestPanelAtStart = rememberUpdatedState(LocalMelodiaPlayerPanelAtStart.current)
+    val latestExpandClaimIntent = rememberUpdatedState(
+        fullscreenExpandClaimIntent(LocalMelodiaPlayerPanelAtStart.current)
+    )
     // 起手时页面必须处于稳定形态：presence 收拢中、形态切换中都不响应；morph/presence 是稳定对象，可安全捕获
     val collapseSwipeStable: () -> Boolean = remember(morph, presence) {
         {
@@ -560,11 +570,12 @@ internal fun FullPlayerQueuePage(
                                 }
                             }
                         }
-                        // 全屏层（唱片架/沉浸）左滑收起：右→左滑回侧边停靠层，宿主 onToggleSidebarFullscreen
-                        // 经 withContentLevelOf 保留当前形态（唱片架回侧边唱片架、沉浸回侧边沉浸）。
+                        // 全屏层（唱片架/沉浸）横滑收起：3.5.25 起滑动方向决定停靠侧——
+                        // 右→左滑收成左侧边栏、左→右滑收成右侧边栏，宿主经 onFullscreenCollapseSwipeByDirection
+                        // 把方向写入既有侧边栏位置设置后走原有收起路径（容器按新停靠侧对齐，位移与目标侧一致）。
                         // 封面避让：中心卡片/沉浸居中封面矩形内起手不拦截，封面自身拖动/点击照常；
-                        // 方向一确定（过 slop 的明确左向横移）立即认领并消费，唱片架翻页/歌词滚动不被延迟；
-                        // 位移或松手速度任一达到阈值才收起，轻微滑动与竖向滑动不触发；侧边停靠层不注册本手势
+                        // 方向一确定（过 slop 的明确横向移动，左右均可）立即认领并消费，唱片架翻页/歌词滚动不被延迟；
+                        // 位移或松手速度任一达到阈值才收起（阈值按方向镜像），轻微滑动与竖向滑动不触发；侧边停靠层不注册本手势
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(
@@ -579,26 +590,38 @@ internal fun FullPlayerQueuePage(
                                 if (swipeStartHitsConflictZone(startInRoot)) {
                                     return@awaitEachGesture
                                 }
-                                // 方向锁定：只有明确左向横移才认领；竖向/右向在方向确定那一刻放行，
+                                // 方向锁定：过 slop 的明确左向或右向横移都认领；竖向在方向确定那一刻放行，
                                 // 不消费任何事件，原有手势立即接管
                                 val claimed = trackDirectionalSwipe(
                                     down = down,
                                     pass = PointerEventPass.Initial,
                                     respectDescendantConsumption = false,
-                                    shouldClaim = { it == SwipeDirectionIntent.Left }
+                                    shouldClaim = {
+                                        it == SwipeDirectionIntent.Left || it == SwipeDirectionIntent.Right
+                                    }
                                 ) ?: return@awaitEachGesture
                                 val releaseVelocityX = claimed.tracker.calculateVelocity().x
-                                if (isFullscreenCollapseSwipe(
+                                val towardLeft = claimed.totalDx < 0f
+                                if (isFullscreenCollapseSwipeDirectional(
                                         totalDx = claimed.totalDx,
                                         releaseVelocityX = releaseVelocityX,
-                                        panelWidthPx = size.width.toFloat()
+                                        panelWidthPx = size.width.toFloat(),
+                                        towardLeft = towardLeft
                                     )
                                 ) {
-                                    latestOnCollapseSwipe.value?.invoke()
+                                    val directional = latestOnCollapseSwipeByDirection.value
+                                    if (directional != null) {
+                                        directional(
+                                            if (towardLeft) SwipeDirectionIntent.Left else SwipeDirectionIntent.Right
+                                        )
+                                    } else {
+                                        latestOnCollapseSwipe.value?.invoke()
+                                    }
                                 }
                             }
                         }
-                        // 侧边停靠层（唱片架/沉浸）右滑展开全屏：与左滑收起配对，保留当前形态。
+                        // 侧边停靠层（唱片架/沉浸）滑向全屏：展开方向按当前停靠侧镜像（3.5.25）——
+                        // 停靠左侧右滑展开（3.5.21 原方向），停靠右侧左滑展开；回全屏不改写停靠侧，保持该侧与形态。
                         // 冲突区域（封面中心卡/沉浸居中封面）内起手不拦截，封面翻页与点击照常；
                         // 其余区域整面板可起手，方向确定后立即分流，竖向与点击照常透传
                         .pointerInput(Unit) {
@@ -615,17 +638,19 @@ internal fun FullPlayerQueuePage(
                                 if (swipeStartHitsConflictZone(startInRoot)) {
                                     return@awaitEachGesture
                                 }
+                                // 展开方向按当前停靠侧镜像：停靠左侧认领右向、停靠右侧认领左向
                                 val claimed = trackDirectionalSwipe(
                                     down = down,
                                     pass = PointerEventPass.Initial,
                                     respectDescendantConsumption = false,
-                                    shouldClaim = { it == SwipeDirectionIntent.Right }
+                                    shouldClaim = { it == latestExpandClaimIntent.value }
                                 ) ?: return@awaitEachGesture
                                 val releaseVelocityX = claimed.tracker.calculateVelocity().x
-                                if (isFullscreenExpandSwipe(
+                                if (isFullscreenExpandSwipeDirectional(
                                         totalDx = claimed.totalDx,
                                         releaseVelocityX = releaseVelocityX,
-                                        panelWidthPx = size.width.toFloat()
+                                        panelWidthPx = size.width.toFloat(),
+                                        panelAtStart = latestPanelAtStart.value
                                     )
                                 ) {
                                     latestOnCollapseSwipe.value?.invoke()

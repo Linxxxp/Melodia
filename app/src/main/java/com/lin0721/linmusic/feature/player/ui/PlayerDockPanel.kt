@@ -43,6 +43,8 @@ fun PlayerDockPanel(
     onNavigateToProfile: (Long) -> Unit,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
+    // 3.5.25 全屏层横滑收起的方向回调：宿主按滑动方向写入停靠侧（既有侧边栏左/右设置）后再收起
+    onFullscreenCollapseSwipeByDirection: ((SwipeDirectionIntent) -> Unit)? = null,
     // 侧栏→全屏的铺开进度（0~1）与全屏卡片的最终宽度
     fullscreenProgress: () -> Float,
     fullscreenWidth: Dp,
@@ -104,6 +106,7 @@ fun PlayerDockPanel(
                 fitCoverToViewport = true,
                 contentMaxWidth = panelWidth,
                 onToggleSidebarFullscreen = onToggleFullscreen,
+                onFullscreenCollapseSwipeByDirection = onFullscreenCollapseSwipeByDirection,
                 isSidebarFullscreen = isFullscreen,
                 sidebarFullscreenProgress = fullscreenProgress,
                 fullscreenContentWidth = fullscreenWidth,

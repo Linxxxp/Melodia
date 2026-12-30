@@ -174,6 +174,8 @@ import com.lin0721.linmusic.core.ui.theme.LocalMelodiaOrientationClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaOrientationClass
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaOrientationClass
 import com.lin0721.linmusic.feature.player.ui.PlayerDockPanel
+import com.lin0721.linmusic.feature.player.ui.SwipeDirectionIntent
+import com.lin0721.linmusic.feature.player.ui.dockSideForFullscreenCollapseSwipe
 import com.lin0721.linmusic.core.ui.theme.PanelFullscreenSpec
 import com.lin0721.linmusic.core.ui.theme.PanelRiseSpec
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaPlayerPanelWidth
@@ -276,7 +278,14 @@ fun MelodiaApp() {
     val sidePlayerPinned by settingsPreferences.sidePlayerPinned.collectAsStateWithLifecycle(initialValue = true)
     val sidePlayerPosition by settingsPreferences.sidePlayerPosition
         .collectAsStateWithLifecycle(initialValue = SettingsPreferences.SIDE_PLAYER_POSITION_LEFT)
-    val isPanelAtStart = sidePlayerPosition == SettingsPreferences.SIDE_PLAYER_POSITION_LEFT
+    // 3.5.25 全屏横滑收起按方向写入既有「侧边栏位置」设置（右→左滑停靠左侧、左→右滑停靠右侧）。
+    // 写入与 DataStore Flow 回读之间有间隙：用临时同步覆盖值补上，Flow 发出写入值后清除，
+    // 保证收起动画首帧容器就按目标侧对齐，位移方向与目标侧一致（不先跑向另一侧再倒回来）。
+    // 停靠侧唯一来源仍是该设置本身，不新增并行偏好
+    var sidePositionOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(sidePlayerPosition) { sidePositionOverride = null }
+    val isPanelAtStart = (sidePositionOverride ?: sidePlayerPosition) ==
+        SettingsPreferences.SIDE_PLAYER_POSITION_LEFT
     val tabletImmersiveMode by settingsPreferences.tabletImmersiveMode.collectAsStateWithLifecycle(initialValue = false)
     val tabletEdgeToEdgeCards by settingsPreferences.tabletEdgeToEdgeCards.collectAsStateWithLifecycle(initialValue = false)
     val sidebarMessageEnabled by settingsPreferences.sidebarMessageEnabled.collectAsStateWithLifecycle(initialValue = true)
@@ -1308,6 +1317,45 @@ fun MelodiaApp() {
                 )
             }
 
+            // 显式全屏切换（左上角按钮）：只有该入口改模式；切换时把当前内容层级同步到目标层，
+            // 禁止「全屏唱片架 → 侧边普通」这类跨模式下落
+            val togglePanelFullscreen: () -> Unit = {
+                val nextFullscreen = !isPanelFullscreen
+                if (nextFullscreen) {
+                    updateFullscreenPresentation(
+                        fullscreenPresentation.withContentLevelOf(dockedPresentation)
+                    )
+                } else {
+                    updateDockedPresentation(
+                        dockedPresentation.withContentLevelOf(fullscreenPresentation)
+                    )
+                }
+                isPanelFullscreen = nextFullscreen
+                rememberedPanelFullscreen = nextFullscreen
+                scope.launch {
+                    runCatching { settingsPreferences.savePlayerPanelFullscreen(nextFullscreen) }
+                }
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        "MelodiaPresentation",
+                        "toggle fullscreen: nextFullscreen=$nextFullscreen source=$panelPresentation"
+                    )
+                }
+            }
+            // 3.5.25 全屏横滑收起：先把本次滑动方向写入既有「侧边栏位置」设置
+            // （右→左滑写左侧、左→右滑写右侧，持久化到 DataStore），再走同一条切换路径收起；
+            // 容器对齐随停靠侧当帧翻转，收起位移方向与目标侧一致。返回键/返回手势收起不走这里，不改停靠侧
+            val collapseFullscreenBySwipe: (SwipeDirectionIntent) -> Unit = { intent ->
+                val side = dockSideForFullscreenCollapseSwipe(intent)
+                if (side != null) {
+                    sidePositionOverride = side
+                    scope.launch {
+                        runCatching { settingsPreferences.saveSidePlayerPosition(side) }
+                    }
+                }
+                togglePanelFullscreen()
+            }
+
             // 平板常驻播放面板：浮在内容区之上的卡片，避开状态栏。
             // 停靠态宽度为面板宽 + sm，贴屏幕边一侧不留缝；卡片底边在未延伸至手势条时与迷你条底边只差 sm，
             // 延伸时容器贴底而迷你条仍让出手势条；内容按卡片全高布局，只动画裁剪区域，避免 FullPlayerScreen 逐帧重排。
@@ -1420,31 +1468,8 @@ fun MelodiaApp() {
                             navigation.openPrivateChat(uid)
                         },
                         isFullscreen = isPanelFullscreen,
-                        onToggleFullscreen = {
-                            val nextFullscreen = !isPanelFullscreen
-                            // 只有显式全屏切换按钮改模式；切换时把当前内容层级同步到目标层，
-                            // 禁止「全屏唱片架 → 侧边普通」这类跨模式下落
-                            if (nextFullscreen) {
-                                updateFullscreenPresentation(
-                                    fullscreenPresentation.withContentLevelOf(dockedPresentation)
-                                )
-                            } else {
-                                updateDockedPresentation(
-                                    dockedPresentation.withContentLevelOf(fullscreenPresentation)
-                                )
-                            }
-                            isPanelFullscreen = nextFullscreen
-                            rememberedPanelFullscreen = nextFullscreen
-                            scope.launch {
-                                runCatching { settingsPreferences.savePlayerPanelFullscreen(nextFullscreen) }
-                            }
-                            if (BuildConfig.DEBUG) {
-                                Log.d(
-                                    "MelodiaPresentation",
-                                    "toggle fullscreen: nextFullscreen=$nextFullscreen source=$panelPresentation"
-                                )
-                            }
-                        },
+                        onToggleFullscreen = togglePanelFullscreen,
+                        onFullscreenCollapseSwipeByDirection = collapseFullscreenBySwipe,
                         fullscreenProgress = { panelFullscreen.value },
                         // 与上面铺开宽度的计算一致：全屏时铺满内容区；返回侧边时沿用全屏稳定宽，
                         // 回程全程与去程共用同一对端点，不随内容层让位间隙恢复而塌缩

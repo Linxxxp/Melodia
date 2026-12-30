@@ -37,6 +37,23 @@ class SettingsPreferencesTest {
     }
 
     @Test
+    fun sidePlayerPositionDefaultsToLeftAndPersistsForSwipeDockSide() = runBlocking {
+        // 3.5.25 全屏横滑收起按方向写入的停靠侧，唯一来源就是这个既有设置：
+        // 默认左侧；手势写入后持久化，重建（重新读取同一存储）后仍保持
+        assertEquals(SettingsPreferences.SIDE_PLAYER_POSITION_LEFT, settings.sidePlayerPosition.first())
+
+        // 右→左滑收起 → 写「左侧」
+        settings.saveSidePlayerPosition(SettingsPreferences.SIDE_PLAYER_POSITION_LEFT)
+        assertEquals(SettingsPreferences.SIDE_PLAYER_POSITION_LEFT, settings.sidePlayerPosition.first())
+
+        // 左→右滑收起 → 写「右侧」，并跨实例重建保持
+        settings.saveSidePlayerPosition(SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT)
+        assertEquals(SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT, settings.sidePlayerPosition.first())
+        val rebuilt = SettingsPreferences(PreferencesStores.get(File(dir, "settings.preferences_pb")))
+        assertEquals(SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT, rebuilt.sidePlayerPosition.first())
+    }
+
+    @Test
     fun fullScreenLyricKeepScreenOnDefaultsToFalseAndPersists() = runBlocking {
         assertFalse(settings.fullScreenLyricKeepScreenOn.first())
 
