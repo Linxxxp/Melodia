@@ -1390,8 +1390,13 @@ private fun CoverFlowCard(
     }
     val shape = CoverFlowCardShape
     // 当前播放卡的封面右上角小红点：画在封面节点内部，跟随封面一起位移/缩放，不被圆角裁切；
-    // 显示条件「当前播放且已红心」，未红心时绘制侧直接不画
-    val coverDotVisual = rememberCurrentTrackDotVisual(liked = isLiked)
+    // 显示条件「当前播放且已红心」，未红心时绘制侧直接不画；
+    // trackKey 绑定本卡歌曲（槽位复用时换歌复位不播动画）、只有当前播放卡取消红心才播「放大再缩没」
+    val coverDotVisual = rememberCurrentTrackDotVisual(
+        liked = isLiked,
+        trackKey = item.songId,
+        currentlyPlaying = isCurrent
+    )
     // 旋转/缩放的支点由统一变换层固定在「封面 + 倒影」中心（不含下方信息条）
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) MelodiaPress.Card.scale else 1f,

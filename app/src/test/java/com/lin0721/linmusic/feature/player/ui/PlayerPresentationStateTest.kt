@@ -312,6 +312,52 @@ class PlayerPresentationStateTest {
         assertEquals(20f, ImmersiveLyricMinFontSp)
     }
 
+    // 3.5.27：展开成全屏后控制栏「首次出现」按停靠侧镜像——左停靠从左落位、右停靠镜像从右落位
+    @Test
+    fun `control bar first entry after expand lands mirrored on dock side`() {
+        // 入场侧规则（一次性）：左停靠 → 靠左，右停靠 → 镜像靠右
+        assertEquals(false, controlBarEntrySideOnRight(panelAtStart = true))
+        assertEquals(true, controlBarEntrySideOnRight(panelAtStart = false))
+        // 落位偏移仍由同一套 L 公式计算：左停靠首次入场 offset = L（与 3.5.26 默认靠左逐 dp 相同）
+        val width = 1200.dp
+        val barWidth = floatingControlBarWidth(width)
+        val lMargin = queueControlBarSideMargin(
+            availableWidth = width,
+            coverCenterFromEdge = 208.dp,
+            barWidth = barWidth
+        )
+        assertEquals(92.dp, lMargin)
+        // 右停靠镜像：offset = maxOffset − L，水平中心对齐镜像封面中心（width − 208dp）
+        val maxOffset = width - barWidth
+        val rightEntryOffset = maxOffset - lMargin
+        assertEquals(width - barWidth - lMargin, rightEntryOffset)
+        assertEquals(width - 208.dp, rightEntryOffset + barWidth / 2)
+        // 左右镜像恒等：左入场中心 lMargin + barWidth/2 与右入场中心关于面板中线对称
+        assertEquals(width - (lMargin + barWidth / 2), rightEntryOffset + barWidth / 2)
+        // 无边距模式的镜像同样成立（触摸唤起共用该公式，3.5.26 数值不变）
+        assertEquals(0.dp, floatingControlBarOffset(maxOffset, controlBarEntrySideOnRight(panelAtStart = true)))
+        assertEquals(maxOffset, floatingControlBarOffset(maxOffset, controlBarEntrySideOnRight(panelAtStart = false)))
+    }
+
+    // 3.5.27：首次入场之后，触摸唤起/触摸换侧路径与 3.5.26 逐 dp 一致，未被入场规则改坏；
+    // 换侧帧不闪：层过渡中（dockT<0.999，含收起伴随换侧帧）直接换锚（同一帧只有一个锚点），
+    // 稳定全屏换侧才走 90/130ms 淡出淡入（生产代码同表达式，边界值 0.999 两侧口径锁定）
+    @Test
+    fun `touch evoked control bar offsets stay identical to previous release`() {
+        val width = 1200.dp
+        val barWidth = floatingControlBarWidth(width)
+        val maxOffset = width - barWidth
+        // 触摸换侧落点公式（无 sideMargin 模式）：靠左 0、靠右 maxOffset，与 3.5.26 完全相同
+        assertEquals(0.dp, floatingControlBarOffset(maxOffset = maxOffset, controlsOnRight = false))
+        assertEquals(maxOffset, floatingControlBarOffset(maxOffset = maxOffset, controlsOnRight = true))
+        // 换侧是否处于层过渡中：过渡中直接换锚不闪跳，稳定全屏（≥0.999 或无层进度）走淡出淡入
+        assertEquals(false, controlBarSideChangeInLayerTransition(null))
+        assertEquals(true, controlBarSideChangeInLayerTransition(0f))
+        assertEquals(true, controlBarSideChangeInLayerTransition(0.5f))
+        assertEquals(false, controlBarSideChangeInLayerTransition(0.999f))
+        assertEquals(false, controlBarSideChangeInLayerTransition(1f))
+    }
+
     @Test
     fun `side docked queue and immersive back passes through to right content`() {
         // 侧边唱片架/侧边沉浸不消费系统返回，右侧页面/内容层照常返回，侧边播放器形态不变

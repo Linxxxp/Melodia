@@ -82,4 +82,164 @@ class CurrentTrackDotFrameTest {
             }
         }
     }
+
+    // 3.5.27：取消红心动画（直接驱动生产同一份 keyframes）：
+    // 半径序列 1 → 峰值(1.4) → 0 单调（先增后减），圆心各帧恒定，外沿不出封面，
+    // 时长 280ms 与加红心动效（240ms）同量级（240–300ms 区间内）
+    private val cancelAnimation = TargetBasedAnimation(
+        animationSpec = CoverDotCancelScaleSpec,
+        typeConverter = Float.VectorConverter,
+        initialValue = 1f,
+        targetValue = 0f
+    )
+
+    private fun cancelFrameAt(millisecond: Long) = coverDotFrame(
+        containerWidthPx = containerWidthPx,
+        density = density,
+        scale = cancelAnimation.getValueFromNanos(millisecond * 1_000_000L)
+    )
+
+    @Test
+    fun `cancel animation duration matches like bounce magnitude and ends at zero`() {
+        assertEquals(DOT_CANCEL_TOTAL_MS.toLong(), cancelAnimation.durationNanos / 1_000_000L)
+        assertTrue(DOT_CANCEL_TOTAL_MS in 240..300)
+        // 起始为常态半径（缩放 1），峰值与加红心同量级（1.4 倍），终点 0（不再绘制）
+        assertEquals(1f, cancelAnimation.getValueFromNanos(0L), 1e-4f)
+        assertEquals(DOT_BOUNCE_PEAK, cancelAnimation.getValueFromNanos(DOT_CANCEL_TOTAL_MS.toLong() / 2 * 1_000_000L), 1e-3f)
+        assertEquals(0f, cancelAnimation.getValueFromNanos(DOT_CANCEL_TOTAL_MS.toLong() * 1_000_000L), 1e-4f)
+    }
+
+    @Test
+    fun `cancel animation radius is monotonic up to peak then down to zero`() {
+        val peakMs = DOT_CANCEL_TOTAL_MS.toLong() / 2
+        var previous = 0f
+        for (ms in 0L..peakMs) {
+            val radius = cancelFrameAt(ms).radius
+            assertTrue("半径在 ${ms}ms 帧未单调递增（$previous → $radius）", radius >= previous - 1e-6f)
+            previous = radius
+        }
+        for (ms in peakMs..DOT_CANCEL_TOTAL_MS.toLong()) {
+            val radius = cancelFrameAt(ms).radius
+            assertTrue("半径在 ${ms}ms 帧未单调递减（$previous → $radius）", radius <= previous + 1e-6f)
+            previous = radius
+        }
+    }
+
+    @Test
+    fun `cancel animation keeps center fixed and inside the cover at every frame`() {
+        val rest = cancelFrameAt(0L)
+        val centerInsetPx = with(density) { CoverDotCenterInset.toPx() }
+        assertEquals(containerWidthPx - centerInsetPx, rest.centerX, 1e-3f)
+        assertEquals(centerInsetPx, rest.centerY, 1e-3f)
+        for (ms in 0L..DOT_CANCEL_TOTAL_MS.toLong()) {
+            val frame = cancelFrameAt(ms)
+            assertEquals("取消动画圆心 x 在 ${ms}ms 帧漂移", rest.centerX, frame.centerX, 0f)
+            assertEquals("取消动画圆心 y 在 ${ms}ms 帧漂移", rest.centerY, frame.centerY, 0f)
+            val edgeDistancePx = centerInsetPx - frame.radius
+            assertTrue("取消动画外沿在 ${ms}ms 帧超出封面", edgeDistancePx > 0f)
+        }
+    }
+
+    @Test
+    fun `unlike reaction only animates for the currently playing song`() {
+        // 当前播放的这首歌取消红心：播「放大再缩没」
+        assertEquals(
+            CoverDotLikeReaction.UNLIKE_CANCEL,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = false,
+                liked = false,
+                likedFellOff = true,
+                currentlyPlaying = true,
+                motionEnabled = true
+            )
+        )
+        // 动效关闭：snap 直接消失（无中间帧，绝不进入动画规格）
+        assertEquals(
+            CoverDotLikeReaction.UNLIKE_SNAP,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = false,
+                liked = false,
+                likedFellOff = true,
+                currentlyPlaying = true,
+                motionEnabled = false
+            )
+        )
+        // 非当前播放取消红心：不播动画直接消失
+        assertEquals(
+            CoverDotLikeReaction.UNLIKE_IDLE,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = false,
+                liked = false,
+                likedFellOff = true,
+                currentlyPlaying = false,
+                motionEnabled = true
+            )
+        )
+        // 红心状态没变（停留在未红心）：不播任何动画
+        assertEquals(
+            CoverDotLikeReaction.UNLIKE_IDLE,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = false,
+                liked = false,
+                likedFellOff = false,
+                currentlyPlaying = true,
+                motionEnabled = true
+            )
+        )
+    }
+
+    @Test
+    fun `track switch and first composition never animate the dot`() {
+        // 切歌（trackKey 变化）：一律复位，不播取消/弹跳动画
+        assertEquals(
+            CoverDotLikeReaction.RESET,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = true,
+                liked = false,
+                likedFellOff = true,
+                currentlyPlaying = true,
+                motionEnabled = true
+            )
+        )
+        // 首次组合：静默落位
+        assertEquals(
+            CoverDotLikeReaction.INITIAL,
+            coverDotLikeReaction(
+                firstRun = true,
+                trackChanged = false,
+                liked = false,
+                likedFellOff = false,
+                currentlyPlaying = true,
+                motionEnabled = true
+            )
+        )
+        // 加红心路径保持 3.5.21–3.5.26 行为：动效开弹跳、动效关直接落位
+        assertEquals(
+            CoverDotLikeReaction.LIKE_BOUNCE,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = false,
+                liked = true,
+                likedFellOff = false,
+                currentlyPlaying = true,
+                motionEnabled = true
+            )
+        )
+        assertEquals(
+            CoverDotLikeReaction.LIKE_SNAP,
+            coverDotLikeReaction(
+                firstRun = false,
+                trackChanged = false,
+                liked = true,
+                likedFellOff = false,
+                currentlyPlaying = true,
+                motionEnabled = false
+            )
+        )
+    }
 }

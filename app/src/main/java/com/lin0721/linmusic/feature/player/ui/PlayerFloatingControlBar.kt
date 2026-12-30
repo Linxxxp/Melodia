@@ -54,6 +54,15 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 internal fun floatingControlBarOffset(maxOffset: Dp, controlsOnRight: Boolean): Dp =
     if (controlsOnRight) maxOffset.coerceAtLeast(0.dp) else 0.dp
 
+// 3.5.27：展开成全屏后控制栏「首次出现」的落位侧 = 当前停靠侧镜像（一次性规则，纯函数锁定）：
+// 左停靠（panelAtStart=true）首次从左落位、右停靠镜像从右落位；落位后的触摸换侧不走本规则
+internal fun controlBarEntrySideOnRight(panelAtStart: Boolean): Boolean = !panelAtStart
+
+// 换侧是否处于层过渡中（dockT<0.999，含收起伴随换侧那一帧）：过渡中直接换锚不交叉淡化，
+// 同一帧只产生一个锚点不闪跳；稳定全屏换侧沿用 90/130ms 淡出淡入（3.5.26 行为不变）
+internal fun controlBarSideChangeInLayerTransition(layerDockProgress: Float?): Boolean =
+    layerDockProgress != null && layerDockProgress < 0.999f
+
 // 侧边停靠层直接居中；可用宽度不足时夹在 0 不产生负偏移
 internal fun floatingControlBarCenteredOffset(maxOffset: Dp): Dp =
     maxOffset.coerceAtLeast(0.dp) / 2
@@ -160,7 +169,7 @@ internal fun PlayerFloatingControlBar(
         val barAlpha = remember { Animatable(1f) }
         LaunchedEffect(targetOnRight) {
             if (targetOnRight != shownOnRight) {
-                val inLayerTransition = layerDockProgress != null && layerDockProgress < 0.999f
+                val inLayerTransition = controlBarSideChangeInLayerTransition(layerDockProgress)
                 if (inLayerTransition) {
                     shownOnRight = targetOnRight
                 } else {
@@ -172,7 +181,8 @@ internal fun PlayerFloatingControlBar(
         }
         val sideOffset = floatingControlBarCenteredOffset(maxOffset)
         val settledOnRight = when {
-            layerDockProgress != null && layerDockProgress < 0.999f -> controlsOnRight
+            layerDockProgress != null && controlBarSideChangeInLayerTransition(layerDockProgress) ->
+                controlsOnRight
             else -> shownOnRight
         }
         val fullOffset = if (clampedSideMargin != null) {

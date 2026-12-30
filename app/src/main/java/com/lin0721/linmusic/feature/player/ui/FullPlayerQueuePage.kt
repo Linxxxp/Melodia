@@ -1250,9 +1250,12 @@ internal fun FullPlayerQueuePage(
                         }
                         // targetRootBounds（沉浸封面布局外接框）声明已提前到交互层手势处，这里只负责赋值：
                         // 沉浸态大封面右上角内侧小红点：与唱片架卡片同一实现，画在封面节点内部随封面一起位移/缩放；
-                        // 共享封面恒为当前播放曲目，显示条件由绘制侧按已红心判定，未红心不画
+                        // 共享封面恒为当前播放曲目，显示条件由绘制侧按已红心判定，未红心不画；
+                        // trackKey 绑定当前曲目：切歌复位不播动画，取消红心才播「放大再缩没」
                         val sharedCoverDotVisual = rememberCurrentTrackDotVisual(
-                            liked = queue.getOrNull(currentIndex)?.let { likedSnapshot.isLiked(it.songId, it) } ?: false
+                            liked = queue.getOrNull(currentIndex)?.let { likedSnapshot.isLiked(it.songId, it) } ?: false,
+                            trackKey = trackKey,
+                            currentlyPlaying = true
                         )
                         Box(
                             modifier = Modifier

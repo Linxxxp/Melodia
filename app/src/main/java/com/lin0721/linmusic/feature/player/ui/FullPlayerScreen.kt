@@ -445,6 +445,20 @@ private fun FullPlayerScreenContent(
     var showPersonalFmModeSheet by remember { mutableStateOf(false) }
     // 底栏浮动控制条跟随最后一次触摸的横向位置；默认靠左
     var controlsOnRight by remember { mutableStateOf(false) }
+    // 3.5.27：展开成全屏后控制栏「首次出现」按当前停靠侧镜像进场（一次性标记）：
+    // 侧边停靠期间装填，翻转到全屏的那一帧把跟随侧写为停靠侧（左停靠从左落位、右停靠镜像从右落位），
+    // 写入即清除——落位后的触摸换侧 / 静置隐藏后再唤起仍走原路径（90/130ms 淡出淡入不变）。
+    // 左停靠写入 false 与 3.5.26 默认值相同，左侧表现逐 dp 不变；手机全屏（无停靠）永不触发
+    var entrySideArmed by remember { mutableStateOf(false) }
+    val panelAtStartForEntry = LocalMelodiaPlayerPanelAtStart.current
+    LaunchedEffect(sideDockedLayer, panelAtStartForEntry) {
+        if (sideDockedLayer) {
+            entrySideArmed = true
+        } else if (entrySideArmed) {
+            controlsOnRight = controlBarEntrySideOnRight(panelAtStartForEntry)
+            entrySideArmed = false
+        }
+    }
     // 手机全屏歌词盖住状态栏且是有色底，浅色主题下状态栏图标切为浅色
     LightStatusBarIconsWhile(
         isPlayerOpen && isLyricsFullScreen && onToggleSidebarFullscreen == null &&
