@@ -123,7 +123,7 @@ private const val COVER_FLOW_CAMERA_RATIO = 3.0f
 private const val COVER_FLOW_CAMERA_UNIT = 72f
 
 // 卡片 = 封面 + 下方 40% 高的倒影（倒影与封面共用同一张位图、同一套圆角裁剪，只有一层镜像）
-private const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
+internal const val COVER_FLOW_CARD_HEIGHT_RATIO = 1.4f
 internal const val CoverFlowReflectionRatio = 0.4f
 // 信息条落在封面下方倒影的中段，预留高度取前后两版的中值，避免文字被底栏裁到
 private val CoverFlowLabelReserve = 37.dp
@@ -132,6 +132,11 @@ private val CoverFlowLabelReserve = 37.dp
 private val CoverFlowVerticalShift = 26.dp
 // 信息条相对封面单独再往上收一点，与封面分开调
 private val CoverFlowLabelUpShift = 3.dp
+// 信息条两行行高显式定值（3.5.24）：避让带下边界按信息区下沿做纯几何推导，行高必须是可测常量，
+// 不能随平台字体度量漂移；布局（CoverFlowCardLabel）与避让带推导共用同一组常量
+internal val CoverFlowLabelTitleLineHeight = 20.sp
+internal val CoverFlowLabelArtistLineHeight = 16.sp
+internal val CoverFlowLabelBottomPad = 2.dp
 // 信息条垂直避让的等步长：居中卡不抬，距离每 +1 多抬一个步长（距离 1 与距离 2 各差同一步）。
 // 可见信息只有约 5 张（距离 0..2），距离 2 封顶不再继续抬
 internal val CoverFlowLabelLiftStep = 24.dp
@@ -139,6 +144,37 @@ internal val CoverFlowLabelLiftStep = 24.dp
 // 信息条按槽位距离等步长抬高的阶梯：0 → 1 步 → 2 步封顶；左右对称共用同一高度
 internal fun coverFlowLabelLift(distance: Float): Dp =
     CoverFlowLabelLiftStep * minOf(distance, 2f).coerceAtLeast(0f)
+
+// 卡片盒 top 纯几何（与 PlayQueueCoverFlow 内布局同公式）：
+// 「封面 + 倒影 + 信息条」整块先在视口内居中，再整体下移 CoverFlowVerticalShift
+internal fun coverFlowCardTopDp(containerHeight: Dp, coverSize: Dp): Dp =
+    ((containerHeight - (coverSize * COVER_FLOW_CARD_HEIGHT_RATIO + CoverFlowLabelReserve)) / 2)
+        .coerceAtLeast(0.dp) + CoverFlowVerticalShift
+
+// 信息条总高度纯几何：底部内边距 + 歌名行高 + 歌手行高（sp 按 fontScale 折算后转 px）
+internal fun coverFlowLabelHeightPx(density: Float, fontScale: Float): Float =
+    (CoverFlowLabelBottomPad.value +
+        (CoverFlowLabelTitleLineHeight.value + CoverFlowLabelArtistLineHeight.value) * fontScale
+        ) * density
+
+// 信息条下沿纯几何：BottomCenter 对齐使布局 bottom 与卡片盒布局 bottom 重合，
+// graphicsLayer 以信息条自身中心为轴等比缩放、再按槽位距离整体抬高：
+// 下沿 = 布局 bottom − 半高 + 半高 × scale − 抬高量
+internal fun coverFlowLabelBottomPx(
+    cardLayoutBottomPx: Float,
+    labelHeightPx: Float,
+    labelScale: Float,
+    labelLiftPx: Float
+): Float =
+    cardLayoutBottomPx - labelHeightPx / 2f + labelHeightPx / 2f * labelScale - labelLiftPx
+
+// 稳定态（page 落格、distance = 0）居中封面外接 top 纯几何：卡片盒以中心为轴缩放，
+// top 上移半高 ×(scale − 1)；与 CoverFlowCenterBounds provider 的四角投影在落格态（无旋转）等价
+internal fun coverFlowCenterCardTopPx(cardTopPx: Float, cardHeightPx: Float, centerScale: Float): Float =
+    cardTopPx + cardHeightPx / 2f - cardHeightPx / 2f * centerScale
+
+// 稳定态居中卡信息条缩放：coverFlowScale(0) × 播放缩放（信息条不参与 3D 旋转/handoff/按压缩放）
+internal fun coverFlowCenterLabelScale(playbackScale: Float): Float = coverFlowScale(0f) * playbackScale
 
 // 拖动一页所需的位移同样以封面边长为单位；松手后走惯性滑行再吸附最近格位。
 // 0.34 比参考实现的 0.70 松一倍：同样的手指位移能多翻一倍，拖动明显跟手
@@ -335,11 +371,19 @@ private fun coverFlowDragSensitivity(page: Float, direction: Float): Float {
     return 1f - (1f - COVER_FLOW_DRAG_RESIST_MIN) * eased
 }
 
+// 居中封面几何查询结果：bounds = 居中卡外接框（root 坐标，含缩放/旋转/透视外接，供形态过渡目标矩形
+// 与避让带上边界）；labelBottomPx = 居中卡歌曲信息区（歌名/歌手两行）实际下沿（root px，含信息条
+// 缩放与抬高，供避让带下边界）
+internal data class CoverFlowCenterGeometry(
+    val bounds: Rect,
+    val labelBottomPx: Float
+)
+
 // 居中封面几何查询：上层切到纯歌词形态时按需取当前居中封面在屏幕上的真实外接框（含缩放/旋转/透视），
 // 避免每帧回调触发父级重组
 internal class CoverFlowCenterBounds {
-    internal var provider: (() -> Rect?)? = null
-    fun current(): Rect? = provider?.invoke()
+    internal var provider: (() -> CoverFlowCenterGeometry?)? = null
+    fun current(): CoverFlowCenterGeometry? = provider?.invoke()
 }
 
 // 播放列表的 3D cover flow：队列按环形排布，两侧是循环相邻的曲目。
@@ -469,13 +513,13 @@ internal fun PlayQueueCoverFlow(
             val coverSize = queueShelfCoverSize(geoWidth, maxHeight)
             val density = LocalDensity.current
             val coverPx = with(density) { coverSize.toPx() }
-            val cardTop = (
-                (maxHeight - (coverSize * COVER_FLOW_CARD_HEIGHT_RATIO + CoverFlowLabelReserve)) / 2
-                ).coerceAtLeast(0.dp) + CoverFlowVerticalShift
+            val cardTop = coverFlowCardTopDp(maxHeight, coverSize)
             val centeredLeft = (maxWidth - coverSize) / 2
             val cardTopPx = with(density) { cardTop.toPx() }
             val centeredLeftPx = with(density) { centeredLeft.toPx() }
             val labelReservePx = with(density) { CoverFlowLabelReserve.toPx() }
+            // 信息条总高度（px）：与避让带下边界的纯几何共用同一公式与常量
+            val labelHeightPx = coverFlowLabelHeightPx(density.density, density.fontScale)
 
             // 按实际布局与当前缩放/旋转/透视给出居中封面的屏幕外接框；按需查询，不做每帧状态上报
             val centerBoundsState = rememberUpdatedState(centerBounds)
@@ -517,7 +561,21 @@ internal fun PlayQueueCoverFlow(
                     val maxX = corners.maxOf { it.x }
                     val minY = corners.minOf { it.y }
                     val maxY = corners.maxOf { it.y }
-                    Rect(baseX + minX, baseY + minY, baseX + maxX, baseY + maxY)
+                    // 3.5.24 避让带下边界：居中卡信息区（歌名/歌手两行）的实际下沿。
+                    // 信息条 BottomCenter 对齐卡片盒（布局 bottom 与卡片盒布局 bottom 重合），不参与 3D 旋转，
+                    // graphicsLayer 只做等比缩放（coverFlowScale × 播放缩放，不含 handoff/按压）与按槽位距离抬高
+                    val cardLayoutBottomPx = baseY + coverPx * COVER_FLOW_CARD_HEIGHT_RATIO
+                    val labelScale = coverFlowScale(distance) * playbackScaleState.value
+                    val labelLiftPx = coverFlowLabelLift(distance).value * density.density
+                    CoverFlowCenterGeometry(
+                        bounds = Rect(baseX + minX, baseY + minY, baseX + maxX, baseY + maxY),
+                        labelBottomPx = coverFlowLabelBottomPx(
+                            cardLayoutBottomPx = cardLayoutBottomPx,
+                            labelHeightPx = labelHeightPx,
+                            labelScale = labelScale,
+                            labelLiftPx = labelLiftPx
+                        )
+                    )
                 }
             }
             DisposableEffect(centerBounds) {
@@ -1580,7 +1638,7 @@ private fun CoverFlowCardLabel(
                     }
                 }
             }
-            .padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
+            .padding(start = 6.dp, end = 6.dp, bottom = CoverFlowLabelBottomPad),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 歌名始终按卡片中线居中；当前曲目的「正在播放」音柱只是画在文本左侧的独立装饰，不参与宽度计算
@@ -1594,6 +1652,8 @@ private fun CoverFlowCardLabel(
                 text = item.title,
                 color = MelodiaColors.TextPrimary,
                 fontSize = 15.sp,
+                // 行高显式定值：与避让带下边界的纯几何共用同一常量（coverFlowLabelHeightPx）
+                lineHeight = CoverFlowLabelTitleLineHeight,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1611,6 +1671,8 @@ private fun CoverFlowCardLabel(
             text = item.artist,
             color = MelodiaColors.TextSecondary,
             fontSize = 12.sp,
+            // 行高显式定值：与避让带下边界的纯几何共用同一常量（coverFlowLabelHeightPx）
+            lineHeight = CoverFlowLabelArtistLineHeight,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

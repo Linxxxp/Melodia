@@ -184,22 +184,33 @@ internal fun isFullscreenExpandSwipe(
 internal fun swipeStartsOnQueueCover(startInRoot: Offset, coverBoundsInRoot: Rect?): Boolean =
     coverBoundsInRoot?.contains(startInRoot) == true
 
-// 唱片架形态的整条横向避让带余量：贴边起手（恰好压在带边界上）不再被误判收起/展开
-internal val ShelfSwipeAvoidBandMargin = 12.dp
+// 唱片架形态的整条横向避让带余量：上边界在居中封面外接 top 之上留 12dp（贴边起手不误判收起/展开）；
+// 下边界按 3.5.24 口径到歌曲信息区底部为止、再外扩 8dp——不无限外扩，带外仍可触发展开/收起
+internal val ShelfSwipeAvoidBandTopMargin = 12.dp
+internal val ShelfSwipeAvoidBandBottomMargin = 8.dp
 
-// 唱片架形态的整条横向避让带：横向覆盖整个面板宽度，因此只按起手点纵向坐标判定（不看横向位置）；
-// 纵向区间沿用 coverCenterBounds 的中心卡外接框（已含缩放/旋转/透视外接）取 top/bottom，
-// 各向外扩 bandMarginPx 余量。带内起手一律不拦截，事件透传给唱片架自身的翻页与惯性；
-// bounds 缺失（尚未布局上报）时视作无冲突，手势照常生效
-internal fun swipeStartsInShelfAvoidBand(
-    startInRoot: Offset,
-    coverBoundsInRoot: Rect?,
-    bandMarginPx: Float
-): Boolean {
-    val bounds = coverBoundsInRoot ?: return false
-    return startInRoot.y >= bounds.top - bandMarginPx &&
-        startInRoot.y <= bounds.bottom + bandMarginPx
+// 避让带纵向区间（root px）：横向覆盖整个面板宽度，判定只看起手点纵向坐标
+internal data class ShelfAvoidBand(val topPx: Float, val bottomPx: Float) {
+    fun contains(y: Float): Boolean = y >= topPx && y <= bottomPx
 }
+
+// 唱片架形态的整条横向避让带（3.5.24 调整纵向口径）：
+// top = 居中封面外接框 top（coverCenterBounds 来源，已含缩放/旋转/透视外接）− 12dp 余量；
+// bottom = 居中卡歌曲信息区（歌名/歌手两行）实际下沿 + 8dp 余量——信息区整段不再触发收起/展开，
+// 全部留给唱片架。带内起手一律不拦截，事件透传给唱片架自身的翻页与惯性；
+// band 为 null（尚未布局上报）时视作无冲突，手势照常生效
+internal fun shelfSwipeAvoidBand(
+    coverTopPx: Float,
+    labelBottomPx: Float,
+    topMarginPx: Float,
+    bottomMarginPx: Float
+): ShelfAvoidBand = ShelfAvoidBand(
+    topPx = coverTopPx - topMarginPx,
+    bottomPx = labelBottomPx + bottomMarginPx
+)
+
+internal fun swipeStartsInShelfAvoidBand(startInRoot: Offset, band: ShelfAvoidBand?): Boolean =
+    band?.contains(startInRoot.y) == true
 
 // 只有全屏层的沉浸才允许面板铺满宽度并去系统栏 inset；侧边沉浸必须保持停靠面板尺寸
 internal fun panelUsesFullscreenEdgeToEdge(

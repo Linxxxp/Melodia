@@ -485,21 +485,28 @@ internal fun FullPlayerQueuePage(
             presence.value >= 0.999f && (morph.value <= 0.001f || morph.value >= 0.999f)
         }
     }
-    // 封面避让矩形（root 坐标）：唱片架取中心卡外接框，沉浸取居中共享封面外接框
-    val swipeCoverBoundsInRoot: () -> Rect? = {
-        if (latestLyricsMode) targetRootBounds else coverCenterBounds.current()
-    }
-    // 唱片架整条避让带的纵向余量（px），随密度换算一次
-    val shelfAvoidBandMarginPx = with(LocalDensity.current) { ShelfSwipeAvoidBandMargin.toPx() }
+    // 封面避让矩形（root 坐标）：沉浸取居中共享封面外接框；唱片架态改用 coverCenterBounds
+    // 的 bounds（上边界）与 labelBottomPx（信息区下沿，下边界）拼装整条避让带
+    // 唱片架避让带纵向余量（px），随密度换算一次
+    val shelfAvoidBandTopMarginPx = with(LocalDensity.current) { ShelfSwipeAvoidBandTopMargin.toPx() }
+    val shelfAvoidBandBottomMarginPx = with(LocalDensity.current) { ShelfSwipeAvoidBandBottomMargin.toPx() }
     // 冲突区域分流判定：沉浸形态沿用居中共享封面矩形避让（不变）；唱片架形态改为
-    // 「全面板宽 × 中心卡纵向区间（含缩放外接）+ 余量」的整条横向避让带——带内起手一律不拦截，
+    // 「全面板宽 ×（居中封面 top → 歌曲信息区底部）± 余量」的整条横向避让带——带内起手一律不拦截，
     // 事件透传给唱片架自身的翻页与惯性，只看起手点纵向坐标（横向覆盖整个面板宽度）
     val swipeStartHitsConflictZone: (Offset) -> Boolean = { startInRoot ->
-        val bounds = swipeCoverBoundsInRoot()
         if (latestLyricsMode) {
-            swipeStartsOnQueueCover(startInRoot, bounds)
+            swipeStartsOnQueueCover(startInRoot, targetRootBounds)
         } else {
-            swipeStartsInShelfAvoidBand(startInRoot, bounds, shelfAvoidBandMarginPx)
+            val geometry = coverCenterBounds.current()
+            val band = geometry?.let {
+                shelfSwipeAvoidBand(
+                    coverTopPx = it.bounds.top,
+                    labelBottomPx = it.labelBottomPx,
+                    topMarginPx = shelfAvoidBandTopMarginPx,
+                    bottomMarginPx = shelfAvoidBandBottomMarginPx
+                )
+            }
+            swipeStartsInShelfAvoidBand(startInRoot, band)
         }
     }
 
@@ -1230,7 +1237,7 @@ internal fun FullPlayerQueuePage(
                                 .graphicsLayer {
                                     val p = morphRead().coerceIn(0f, 1f)
                                     val pres = presence.value.coerceIn(0f, 1f)
-                                    val shelfRect = coverCenterBounds.current()
+                                    val shelfRect = coverCenterBounds.current()?.bounds
                                     val immersiveRect = targetRootBounds
                                     // 当前形态目标：唱片架中心卡真实外接框 ↔ 沉浸目标矩形（同一组矩形插值）
                                     val targetRect = when {
