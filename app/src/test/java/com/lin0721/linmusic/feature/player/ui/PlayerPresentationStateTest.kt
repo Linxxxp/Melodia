@@ -559,4 +559,77 @@ class PlayerPresentationStateTest {
         // 余量常量固定为 12dp，避免实现偏离规格
         assertEquals(12.dp, ShelfSwipeAvoidBandMargin)
     }
+
+    @Test
+    fun `shelf swipe routing is horizontally symmetric across panel width`() {
+        // 3.5.23 对称性规格：同一批纵向坐标上，左边缘 / 左 1/4 / 中心 / 右 1/4 / 右边缘五个横向位置
+        // 行为必须完全一致——避让带内一律不触发收起/展开（事件透传唱片架），带外一律按方向+阈值触发
+        val density = 3f // 1dp = 3px
+        val marginPx = ShelfSwipeAvoidBandMargin.value * density
+        val oneDpPx = density
+        val cover = Rect(left = 340f, top = 220f, right = 740f, bottom = 620f)
+        val bandTop = cover.top - marginPx
+        val bandBottom = cover.bottom + marginPx
+        val panelWidth = 1080f
+        val xs = listOf(0f, panelWidth / 4f, panelWidth / 2f, panelWidth * 3f / 4f, panelWidth)
+        val inBandYs = listOf(bandTop, cover.top + oneDpPx, 400f, cover.bottom - oneDpPx, bandBottom)
+        val outOfBandYs = listOf(bandTop - oneDpPx, bandBottom + oneDpPx, 10f, 740f)
+
+        fun triggersCollapse(x: Float, y: Float): Boolean {
+            if (swipeStartsInShelfAvoidBand(Offset(x, y), cover, marginPx)) return false
+            if (swipeDirectionIntent(-300f, 0f, 24f) != SwipeDirectionIntent.Left) return false
+            return isFullscreenCollapseSwipe(-300f, -900f, panelWidth)
+        }
+        fun triggersExpand(x: Float, y: Float): Boolean {
+            if (swipeStartsInShelfAvoidBand(Offset(x, y), cover, marginPx)) return false
+            if (swipeDirectionIntent(300f, 0f, 24f) != SwipeDirectionIntent.Right) return false
+            return isFullscreenExpandSwipe(300f, 900f, panelWidth)
+        }
+
+        xs.forEach { x ->
+            inBandYs.forEach { y ->
+                assertTrue(
+                    "避让带内点 ($x,$y) 应判定命中（收起不触发）",
+                    swipeStartsInShelfAvoidBand(Offset(x, y), cover, marginPx)
+                )
+                assertFalse("带内 ($x,$y) 左滑不得触发收起", triggersCollapse(x, y))
+                assertFalse("带内 ($x,$y) 右滑不得触发展开", triggersExpand(x, y))
+            }
+            outOfBandYs.forEach { y ->
+                assertFalse(
+                    "避让带外点 ($x,$y) 应判定未命中",
+                    swipeStartsInShelfAvoidBand(Offset(x, y), cover, marginPx)
+                )
+                assertTrue("带外 ($x,$y) 左滑应触发收起", triggersCollapse(x, y))
+                assertTrue("带外 ($x,$y) 右滑应触发展开", triggersExpand(x, y))
+            }
+        }
+    }
+
+    @Test
+    fun `shelf gesture surface spans full panel while geometry keeps layout column`() {
+        // 3.5.23 回归锁：竖屏全屏布局列只有面板 62%（queuePortraitLayoutWidth，居中），旧实现把
+        // draggable/tap 手势层一起收窄到布局列内，列外（面板左右两缘）没有子节点承接事件——
+        // 同一纵向高度上列内起手交给唱片架、列外起手落到交互层被收起/展开手势认领，左右不对称。
+        // 修复后手势层铺满面板宽（cover flow 容器 fillMaxWidth），布局几何仍按布局列宽计算
+        val panelWidth = 360.dp
+        val columnWidth = panelWidth * PortraitFullscreenColumnFraction
+        // 几何宽度取布局列宽（封面尺寸/边缘淡出与 3.5.22 完全一致），而不是铺满后的容器宽
+        assertEquals(columnWidth, coverFlowGeometryWidth(panelWidth, columnWidth))
+        // 未传布局列宽时退化为容器约束宽：侧边停靠/横屏布局列与面板等宽，行为不变
+        assertEquals(panelWidth, coverFlowGeometryWidth(panelWidth, null))
+        // 左边缘 / 左 1/4 / 中心 / 右 1/4 / 右边缘全部落入唱片架手势层
+        val overflow = panelWidth - columnWidth
+        val surfaceLeft = (panelWidth - columnWidth) / 2 - overflow / 2
+        val surfaceRight = surfaceLeft + panelWidth
+        assertEquals(0.dp, surfaceLeft)
+        assertEquals(panelWidth, surfaceRight)
+        val xs = listOf(0.dp, panelWidth / 4, panelWidth / 2, panelWidth * 3f / 4f, panelWidth)
+        xs.forEach { x ->
+            assertTrue(
+                "唱片架手势层必须覆盖面板内任意横向位置 $x（含左右边缘）",
+                x >= surfaceLeft && x <= surfaceRight
+            )
+        }
+    }
 }

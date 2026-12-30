@@ -1124,7 +1124,12 @@ internal fun FullPlayerQueuePage(
                             Column(
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .width(layoutW)
+                                    // 3.5.23 手势对称性修复：唱片架列（含 cover flow 的 draggable/tap 手势层）
+                                    // 铺满整个面板宽，不再收窄为居中布局列——竖屏全屏布局列只有面板 62%，
+                                    // 列外（面板左右两缘）没有任何子节点承接事件，避让带内列外起手没人接、
+                                    // 带外列外起手被收起/展开手势认领，同一纵向高度左右行为不对称。
+                                    // 布局几何（封面尺寸/边缘淡出）仍按 layoutW 布局列宽计算，视觉不变
+                                    .fillMaxWidth()
                                     .align(Alignment.TopCenter)
                                     .graphicsLayer {
                                         alpha = ((1f - morph.value * 2.2f).coerceIn(0f, 1f) *
@@ -1185,6 +1190,9 @@ internal fun FullPlayerQueuePage(
                                     centerReflectionVisible = centerReflectionVisible,
                                     // 仅唱片架可见时启用队列整体替换动效，沉浸/退场保持即时刷新
                                     animateQueueReplace = visible && !lyricsMode,
+                                    // 布局几何仍按布局列宽（layoutW）计算，手势层随列铺满面板宽（maxW）：
+                                    // 侧边/横屏两者相等行为不变，竖屏全屏 62% 列的左右两缘由此归入唱片架手势层
+                                    geometryWidth = layoutW,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()

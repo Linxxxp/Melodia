@@ -258,6 +258,14 @@ internal fun modeSwitchAffectsQueue(from: PlayMode, to: PlayMode): Boolean =
             from == PlayMode.SHUFFLE || to == PlayMode.SHUFFLE
         )
 
+// 唱片架几何列宽（3.5.23 手势对称性修复）：封面尺寸、边缘淡出等布局几何仍按「布局列宽」计算
+// （竖屏全屏为 queuePortraitLayoutWidth 的居中列，可与面板宽不等），而 draggable/tap 手势层
+// 所在的 cover flow 容器铺满整个面板宽——否则列外（面板左右两缘）没有任何子节点承接事件，
+// 同一纵向高度上列内起手交给唱片架、列外起手被收起/展开手势认领，左右行为不对称。
+// 未传布局列宽时退化为容器约束宽（侧边停靠/横屏布局列与面板等宽，行为不变）
+internal fun coverFlowGeometryWidth(containerMaxWidth: Dp, layoutColumnWidth: Dp?): Dp =
+    layoutColumnWidth ?: containerMaxWidth
+
 // 惯性滑行的最终格位：指数衰减速度率 λ = 4.2 * frictionMultiplier（槽位/秒），
 // 滑行终点 = 当前页 + (初速 − 速度阈值)/λ（与 exponentialDecay 的衰减曲线同参），
 // 再吸附到最近格位。运行时滑行段中途越过该格位即停，不甩过目标再回弹。
@@ -372,6 +380,9 @@ internal fun PlayQueueCoverFlow(
     centerReflectionVisible: Boolean = true,
     // 仅唱片架可见且处于稳定形态时启用队列整体替换分阶段动效；其他情况保持原即时刷新
     animateQueueReplace: Boolean = true,
+    // 布局几何列宽（封面尺寸/边缘淡出的计算基准）：手势层铺满容器宽后几何仍按布局列宽算，
+    // 卡片尺寸与边缘淡出与 3.5.22 完全一致；不传（侧边/横屏布局列与容器等宽）时用容器约束宽
+    geometryWidth: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     if (queue.isEmpty()) return
@@ -451,8 +462,11 @@ internal fun PlayQueueCoverFlow(
                 .fillMaxWidth()
                 .onGloballyPositioned { flowOrigin = it.positionInRoot() }
         ) {
-            // 先扣掉信息条的高度，保证「封面 + 倒影 + 两行信息」整块落在视口内，不会被底栏裁掉
-            val coverSize = queueShelfCoverSize(maxWidth, maxHeight)
+            // 先扣掉信息条的高度，保证「封面 + 倒影 + 两行信息」整块落在视口内，不会被底栏裁掉。
+            // 几何按布局列宽（geometryWidth）计算，容器（手势层）可铺满面板宽；居中卡 left 用
+            // 容器宽推导，布局列居中时两者的绝对落点完全一致
+            val geoWidth = coverFlowGeometryWidth(maxWidth, geometryWidth)
+            val coverSize = queueShelfCoverSize(geoWidth, maxHeight)
             val density = LocalDensity.current
             val coverPx = with(density) { coverSize.toPx() }
             val cardTop = (
@@ -623,7 +637,7 @@ internal fun PlayQueueCoverFlow(
             }
 
             // 屏幕边缘的淡出区间：卡片中心越过 fadeStart 开始二次淡出，超出 fadeEnd 完全透明
-            val edgeFadeStart = maxWidth.value / 2f - 80f
+            val edgeFadeStart = geoWidth.value / 2f - 80f
             val edgeFadeEnd = edgeFadeStart + 80f + coverSize.value * 0.5f
             // 拖动/落位过程中 page 每帧都在变，所以整条链路上不在（组合期）读它：
             // 只有「整页跨到下一格」「越过半格」时用 derivedStateOf 触发一次重组，逐卡的几何全部放到绘制期算
@@ -632,7 +646,7 @@ internal fun PlayQueueCoverFlow(
             // 用半格刻度做 derivedStateOf，拖动过程中不会逐帧重组
             val orderTick by remember { derivedStateOf { floor(page * 2f).toInt() } }
             // 稳定可见窗口按 coverFlowAlpha >= 0.15 反推；拖动/落位时多留一格用 240 低清
-            val baseVisibleRange = remember(maxWidth, coverSize) {
+            val baseVisibleRange = remember(geoWidth, coverSize) {
                 coverFlowVisibleRange(coverSize.value, edgeFadeStart, edgeFadeEnd)
             }
             val visibleRange = baseVisibleRange + if (browsing) 1 else 0
