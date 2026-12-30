@@ -145,6 +145,11 @@ internal fun PlayerFloatingControlBar(
     // 全屏基准边距 L（唱片架与沉浸共用）：跟随触摸侧，靠左时左边距 = L，靠右时右边距 = L；
     // 只决定水平落点，不改变左右手/镜像的哪一侧判定
     sideMargin: Dp? = null,
+    // 3.5.28 停靠端落位偏移（仅「右停靠 + 钉宽帧」由 queueControlBarDockEndpointsOrNull 提供，其余 null）：
+    // 钉宽帧容器原点=屏左缘，容器居中（maxOffset/2）不再是停靠端正确位置——传入按停靠边缘锚定的
+    // 冻结停靠端偏移后，层过渡插值从它出发（首帧即停靠封面中心），不再先闪到屏幕中部；
+    // null 时沿用容器居中旧路径（左停靠/非钉宽帧/唱片架逐 dp 不变）
+    dockedEndOffset: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
@@ -180,6 +185,8 @@ internal fun PlayerFloatingControlBar(
             }
         }
         val sideOffset = floatingControlBarCenteredOffset(maxOffset)
+        // 停靠端插值起点：钉宽帧右停靠用锚定偏移（同 clampedSideMargin 口径夹紧），其余沿用容器居中
+        val dockedStart = dockedEndOffset?.coerceIn(0.dp, maxOffset) ?: sideOffset
         val settledOnRight = when {
             layerDockProgress != null && controlBarSideChangeInLayerTransition(layerDockProgress) ->
                 controlsOnRight
@@ -197,7 +204,7 @@ internal fun PlayerFloatingControlBar(
         }
         val barOffset = if (layerDockProgress != null) {
             val t = layerDockProgress.coerceIn(0f, 1f)
-            sideOffset + (fullOffset - sideOffset) * t
+            dockedStart + (fullOffset - dockedStart) * t
         } else if (centered) {
             sideOffset
         } else {
