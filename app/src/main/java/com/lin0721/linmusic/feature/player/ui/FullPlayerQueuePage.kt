@@ -489,6 +489,19 @@ internal fun FullPlayerQueuePage(
     val swipeCoverBoundsInRoot: () -> Rect? = {
         if (latestLyricsMode) targetRootBounds else coverCenterBounds.current()
     }
+    // 唱片架整条避让带的纵向余量（px），随密度换算一次
+    val shelfAvoidBandMarginPx = with(LocalDensity.current) { ShelfSwipeAvoidBandMargin.toPx() }
+    // 冲突区域分流判定：沉浸形态沿用居中共享封面矩形避让（不变）；唱片架形态改为
+    // 「全面板宽 × 中心卡纵向区间（含缩放外接）+ 余量」的整条横向避让带——带内起手一律不拦截，
+    // 事件透传给唱片架自身的翻页与惯性，只看起手点纵向坐标（横向覆盖整个面板宽度）
+    val swipeStartHitsConflictZone: (Offset) -> Boolean = { startInRoot ->
+        val bounds = swipeCoverBoundsInRoot()
+        if (latestLyricsMode) {
+            swipeStartsOnQueueCover(startInRoot, bounds)
+        } else {
+            swipeStartsInShelfAvoidBand(startInRoot, bounds, shelfAvoidBandMarginPx)
+        }
+    }
 
     if (pageRendered) {
         ImmersiveTheme(base = colors.base) {
@@ -554,9 +567,9 @@ internal fun FullPlayerQueuePage(
                                 if (!latestCollapseSwipeEnabled || !collapseSwipeStable()) {
                                     return@awaitEachGesture
                                 }
-                                // 起手点换算到 root 坐标后做封面避让
+                                // 起手点换算到 root 坐标后做冲突区域避让（唱片架整条避让带 / 沉浸封面矩形）
                                 val startInRoot = down.position + swipeLayerOriginInRoot
-                                if (swipeStartsOnQueueCover(startInRoot, swipeCoverBoundsInRoot())) {
+                                if (swipeStartHitsConflictZone(startInRoot)) {
                                     return@awaitEachGesture
                                 }
                                 // 方向锁定：只有明确左向横移才认领；竖向/右向在方向确定那一刻放行，
@@ -590,8 +603,9 @@ internal fun FullPlayerQueuePage(
                                 if (!latestExpandSwipeEnabled || !collapseSwipeStable()) {
                                     return@awaitEachGesture
                                 }
+                                // 冲突区域（唱片架整条避让带 / 沉浸封面矩形）内起手不拦截，封面翻页与点击照常
                                 val startInRoot = down.position + swipeLayerOriginInRoot
-                                if (swipeStartsOnQueueCover(startInRoot, swipeCoverBoundsInRoot())) {
+                                if (swipeStartHitsConflictZone(startInRoot)) {
                                     return@awaitEachGesture
                                 }
                                 val claimed = trackDirectionalSwipe(

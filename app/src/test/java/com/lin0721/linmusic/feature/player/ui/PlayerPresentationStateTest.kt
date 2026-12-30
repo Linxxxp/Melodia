@@ -473,4 +473,90 @@ class PlayerPresentationStateTest {
         assertTrue(swipeStartsOnQueueCover(Offset(200f, 300f), Rect(100f, 200f, 300f, 400f)))
         assertFalse(swipeStartsOnQueueCover(Offset(50f, 300f), Rect(100f, 200f, 300f, 400f)))
     }
+
+    @Test
+    fun `shelf avoid band covers full width of cover vertical range with margin`() {
+        // 唱片架形态：避让带 = 全面板宽 × 中心卡纵向区间（含缩放外接的 coverCenterBounds top/bottom）
+        // 各外扩 12dp 余量；只按起手点纵向坐标判定，横向不看位置
+        val density = 3f // 1dp = 3px
+        val marginPx = ShelfSwipeAvoidBandMargin.value * density
+        val oneDpPx = density
+        val cover = Rect(left = 340f, top = 220f, right = 740f, bottom = 620f)
+        val bandTop = cover.top - marginPx
+        val bandBottom = cover.bottom + marginPx
+
+        // 带内起手一律不拦截：面板左右两端、封面左右空白、封面正中；纵向含带边界、边界内 1dp、
+        // 封面矩形上下边缘与中心（缩放外接后带已覆盖）
+        val inBandXs = listOf(0f, 1f, 339f, 540f, 741f, 1079f)
+        val inBandYs = listOf(
+            bandTop, bandTop + oneDpPx, cover.top, cover.top + oneDpPx, 400f,
+            cover.bottom - oneDpPx, cover.bottom, bandBottom - oneDpPx, bandBottom
+        )
+        inBandXs.forEach { x ->
+            inBandYs.forEach { y ->
+                assertTrue(
+                    "点 ($x,$y) 在避让带内，应不拦截透传",
+                    swipeStartsInShelfAvoidBand(Offset(x, y), cover, marginPx)
+                )
+            }
+        }
+
+        // 带外起手正常触发展开/收起：带上/带下（含边界外 1dp）任意横向位置
+        val outsidePoints = listOf(
+            Offset(0f, bandTop - oneDpPx), Offset(540f, bandTop - oneDpPx), Offset(1079f, bandTop - oneDpPx),
+            Offset(0f, 10f), Offset(540f, 100f), Offset(1079f, bandTop - 50f),
+            Offset(0f, bandBottom + oneDpPx), Offset(540f, bandBottom + oneDpPx), Offset(1079f, 700f),
+            Offset(0f, 740f), Offset(540f, bandBottom + 60f), Offset(1079f, 740f)
+        )
+        outsidePoints.forEach { point ->
+            assertFalse(
+                "点 (${point.x},${point.y}) 在避让带外，应可起手触发",
+                swipeStartsInShelfAvoidBand(point, cover, marginPx)
+            )
+        }
+
+        // 封面矩形缺失（尚未布局上报）时视作无冲突，手势照常生效
+        assertFalse(swipeStartsInShelfAvoidBand(Offset(540f, 400f), null, marginPx))
+        // 竖向滑动与点击在带内照常透传：方向分流竖向 PassThrough、点击 Undecided，均不认领收起/展开
+        val bandPoint = Offset(540f, 400f)
+        assertTrue(swipeStartsInShelfAvoidBand(bandPoint, cover, marginPx))
+        assertEquals(SwipeDirectionIntent.PassThrough, swipeDirectionIntent(4f, -60f, 24f))
+        assertEquals(SwipeDirectionIntent.Undecided, swipeDirectionIntent(0f, 0f, 24f))
+        // 带内起手被避让直接放行：即使后续位移/速度达标也不会走到收起/展开判定（起手即 return）
+        val shelfPanelWidth = 1080f
+        fun collapseTriggered(start: Offset): Boolean {
+            // 交互层的分流模拟：起手避让命中即不拦截事件、不进入阈值判定
+            if (swipeStartsInShelfAvoidBand(start, cover, marginPx)) return false
+            if (swipeDirectionIntent(-300f, 0f, 24f) != SwipeDirectionIntent.Left) return false
+            return isFullscreenCollapseSwipe(-300f, -900f, shelfPanelWidth)
+        }
+        assertFalse(collapseTriggered(bandPoint))
+        assertTrue(collapseTriggered(Offset(540f, bandTop - oneDpPx)))
+        assertTrue(collapseTriggered(Offset(540f, bandBottom + oneDpPx)))
+        // 展开手势同一条带：带内右滑不触发，带上方/下方右滑正常触发展开
+        fun expandTriggered(start: Offset): Boolean {
+            if (swipeStartsInShelfAvoidBand(start, cover, marginPx)) return false
+            if (swipeDirectionIntent(300f, 0f, 24f) != SwipeDirectionIntent.Right) return false
+            return isFullscreenExpandSwipe(300f, 900f, shelfPanelWidth)
+        }
+        assertFalse(expandTriggered(bandPoint))
+        assertTrue(expandTriggered(Offset(100f, bandTop - oneDpPx)))
+        assertTrue(expandTriggered(Offset(900f, bandBottom + oneDpPx)))
+    }
+
+    @Test
+    fun `immersive keeps rectangle avoidance while shelf switches to full width band`() {
+        // 沉浸形态判定保持 3.5.21 原样：矩形外（含同纵向高度、横向在矩形外的位置）可触发
+        val immersiveCover = Rect(left = 340f, top = 220f, right = 740f, bottom = 620f)
+        val marginPx = ShelfSwipeAvoidBandMargin.value * 3f
+        assertFalse(swipeStartsOnQueueCover(Offset(100f, 400f), immersiveCover))
+        assertFalse(swipeStartsOnQueueCover(Offset(900f, 400f), immersiveCover))
+        assertTrue(swipeStartsOnQueueCover(Offset(540f, 400f), immersiveCover))
+        // 分流对齐交互层：唱片架带内同一批点在沉浸矩形判定下不会全部命中（横向不再避让）
+        // 这正是两种形态的差异所在，唱片架必须用 swipeStartsInShelfAvoidBand
+        assertTrue(swipeStartsInShelfAvoidBand(Offset(100f, 400f), immersiveCover, marginPx))
+        assertTrue(swipeStartsInShelfAvoidBand(Offset(900f, 400f), immersiveCover, marginPx))
+        // 余量常量固定为 12dp，避免实现偏离规格
+        assertEquals(12.dp, ShelfSwipeAvoidBandMargin)
+    }
 }

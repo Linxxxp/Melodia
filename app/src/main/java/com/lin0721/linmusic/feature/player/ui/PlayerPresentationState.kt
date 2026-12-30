@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 // 队列页的两种内容形态：唱片架 / 沉浸歌词；与播放页一起构成单层宿主的三种状态
@@ -179,10 +180,26 @@ internal fun isFullscreenExpandSwipe(
     panelWidthPx: Float
 ): Boolean = isPresentationSwipeBeyondThreshold(totalDx, releaseVelocityX, panelWidthPx, direction = 1)
 
-// 起手点封面避让：全屏唱片架取封面中心卡片外接框（coverCenterBounds）、
-// 沉浸取居中共享封面外接框，两者都是 root 坐标；矩形内起手不拦截，封面自身拖动/点击照常
+// 起手点封面避让：沉浸取居中共享封面外接框，矩形内起手不拦截，封面自身拖动/点击照常
 internal fun swipeStartsOnQueueCover(startInRoot: Offset, coverBoundsInRoot: Rect?): Boolean =
     coverBoundsInRoot?.contains(startInRoot) == true
+
+// 唱片架形态的整条横向避让带余量：贴边起手（恰好压在带边界上）不再被误判收起/展开
+internal val ShelfSwipeAvoidBandMargin = 12.dp
+
+// 唱片架形态的整条横向避让带：横向覆盖整个面板宽度，因此只按起手点纵向坐标判定（不看横向位置）；
+// 纵向区间沿用 coverCenterBounds 的中心卡外接框（已含缩放/旋转/透视外接）取 top/bottom，
+// 各向外扩 bandMarginPx 余量。带内起手一律不拦截，事件透传给唱片架自身的翻页与惯性；
+// bounds 缺失（尚未布局上报）时视作无冲突，手势照常生效
+internal fun swipeStartsInShelfAvoidBand(
+    startInRoot: Offset,
+    coverBoundsInRoot: Rect?,
+    bandMarginPx: Float
+): Boolean {
+    val bounds = coverBoundsInRoot ?: return false
+    return startInRoot.y >= bounds.top - bandMarginPx &&
+        startInRoot.y <= bounds.bottom + bandMarginPx
+}
 
 // 只有全屏层的沉浸才允许面板铺满宽度并去系统栏 inset；侧边沉浸必须保持停靠面板尺寸
 internal fun panelUsesFullscreenEdgeToEdge(
