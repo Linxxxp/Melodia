@@ -213,7 +213,23 @@ class PlayerPresentationStateTest {
 
         val fullImmersive = sideImmersive
         assertTrue(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = true, fullImmersive))
-        assertEquals(1f, panelContainerWidthProgress(true, 0.3f, true), 0f)
+        // 3.5.30：沉浸展开过渡期间容器宽进度与唱片架同源同帧（0f 容差逐帧相等），
+        // 不再首帧钉满——钉满口径只在过渡结束（进度 ≥ 0.999 稳定全屏）生效
+        for (step in 0..19) {
+            val progress = step / 20f * 0.998f
+            assertEquals(
+                "progress=$progress",
+                panelContainerWidthProgress(true, progress, false),
+                panelContainerWidthProgress(true, progress, true),
+                0f
+            )
+            assertEquals(progress, panelContainerWidthProgress(true, progress, true), 0f)
+        }
+        // 过渡结束（dockT≈1 稳定全屏）才钉满：≥0.999 时沉浸钉 1f，唱片架仍返回进度本身
+        assertEquals(1f, panelContainerWidthProgress(true, 0.999f, true), 0f)
+        assertEquals(1f, panelContainerWidthProgress(true, 0.9995f, true), 0f)
+        assertEquals(1f, panelContainerWidthProgress(true, 1f, true), 0f)
+        assertEquals(0.9994f, panelContainerWidthProgress(true, 0.9994f, false), 0f)
         // 全屏唱片架仍跟随全屏切换动画
         val fullShelf = PlayerLayerState().enterShelf()
         assertFalse(panelUsesFullscreenEdgeToEdge(isPanelFullscreen = true, fullShelf))

@@ -260,16 +260,23 @@ internal fun panelUsesFullscreenEdgeToEdge(
     presentation: PlayerLayerState
 ): Boolean = isPanelFullscreen && presentation.lyricsFullScreen
 
-// 面板容器宽度进度：全屏沉浸直接 1，其余（含全屏↔侧边双向切换过程）统一跟随全屏切换动画。
+// 面板容器宽度进度：全部路径（唱片架、沉浸、双向切换过程）统一跟随全屏切换动画连续插值。
+// 3.5.30：沉浸展开不再首帧钉满——edge-to-edge 沉浸的钉满口径只在过渡结束后生效
+// （进度 ≥ 0.999 稳定全屏；稳定态 panelFullscreenProgress 本身恒为 1，口径仅是显式声明），
+// 过渡期间沉浸与唱片架同源同帧（同一 panelFullscreenProgress，即 dockT），
+// 不再出现「容器宽已满、dockT 还在起步」的钉宽帧。
 // 离开全屏的瞬间 isPanelFullscreen 会先变 false，但 panelFullscreenProgress 仍在从 1 回到 0，
 // 这里不能再按 !isPanelFullscreen 一刀切成 0，否则容器宽度会直接跳变，过渡动画消失。
 internal fun panelContainerWidthProgress(
     isPanelFullscreen: Boolean,
     panelFullscreenProgress: Float,
     fullscreenEdgeToEdgeLyrics: Boolean
-): Float = when {
-    isPanelFullscreen && fullscreenEdgeToEdgeLyrics -> 1f
-    else -> panelFullscreenProgress.coerceIn(0f, 1f)
+): Float {
+    val progress = panelFullscreenProgress.coerceIn(0f, 1f)
+    return when {
+        isPanelFullscreen && fullscreenEdgeToEdgeLyrics && progress >= 0.999f -> 1f
+        else -> progress
+    }
 }
 
 // 传给播放面板的「最终铺开宽度」：内容层在面板停靠时让出面板宽度 + 间隙，

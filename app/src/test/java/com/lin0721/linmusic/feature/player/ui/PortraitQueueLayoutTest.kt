@@ -657,85 +657,74 @@ class PortraitQueueLayoutTest {
         }
     }
 
-    // —— 3.5.26 右侧停靠 × 沉浸闪跳修复（先量化再改）——
-    // 复现取值（车机横屏 1920 全屏、面板 440、容器 448、封面 260）：
-    // 进入全屏沉浸的整个过渡期间 panelContainerWidthProgress 被 edge-to-edge 沉浸钉为 1（容器恒全屏宽），
-    // 而 dockT 仍在 0→1 动画。容器 TopEnd 对齐时原点 = 屏宽 − 容器宽 = 0（全屏宽下），旧列偏移公式
-    // layoutLeft = lerp(dockedLayoutLeft, fullLayoutLeft, dockT)（横屏两端恒 0）把停靠端几何画在容器原点处，
-    // 即封面首帧绝对 left = 0 + (448−260)/2 = 94dp（屏幕左缘），而正确停靠位置 = 1920 − 448 + 94 = 1566dp，
-    // 偏差 = 1472dp = 实时容器宽 − 停靠布局宽。左停靠容器原点恒 0 与停靠锚点重合，同帧正确——这就是
-    // 「左侧没问题、右侧是坏的」的根因表达式。唱片架无此问题：全屏唱片架封面在容器内居中（与原点无关），
-    // 且唱片架不满足 lyricsFullScreen、容器宽度从不被钉满，宽度与 dockT 同源同帧。
+    // —— 3.5.26 右侧停靠 × 沉浸闪跳 → 3.5.30 机制对齐（钉宽口径退役）——
+    // 3.5.26–3.5.29 的根因：进入全屏沉浸时 panelContainerWidthProgress 首帧被钉为 1
+    // （容器恒全屏宽）而 dockT 仍在 0→1 动画，容器 TopEnd 对齐时原点 = 屏宽 − 容器宽 = 0（屏左缘），
+    // 右停靠封面首帧被画到停靠左侧的镜像位置再滑向全屏端；为此给控制栏/歌词盒/wideProgress
+    // 逐处加「冻结端点插值」补偿。3.5.30 改机制本身：沉浸展开容器宽随 dockT 连续插值
+    // （与唱片架同源同帧），只在过渡结束（进度 ≥ 0.999 稳定全屏）才钉满 edge-to-edge——
+    // 钉宽帧不复存在，锚定偏移/控制栏冻结端点/wideProgress 钉宽分支/左停靠歌词盒钉宽分支全部删除。
+    // 首帧容器宽 = 停靠宽，容器原点（右停靠 TopEnd）= 屏宽 − 停靠宽 = 停靠边缘，
+    // 停靠端几何按容器内列偏移落位即正确（复现取值：1920 全屏、面板 440、容器 448、封面 260）。
 
     @Test
-    fun `right dock immersive pinned-width first frame lands at the docked edge`() {
-        val liveMaxWidth = 1920.dp
+    fun `right dock immersive first frame lands at the docked edge via container origin`() {
+        val screenW = 1920.dp
         val dockedLayoutWidth = 448.dp
         val dockedColumnWidth = 448.dp
         val sidebar = 440.dp
         val fullscreenLayoutWidth = 1920.dp
         val cover = 260.dp
         val rel = queueDockedCoverLeftRel(dockedColumnWidth, cover) // 94
-        // 旧路径（修复前）：横屏两端列偏移恒 0，停靠端几何画在容器原点（屏幕左缘）
-        val legacyLayoutLeft = lerpDp(
-            queueLayoutLeft(false, dockedLayoutWidth, dockedColumnWidth),
-            queueFullscreenLayoutLeft(false, fullscreenLayoutWidth, liveMaxWidth, sidebar),
-            0f
-        )
-        assertEquals(0.dp.value, legacyLayoutLeft.value, 1e-4f)
-        val legacyAbsLeft = legacyLayoutLeft + rel
-        assertEquals(94.dp.value, legacyAbsLeft.value, 1e-4f)
-        // 正确值：停靠端锚定到停靠边缘（右停靠 = 实时容器宽 − 停靠布局宽）
-        val fixedLayoutLeft = queueImmersiveLayoutLeft(
+        // 展开触发帧（dockT=0）：实时容器宽 = 停靠宽，右停靠容器原点 = 屏宽 − 停靠宽
+        val firstFrameLiveMaxWidth = dockedLayoutWidth
+        val layoutLeft = queueImmersiveLayoutLeft(
             isPortrait = false,
-            panelAtStart = false,
-            widthPinnedByEdgeToEdgeLyrics = true,
-            liveMaxWidth = liveMaxWidth,
+            liveMaxWidth = firstFrameLiveMaxWidth,
             dockedLayoutWidth = dockedLayoutWidth,
             dockedColumnWidth = dockedColumnWidth,
             fullscreenLayoutWidth = fullscreenLayoutWidth,
             sidebarWidth = sidebar,
             dockT = 0f
         )
-        assertEquals(1472.dp.value, fixedLayoutLeft.value, 1e-4f)
-        assertEquals((liveMaxWidth - dockedLayoutWidth).value, fixedLayoutLeft.value, 1e-4f)
-        val fixedAbsLeft = fixedLayoutLeft + rel
-        assertEquals(1566.dp.value, fixedAbsLeft.value, 1e-4f)
-        // 与左停靠镜像恒等：右侧封面 left + 封面宽 == 屏宽 − 左侧封面 left
-        val leftDockAbsLeft = queueImmersiveLayoutLeft(
+        assertEquals(0.dp.value, layoutLeft.value, 1e-4f)
+        val rightAbsLeft = (screenW - dockedLayoutWidth) + layoutLeft + rel
+        assertEquals(1566.dp.value, rightAbsLeft.value, 1e-4f)
+        // 与左停靠镜像恒等：右侧封面 left + 封面宽 == 屏宽 − 左侧封面 left（左停靠原点恒屏左）
+        val leftAbsLeft = queueImmersiveLayoutLeft(
             isPortrait = false,
-            panelAtStart = true,
-            widthPinnedByEdgeToEdgeLyrics = true,
-            liveMaxWidth = liveMaxWidth,
+            liveMaxWidth = firstFrameLiveMaxWidth,
             dockedLayoutWidth = dockedLayoutWidth,
             dockedColumnWidth = dockedColumnWidth,
             fullscreenLayoutWidth = fullscreenLayoutWidth,
             sidebarWidth = sidebar,
             dockT = 0f
         ) + rel
-        assertEquals(94.dp.value, leftDockAbsLeft.value, 1e-4f)
-        assertEquals((liveMaxWidth - leftDockAbsLeft).value, fixedAbsLeft.value + cover.value, 1e-4f)
-        // 竖屏（平板竖屏面板 388/380、全屏 800）：错误帧 64dp（屏幕左缘）、正确 476dp，偏差 412dp
-        val portraitFixed = queueImmersiveLayoutLeft(
+        assertEquals(94.dp.value, leftAbsLeft.value, 1e-4f)
+        assertEquals((screenW - leftAbsLeft).value, rightAbsLeft.value + cover.value, 1e-4f)
+        // 竖屏（平板竖屏面板 388/380、全屏 800）：首帧封面 476dp = 原点 412 + 列偏移 4 + 列内居中 60
+        val portraitLayoutLeft = queueImmersiveLayoutLeft(
             isPortrait = true,
-            panelAtStart = false,
-            widthPinnedByEdgeToEdgeLyrics = true,
-            liveMaxWidth = 800.dp,
+            liveMaxWidth = 388.dp,
             dockedLayoutWidth = 388.dp,
             dockedColumnWidth = 380.dp,
             fullscreenLayoutWidth = 800.dp,
             sidebarWidth = 380.dp,
             dockT = 0f
-        ) + queueDockedCoverLeftRel(380.dp, cover)
-        assertEquals(476.dp.value, portraitFixed.value, 1e-4f)
-        assertEquals((800.dp - 388.dp).value, portraitFixed.value - 64.dp.value, 1e-4f)
+        )
+        assertEquals(
+            ((800.dp - 388.dp) + portraitLayoutLeft + queueDockedCoverLeftRel(380.dp, cover)).value,
+            476.dp.value,
+            1e-4f
+        )
     }
 
     @Test
-    fun `right dock immersive pinned-width transition stays monotonic inside endpoint envelope`() {
-        // 四组合采样：沉浸/唱片架 × 左/右停靠，dockT 0→1 逐帧采样封面绝对 left。
-        // 首帧（dockT=0、容器被钉满）必须已经在目标停靠位置；全程单调不出两端包络。
-        val liveMaxWidth = 1920.dp
+    fun `immersive cover transition stays monotonic inside endpoint envelope under continuous width`() {
+        // 四组合采样：沉浸/唱片架共用同一套表达式（左/右停靠），dockT 0→1 逐帧采样封面绝对 left。
+        // 容器宽随 dockT 连续插值（3.5.30 机制），右停靠容器原点 = 屏宽 − 实时容器宽；
+        // 首帧（dockT=0、容器=停靠宽）已经在目标停靠位置；全程单调不出两端包络。
+        val screenW = 1920.dp
         val dockedLayoutWidth = 448.dp
         val dockedColumnWidth = 448.dp
         val sidebar = 440.dp
@@ -755,18 +744,18 @@ class PortraitQueueLayoutTest {
             )
         }
         fun coverAbsLeft(panelAtStart: Boolean, t: Float): Dp {
+            val containerW = lerpDp(dockedLayoutWidth, screenW, t)
+            val origin = if (panelAtStart) 0.dp else screenW - containerW
             val layoutLeft = queueImmersiveLayoutLeft(
                 isPortrait = false,
-                panelAtStart = panelAtStart,
-                widthPinnedByEdgeToEdgeLyrics = true,
-                liveMaxWidth = liveMaxWidth,
+                liveMaxWidth = containerW,
                 dockedLayoutWidth = dockedLayoutWidth,
                 dockedColumnWidth = dockedColumnWidth,
                 fullscreenLayoutWidth = fullscreenLayoutWidth,
                 sidebarWidth = sidebar,
                 dockT = t
             )
-            return layoutLeft + queueCoverRectAt(dockedRect, fullRectFor(panelAtStart), t).left
+            return origin + layoutLeft + queueCoverRectAt(dockedRect, fullRectFor(panelAtStart), t).left
         }
         // 首帧：左右停靠封面中心必须互为镜像且都落在各自停靠面板内（不是屏幕居中/对侧）
         val leftFirst = coverAbsLeft(panelAtStart = true, t = 0f)
@@ -774,11 +763,11 @@ class PortraitQueueLayoutTest {
         assertEquals(94.dp.value, leftFirst.value, 1e-4f)
         assertEquals(1566.dp.value, rightFirst.value, 1e-4f)
         assertEquals(
-            liveMaxWidth.value - (leftFirst.value + dockedCover.value),
+            screenW.value - (leftFirst.value + dockedCover.value),
             rightFirst.value,
             1e-4f
         )
-        val screenCenter = (liveMaxWidth - dockedCover).value / 2f
+        val screenCenter = (screenW - dockedCover).value / 2f
         assertTrue(
             "leftFirst=$leftFirst not near screen center",
             kotlin.math.abs(leftFirst.value - screenCenter) > 100f
@@ -790,17 +779,7 @@ class PortraitQueueLayoutTest {
         // 全程单调（去程 + 回程，方向由两端位置决定），不出两端包络
         for (panelAtStart in listOf(true, false)) {
             val fullRect = fullRectFor(panelAtStart)
-            val fullAbs = queueImmersiveLayoutLeft(
-                isPortrait = false,
-                panelAtStart = panelAtStart,
-                widthPinnedByEdgeToEdgeLyrics = true,
-                liveMaxWidth = liveMaxWidth,
-                dockedLayoutWidth = dockedLayoutWidth,
-                dockedColumnWidth = dockedColumnWidth,
-                fullscreenLayoutWidth = fullscreenLayoutWidth,
-                sidebarWidth = sidebar,
-                dockT = 1f
-            ) + fullRect.left
+            val fullAbs = coverAbsLeft(panelAtStart, 1f)
             val first = coverAbsLeft(panelAtStart, 0f).value
             val direction = if (fullAbs.value >= first) 1f else -1f
             var previous = first
@@ -829,36 +808,42 @@ class PortraitQueueLayoutTest {
     }
 
     @Test
-    fun `left dock immersive values are dp-identical to the legacy path under pinned width`() {
-        // 左侧回归不变：锚定偏移对停靠左侧恒为 0，钉宽帧下左停靠列偏移与旧公式逐 dp 相等
-        val liveMaxWidth = 1920.dp
+    fun `immersive layout left equals the frozen endpoint lerp for any live width and dock side`() {
+        // 3.5.30 锚定偏移删除后，queueImmersiveLayoutLeft 对任意实时容器宽、两条停靠侧、
+        // 横竖屏都恒等于冻结端点 lerp（queueLayoutLeft(docked) → queueFullscreenLayoutLeft(full)）：
+        // 容器宽随 dockT 线性插值后冻结端点与实时表达式逐 dp 相等，不存在停靠侧分支
         val dockedLayoutWidth = 448.dp
         val dockedColumnWidth = 448.dp
         val sidebar = 440.dp
         val fullscreenLayoutWidth = 1920.dp
         for (isPortrait in listOf(true, false)) {
-            for (step in 0..20) {
-                val t = step / 20f
-                val legacy = lerpDp(
-                    queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth),
-                    queueFullscreenLayoutLeft(isPortrait, fullscreenLayoutWidth, liveMaxWidth, sidebar),
-                    t
-                )
-                val current = queueImmersiveLayoutLeft(
-                    isPortrait = isPortrait,
-                    panelAtStart = true,
-                    widthPinnedByEdgeToEdgeLyrics = true,
-                    liveMaxWidth = liveMaxWidth,
-                    dockedLayoutWidth = dockedLayoutWidth,
-                    dockedColumnWidth = dockedColumnWidth,
-                    fullscreenLayoutWidth = fullscreenLayoutWidth,
-                    sidebarWidth = sidebar,
-                    dockT = t
-                )
-                assertEquals("portrait=$isPortrait t=$t", legacy.value, current.value, 1e-4f)
+            for (liveMaxWidth in listOf(448.dp, 560.dp, 1200.dp, 1920.dp)) {
+                for (step in 0..20) {
+                    val t = step / 20f
+                    val legacy = lerpDp(
+                        queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth),
+                        queueFullscreenLayoutLeft(isPortrait, fullscreenLayoutWidth, liveMaxWidth, sidebar),
+                        t
+                    )
+                    val current = queueImmersiveLayoutLeft(
+                        isPortrait = isPortrait,
+                        liveMaxWidth = liveMaxWidth,
+                        dockedLayoutWidth = dockedLayoutWidth,
+                        dockedColumnWidth = dockedColumnWidth,
+                        fullscreenLayoutWidth = fullscreenLayoutWidth,
+                        sidebarWidth = sidebar,
+                        dockT = t
+                    )
+                    assertEquals(
+                        "portrait=$isPortrait liveMaxWidth=$liveMaxWidth t=$t",
+                        legacy.value,
+                        current.value,
+                        1e-4f
+                    )
+                }
             }
         }
-        // 竖屏左停靠钉宽帧同样逐 dp 相等（388 容器 / 380 列）
+        // 竖屏平板组合（388 容器 / 380 列 / 800 全屏）同样恒等
         assertEquals(
             lerpDp(
                 queueLayoutLeft(true, 388.dp, 380.dp),
@@ -867,8 +852,6 @@ class PortraitQueueLayoutTest {
             ).value,
             queueImmersiveLayoutLeft(
                 isPortrait = true,
-                panelAtStart = true,
-                widthPinnedByEdgeToEdgeLyrics = true,
                 liveMaxWidth = 800.dp,
                 dockedLayoutWidth = 388.dp,
                 dockedColumnWidth = 380.dp,
@@ -877,32 +860,6 @@ class PortraitQueueLayoutTest {
                 dockT = 0f
             ).value,
             1e-4f
-        )
-    }
-
-    @Test
-    fun `docked edge anchor offset applies only to right dock under pinned width`() {
-        // 锚定偏移真值表：左停靠恒 0；右停靠仅在钉宽帧生效；静止停靠（实时宽==停靠宽）两侧都 0
-        assertEquals(
-            0.dp,
-            queueDockedEdgeAnchorOffset(panelAtStart = true, widthPinned = true, liveMaxWidth = 1920.dp, dockedLayoutWidth = 448.dp)
-        )
-        assertEquals(
-            0.dp,
-            queueDockedEdgeAnchorOffset(panelAtStart = false, widthPinned = false, liveMaxWidth = 1920.dp, dockedLayoutWidth = 448.dp)
-        )
-        assertEquals(
-            0.dp,
-            queueDockedEdgeAnchorOffset(panelAtStart = false, widthPinned = true, liveMaxWidth = 448.dp, dockedLayoutWidth = 448.dp)
-        )
-        assertEquals(
-            1472.dp,
-            queueDockedEdgeAnchorOffset(panelAtStart = false, widthPinned = true, liveMaxWidth = 1920.dp, dockedLayoutWidth = 448.dp)
-        )
-        // 实时宽意外小于停靠宽时夹 0，不出负偏移
-        assertEquals(
-            0.dp,
-            queueDockedEdgeAnchorOffset(panelAtStart = false, widthPinned = true, liveMaxWidth = 400.dp, dockedLayoutWidth = 448.dp)
         )
     }
 
@@ -920,8 +877,6 @@ class PortraitQueueLayoutTest {
         for (panelAtStart in listOf(true, false)) {
             val immersiveDockedLeft = queueImmersiveLayoutLeft(
                 isPortrait = false,
-                panelAtStart = panelAtStart,
-                widthPinnedByEdgeToEdgeLyrics = false,
                 liveMaxWidth = liveMaxWidth,
                 dockedLayoutWidth = column,
                 dockedColumnWidth = column,
@@ -936,8 +891,6 @@ class PortraitQueueLayoutTest {
             val shelfFullLeft = queueFullscreenLayoutLeft(true, liveMaxWidth, liveMaxWidth, sidebar)
             val immersiveFullLeft = queueImmersiveLayoutLeft(
                 isPortrait = true,
-                panelAtStart = panelAtStart,
-                widthPinnedByEdgeToEdgeLyrics = false,
                 liveMaxWidth = liveMaxWidth,
                 dockedLayoutWidth = column,
                 dockedColumnWidth = column,
@@ -1059,202 +1012,82 @@ class PortraitQueueLayoutTest {
     }
 
     // ------------------------------------------------------------------
-    // 3.5.28 问题一：右停靠钉宽帧控制栏两端冻结落位
+    // 3.5.30：控制栏钉宽帧冻结端点（queueControlBarDockEndpointsOrNull / dockedEndOffset）已删除
     // ------------------------------------------------------------------
 
-    // 右停靠展开首帧控制栏中心 = 镜像停靠封面中心（3.5.27 的 876dp/992dp 同组口径），
-    // dockT 0→1 采样单调、不出屏中极值；左停靠/非钉宽帧/静止停靠返回 null 走旧路径
+    // 容器宽随 dockT 连续插值后，控制栏旧路径（容器居中起点 + 逐帧 fullOffset，唱片架同一套表达式）
+    // 在 dockT=0 的起点就是停靠容器居中 = 停靠封面中心，逐帧随实时宽连续推进、与唱片架逐 dp 同源。
+    // 本测试按生产表达式（FullPlayerQueuePage 的 controlBarSideMargin 表达式 + PlayerFloatingControlBar
+    // 的 barOffset 公式）模拟两条停靠侧的沉浸展开轨迹：首帧 = 停靠静止态、末帧 = 全屏静止态、
+    // 相邻帧差 ≤ 80dp（无阶跃）、不出屏中极值（唱片架路径本身允许向屏中的平滑漂移再折回，
+    // 只排除「闪到屏中」的阶跃）
     @Test
-    fun `right dock pinned control bar first frame lands on mirror docked cover center`() {
-        val liveMaxWidth = 1200.dp
-        val dockedLayoutWidth = 416.dp
-        val dockedColumnWidth = 416.dp
+    fun `immersive expand control bar rides the live-width old path like the shelf`() {
+        val screenW = 1920.dp
+        val dockedW = 448.dp
         val sidebar = 440.dp
-        val fullscreenLayoutWidth = 1200.dp
-        val barWidth = floatingControlBarWidth(liveMaxWidth)
-        val maxOffset = liveMaxWidth - barWidth
-        val fullRect = queueFullscreenCoverRect(
-            isPortrait = false,
-            panelAtStart = false,
-            fullLayoutWidth = fullscreenLayoutWidth,
-            fullCoverSize = 260.dp,
-            fullCoverTop = 390.dp,
-            coverLeftInset = 68.dp
-        )
-        val endpoints = queueControlBarDockEndpointsOrNull(
-            panelAtStart = false,
-            widthPinned = true,
-            isPortrait = false,
-            liveMaxWidth = liveMaxWidth,
-            dockedLayoutWidth = dockedLayoutWidth,
-            dockedColumnWidth = dockedColumnWidth,
-            fullscreenLayoutWidth = fullscreenLayoutWidth,
-            sidebarWidth = sidebar,
-            barWidth = barWidth,
-            fullEndCoverCenterRel = fullRect.left + fullRect.size / 2
-        )
-        // 首帧落位：停靠端 = 停靠边缘锚定偏移 + 停靠列内居中，与 3.5.27 入场落位公式同值
-        // （maxOffset − L，L = queueControlBarSideMargin(1200, 208, 232) = 92）
-        val entrySideL = queueControlBarSideMargin(
-            availableWidth = liveMaxWidth,
-            coverCenterFromEdge = dockedColumnWidth / 2,
-            barWidth = barWidth
-        )
-        assertEquals(92.dp, entrySideL)
-        assertEquals(maxOffset - entrySideL, endpoints!!.dockedEndOffset)
-        assertEquals(876.dp, endpoints.dockedEndOffset)
-        // 首帧控制栏水平中心 = 镜像停靠封面中心（992dp = 1200 − 208）
-        assertEquals(liveMaxWidth - dockedColumnWidth / 2, endpoints.dockedEndOffset + barWidth / 2)
-        assertEquals(liveMaxWidth - 208.dp, endpoints.dockedEndOffset + barWidth / 2)
-        // 末帧落位：全屏端 offset = maxOffset − 冻结全屏 L，中心 = 全屏封面中心
-        val fullEndOffset = maxOffset - endpoints.fullEndMargin
-        assertEquals(
-            fullRect.left + fullRect.size / 2,
-            fullEndOffset + barWidth / 2
-        )
-        // dockT 0→1 采样：中心单调、不出两端包络、无屏中极值
-        var previousCenter = (endpoints.dockedEndOffset + barWidth / 2).value
-        var step = 0
-        while (step <= 20) {
-            val t = step / 20f
-            val offset = endpoints.dockedEndOffset + (fullEndOffset - endpoints.dockedEndOffset) * t
-            val center = (offset + barWidth / 2).value
-            assertTrue("t=$t center=$center not monotonic", center >= previousCenter - 1e-4f)
-            assertTrue(
-                "t=$t center=$center crossed screen middle",
-                kotlin.math.abs(center - (liveMaxWidth / 2).value) > 100f
+        val fullscreenLayoutWidth = 1920.dp
+        val dockedCover = 260.dp
+        val fullCover = 300.dp
+        val dockedRect = queueDockedCoverRect(dockedW, dockedCover, 88.dp)
+        for (panelAtStart in listOf(true, false)) {
+            val fullRect = queueFullscreenCoverRect(
+                isPortrait = false, panelAtStart = panelAtStart,
+                fullLayoutWidth = fullscreenLayoutWidth, fullCoverSize = fullCover,
+                fullCoverTop = 390.dp, coverLeftInset = 68.dp
             )
-            previousCenter = center
-            step++
-        }
-        // 3.5.29：左停靠钉宽帧不再走 null（扩展为两端冻结），非钉宽帧/静止停靠仍走旧路径（null）
-        val leftDockPinned = queueControlBarDockEndpointsOrNull(
-            panelAtStart = true, widthPinned = true, isPortrait = false,
-            liveMaxWidth = liveMaxWidth, dockedLayoutWidth = 416.dp, dockedColumnWidth = 416.dp,
-            fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar,
-            barWidth = barWidth, fullEndCoverCenterRel = 208.dp
-        )!!
-        // 左停靠停靠端 = 列偏移 + 停靠列内容器居中 = 静止停靠态落位（非屏中）
-        assertEquals(
-            floatingControlBarCenteredOffset(416.dp - barWidth),
-            leftDockPinned.dockedEndOffset
-        )
-        assertEquals(
-            null,
-            queueControlBarDockEndpointsOrNull(
-                panelAtStart = false, widthPinned = false, isPortrait = false,
-                liveMaxWidth = liveMaxWidth, dockedLayoutWidth = 416.dp, dockedColumnWidth = 416.dp,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar,
-                barWidth = barWidth, fullEndCoverCenterRel = 208.dp
-            )
-        )
-        // 静止停靠宽度组合（liveMaxWidth == 停靠布局宽，锚定偏移 = 0）：停靠端仍 = 停靠静止落位 92dp，
-        // 与展开首帧口径一致（生产中静止停靠 widthPinned=false 走 null 旧路径，上面已断言）
-        val staticWidthEndpoints = queueControlBarDockEndpointsOrNull(
-            panelAtStart = false, widthPinned = true, isPortrait = false,
-            liveMaxWidth = 416.dp, dockedLayoutWidth = 416.dp, dockedColumnWidth = 416.dp,
-            fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar,
-            barWidth = barWidth, fullEndCoverCenterRel = 208.dp
-        )!!
-        assertEquals(
-            floatingControlBarCenteredOffset(416.dp - barWidth),
-            staticWidthEndpoints.dockedEndOffset
-        )
-    }
-
-    // 左停靠钉宽帧（3.5.29 修复）：停靠端冻结为静止停靠落位（首帧不再从停靠位跳屏中），
-    // 全屏端与旧路径 dockT=1 逐 dp 相等；非钉宽帧（收缩/唱片架）恒 null 走旧表达式
-    @Test
-    fun `left dock pinned control bar freezes the docked settled offset as the expand start`() {
-        val liveMaxWidth = 1200.dp
-        val dockedLayoutWidth = 448.dp
-        val dockedColumnWidth = 448.dp
-        val sidebar = 440.dp
-        val fullscreenLayoutWidth = 1200.dp
-        val barWidth = floatingControlBarWidth(liveMaxWidth)
-        val maxOffset = liveMaxWidth - barWidth
-        // 3.5.29：左停靠钉宽帧返回冻结端点（修复前 null → 旧路径首帧 484dp 屏中跳变）
-        val endpoints = queueControlBarDockEndpointsOrNull(
-            panelAtStart = true, widthPinned = true, isPortrait = false,
-            liveMaxWidth = liveMaxWidth, dockedLayoutWidth = dockedLayoutWidth,
-            dockedColumnWidth = dockedColumnWidth, fullscreenLayoutWidth = fullscreenLayoutWidth,
-            sidebarWidth = sidebar, barWidth = barWidth, fullEndCoverCenterRel = 198.dp
-        )!!
-        // 首帧 = 停靠静止态：列偏移 + 停靠列内容器居中，与 dockT=0 旧路径 sideOffset 逐 dp 相等
-        val dockedSettledOffset = floatingControlBarCenteredOffset(dockedColumnWidth - barWidth)
-        assertEquals(108.dp, dockedSettledOffset)
-        assertEquals(dockedSettledOffset, endpoints.dockedEndOffset)
-        assertEquals(
-            queueLayoutLeft(false, dockedLayoutWidth, dockedColumnWidth) +
-                queueControlBarSideMargin(
-                    availableWidth = dockedColumnWidth,
-                    coverCenterFromEdge = dockedColumnWidth / 2,
+            fun barCenterAt(t: Float): Dp {
+                val containerW = lerpDp(dockedW, screenW, t)
+                val origin = if (panelAtStart) 0.dp else screenW - containerW
+                val layoutLeft = queueImmersiveLayoutLeft(
+                    isPortrait = false,
+                    liveMaxWidth = containerW,
+                    dockedLayoutWidth = dockedW,
+                    dockedColumnWidth = dockedW,
+                    fullscreenLayoutWidth = fullscreenLayoutWidth,
+                    sidebarWidth = sidebar,
+                    dockT = t
+                )
+                val coverRect = queueCoverRectAt(dockedRect, fullRect, t)
+                val coverCenterRel = coverRect.left + coverRect.size / 2
+                val coverCenterFromEdge = if (panelAtStart) coverCenterRel else containerW - coverCenterRel
+                val barWidth = floatingControlBarWidth(containerW)
+                val margin = queueControlBarSideMargin(
+                    availableWidth = containerW,
+                    coverCenterFromEdge = coverCenterFromEdge,
                     barWidth = barWidth
-                ),
-            endpoints.dockedEndOffset
-        )
-        // 末帧 = 全屏静止态：与旧路径 dockT=1 逐 dp 相等（左入场 offset = 冻结全屏 L）
-        val fullRect = queueFullscreenCoverRect(
-            isPortrait = false, panelAtStart = true,
-            fullLayoutWidth = fullscreenLayoutWidth, fullCoverSize = 260.dp,
-            fullCoverTop = 390.dp, coverLeftInset = 68.dp
-        )
-        val legacyFullOffset = queueControlBarSideMargin(
-            availableWidth = liveMaxWidth,
-            coverCenterFromEdge = fullRect.left + fullRect.size / 2,
-            barWidth = barWidth
-        ) + queueFullscreenLayoutLeft(false, fullscreenLayoutWidth, liveMaxWidth, sidebar)
-        assertEquals(82.dp, legacyFullOffset)
-        assertEquals(legacyFullOffset, endpoints.fullEndMargin)
-        // dockT 0→1 采样：从停靠位单调滑向全屏位，首帧不再跳屏中（旧路径 484dp），不出屏中极值
-        var previousOffset = endpoints.dockedEndOffset.value
-        var step = 0
-        while (step <= 20) {
-            val t = step / 20f
-            val offset = endpoints.dockedEndOffset + (legacyFullOffset - endpoints.dockedEndOffset) * t
-            assertTrue("t=$t offset=$offset not monotonic", offset.value <= previousOffset + 1e-4f)
-            assertTrue(
-                "t=$t offset=$offset crossed screen middle",
-                kotlin.math.abs(offset.value - (liveMaxWidth / 2).value) > 100f
-            )
-            previousOffset = offset.value
-            step++
+                ) + layoutLeft
+                val maxOffset = (containerW - barWidth).coerceAtLeast(0.dp)
+                val sideOffset = floatingControlBarCenteredOffset(maxOffset)
+                val clamped = margin.coerceIn(0.dp, maxOffset)
+                val fullOffset = if (panelAtStart) clamped else (maxOffset - clamped)
+                val barOffset = sideOffset + (fullOffset - sideOffset) * t
+                return origin + barOffset + barWidth / 2
+            }
+            // 首帧 = 停靠静止态：控制栏中心 = 停靠封面中心（左 224dp / 右镜像 1696dp）
+            val dockedCoverCenter = dockedRect.left + dockedCover / 2
+            val firstCenter = barCenterAt(0f)
+            val expectedFirstCenter = if (panelAtStart) dockedCoverCenter else screenW - dockedCoverCenter
+            assertEquals(expectedFirstCenter.value, firstCenter.value, 1e-4f)
+            // 末帧 = 全屏静止态：控制栏中心 = 全屏封面中心（绝对坐标；稳定全屏容器原点 = 0，
+            // fullRect.left 本就是屏幕坐标，左右停靠同式）
+            val fullCoverCenterAbs = fullRect.left + fullRect.size / 2
+            assertEquals(fullCoverCenterAbs.value, barCenterAt(1f).value, 1e-4f)
+            // 相邻帧差 ≤ 80dp（无阶跃）、不出屏中极值
+            var previous = firstCenter.value
+            for (step in 1..20) {
+                val center = barCenterAt(step / 20f).value
+                assertTrue(
+                    "panelAtStart=$panelAtStart t=${step / 20f} center step $previous->$center",
+                    kotlin.math.abs(center - previous) <= 80f
+                )
+                assertTrue(
+                    "panelAtStart=$panelAtStart t=${step / 20f} center=$center crossed screen middle",
+                    kotlin.math.abs(center - (screenW / 2).value) > 100f
+                )
+                previous = center
+            }
         }
-        assertEquals(108.dp.value, endpoints.dockedEndOffset.value, 1e-4f)
-        assertEquals(95.dp.value, (endpoints.dockedEndOffset +
-            (legacyFullOffset - endpoints.dockedEndOffset) * 0.5f).value, 1e-4f)
-        assertEquals(82.dp.value, previousOffset, 1e-4f)
-        // 非钉宽帧（唱片架两态、沉浸收缩全程）：恒 null 走旧路径逐 dp 不变
-        assertEquals(
-            null,
-            queueControlBarDockEndpointsOrNull(
-                panelAtStart = true, widthPinned = false, isPortrait = false,
-                liveMaxWidth = liveMaxWidth, dockedLayoutWidth = dockedLayoutWidth,
-                dockedColumnWidth = dockedColumnWidth, fullscreenLayoutWidth = fullscreenLayoutWidth,
-                sidebarWidth = sidebar, barWidth = barWidth, fullEndCoverCenterRel = 198.dp
-            )
-        )
-        assertEquals(
-            null,
-            queueControlBarDockEndpointsOrNull(
-                panelAtStart = false, widthPinned = false, isPortrait = false,
-                liveMaxWidth = liveMaxWidth, dockedLayoutWidth = dockedLayoutWidth,
-                dockedColumnWidth = dockedColumnWidth, fullscreenLayoutWidth = fullscreenLayoutWidth,
-                sidebarWidth = sidebar, barWidth = barWidth, fullEndCoverCenterRel = 198.dp
-            )
-        )
-        // 竖屏左停靠钉宽帧：停靠端 = 列偏移 + 停靠列内容器居中，与静止 sideOffset 逐 dp 相等
-        val portraitEndpoints = queueControlBarDockEndpointsOrNull(
-            panelAtStart = true, widthPinned = true, isPortrait = true,
-            liveMaxWidth = 800.dp, dockedLayoutWidth = 388.dp, dockedColumnWidth = 380.dp,
-            fullscreenLayoutWidth = 800.dp, sidebarWidth = 380.dp,
-            barWidth = barWidth, fullEndCoverCenterRel = 190.dp
-        )!!
-        assertEquals(
-            queueLayoutLeft(true, 388.dp, 380.dp) +
-                floatingControlBarCenteredOffset(380.dp - barWidth),
-            portraitEndpoints.dockedEndOffset
-        )
     }
 
     // ------------------------------------------------------------------
@@ -1263,7 +1096,8 @@ class PortraitQueueLayoutTest {
 
     // 右停靠全屏端盒宽 = fullLyricsWidthRel（封面让位同源），左右边距与左停靠互为镜像、
     // 同一可用宽度；停靠端 = 旧停靠盒宽（首帧不阶跃）；字号分母 fullLyricsWidthRel 不变；
-    // 左停靠/竖屏恒走旧表达式逐 dp 不变
+    // 3.5.30 左停靠/竖屏恒走旧表达式（实时容器宽口径，容器宽连续插值后逐帧连续）；
+    // 右停靠镜像分支保留（3.5.28 镜像语义 + 收缩路径共用，非钉宽补偿）
     @Test
     fun `right dock immersive lyrics box margins mirror left dock`() {
         val liveMaxWidth = 1920.dp
@@ -1286,9 +1120,8 @@ class PortraitQueueLayoutTest {
         val rightDockBoxWidth = queueImmersiveLyricsBoxWidth(
             isPortrait = false,
             panelAtStart = false,
-            widthPinned = true,
             dockT = 1f,
-            legacyWidth = liveMaxWidth - sidePaddingFull - sidePaddingFull, // 修复前：盒宽铺到容器右缘安全边距
+            legacyWidth = liveMaxWidth - sidePaddingFull - sidePaddingFull, // 镜像前：盒宽铺到容器右缘安全边距
             dockedEndBoxWidth = dockedColumnWidth - sidePaddingDocked * 2,
             fullEndBoxWidth = liveMaxWidth - coverLeftInset - fullRect.size - coverGap - sidePaddingFull
         )
@@ -1311,80 +1144,70 @@ class PortraitQueueLayoutTest {
             (rightDockBoxWidth - horizontalPaddingFull * 2).value,
             1e-4f
         )
-        // 停靠端首帧 = 旧停靠盒宽（448 − 2×10），钉宽帧首帧不阶跃
+        // 停靠端首帧 = 旧停靠盒宽（448 − 2×10），展开触发帧不阶跃
         assertEquals(
             428.dp,
             queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = false, widthPinned = true, dockT = 0f,
-                legacyWidth = 1900.dp, // 修复前钉宽帧首帧 = 实时满宽 − 2×sidePadding（阶跃来源）
+                isPortrait = false, panelAtStart = false, dockT = 0f,
+                legacyWidth = 1900.dp, // 旧实时表达式在满宽下的值（连续宽度机制下首帧实时宽=停靠宽，不会取到）
                 dockedEndBoxWidth = 428.dp,
                 fullEndBoxWidth = 1508.dp
             )
         )
-        // 3.5.29 左停靠：非钉宽帧恒走旧表达式逐 dp 不变
+        // 右停靠冻结端点插值逐帧连续（dockT 0→1 采样，相邻帧差 ≤ 80dp）
+        var previous = 428.dp.value
+        for (step in 1..20) {
+            val width = queueImmersiveLyricsBoxWidth(
+                isPortrait = false, panelAtStart = false, dockT = step / 20f,
+                legacyWidth = 0.dp, dockedEndBoxWidth = 428.dp, fullEndBoxWidth = 1508.dp
+            ).value
+            assertTrue("t=${step / 20f} width=$width step", kotlin.math.abs(width - previous) <= 80f)
+            previous = width
+        }
+        assertEquals(1508.dp.value, previous, 1e-4f)
+        // 左停靠恒走旧表达式（实时容器宽口径）逐 dp 不变，dockT 只影响歌词盒起点不影响透传
         assertEquals(
             1512.dp,
             queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = true, widthPinned = false, dockT = 1f,
+                isPortrait = false, panelAtStart = true, dockT = 1f,
                 legacyWidth = 1512.dp, dockedEndBoxWidth = 428.dp, fullEndBoxWidth = 999.dp
             )
         )
-        // 3.5.29 左停靠钉宽过渡帧：复用同一套冻结端点插值（首帧 = 停靠盒宽、末帧趋近全屏盒宽）
         assertEquals(
             428.dp,
             queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = true, widthPinned = true, dockT = 0f,
-                legacyWidth = 1900.dp, // 修复前钉宽帧首帧阶跃来源
-                dockedEndBoxWidth = 428.dp, fullEndBoxWidth = 1508.dp
+                isPortrait = false, panelAtStart = true, dockT = 0f,
+                legacyWidth = 428.dp, dockedEndBoxWidth = 428.dp, fullEndBoxWidth = 1508.dp
             )
         )
-        assertEquals(
-            (428.dp + (1508.dp - 428.dp) * 0.5f).value,
-            queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = true, widthPinned = true, dockT = 0.5f,
-                legacyWidth = 1180.dp, dockedEndBoxWidth = 428.dp, fullEndBoxWidth = 1508.dp
-            ).value,
-            1e-4f
-        )
-        // 钉宽帧 dockT≥0.999（稳定全屏）回到旧表达式，与冻结插值末值连续（同一全屏端点）
-        assertEquals(
-            1508.dp,
-            queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = true, widthPinned = true, dockT = 1f,
-                legacyWidth = 1508.dp, dockedEndBoxWidth = 428.dp, fullEndBoxWidth = 1508.dp
-            )
-        )
-        // 竖屏：恒走旧表达式逐 dp 不变（含钉宽帧）
+        // 竖屏：恒走旧表达式逐 dp 不变
         assertEquals(
             360.dp,
             queueImmersiveLyricsBoxWidth(
-                isPortrait = true, panelAtStart = false, widthPinned = true, dockT = 1f,
+                isPortrait = true, panelAtStart = false, dockT = 1f,
                 legacyWidth = 360.dp, dockedEndBoxWidth = 999.dp, fullEndBoxWidth = 999.dp
             )
         )
         assertEquals(
             360.dp,
             queueImmersiveLyricsBoxWidth(
-                isPortrait = true, panelAtStart = true, widthPinned = true, dockT = 0.5f,
+                isPortrait = true, panelAtStart = true, dockT = 0.5f,
                 legacyWidth = 360.dp, dockedEndBoxWidth = 999.dp, fullEndBoxWidth = 999.dp
             )
         )
     }
 
     // ------------------------------------------------------------------
-    // 3.5.28 问题三：沉浸展开 vs 唱片架展开逐帧对照（右停靠，dockT 0→1 步长 0.05）
+    // 3.5.30：沉浸展开 vs 唱片架展开逐帧对照（右停靠，dockT 0→1 步长 0.05）
     // ------------------------------------------------------------------
 
-    // 两条展开路径共用同一 dockT 与同一冻结端点：
-    // - 封面绝对 left/top/size 两条路径逐 dp 相同（唱片架容器宽随 dockT 插值 + 原点随动，
-    //   沉浸钉宽容器 + 停靠边缘锚定，屏幕坐标完全一致）
-    // - 宽度度量进度（sidePadding/coverGap/coverLeftInset 的分母）两条路径同曲线
-    // - 歌词盒、控制栏：相邻帧差 ≤ 阈值（无阶跃），首帧=停靠静止态、末帧=全屏静止态
-    // - 容器宽本身：唱片架随 dockT 连续插值；沉浸按 edge-to-edge 设计整帧钉满（设计口径，
-    //   内容几何由冻结端点 + 锚定补偿），修复前沉浸内容量的阶跃（控制栏首帧 +736dp、
-    //   歌词盒首帧 +1468dp、侧边字号拟合宽度 448→1920dp、wideProgress 0→1）已全部消除
+    // 3.5.30 机制对齐后两条路径同源同帧：容器宽进度都来自 panelFullscreen.value
+    // （panelContainerWidthProgress 对沉浸输入在过渡期返回进度本身，只在 ≥0.999 钉满），
+    // 容器宽、dockT、封面 rect、歌词盒起点、wideProgress 派生边距、字号拟合宽、控制栏中心
+    // 全部走同一组实时表达式——同源断言 0f 容差逐帧相等。
+    // 歌词盒宽度语义本就不同（唱片架无沉浸盒，沉浸右停靠用镜像公式）：断言两端点正确 + 全程连续。
     @Test
-    fun `immersive expand path matches shelf expand path frame by frame without steps`() {
+    fun `immersive expand path matches shelf expand path frame by frame with same-source expressions`() {
         val screenW = 1920.dp
         val dockedW = 448.dp
         val sidebar = 440.dp
@@ -1393,8 +1216,6 @@ class PortraitQueueLayoutTest {
         val fullCover = 300.dp
         val dockedCoverTop = 88.dp
         val fullCoverTop = 390.dp
-        val barWidth = floatingControlBarWidth(screenW)
-        val maxOffsetFull = screenW - barWidth
         val dockedRect = queueDockedCoverRect(dockedW, dockedCover, dockedCoverTop)
         val fullRect = queueFullscreenCoverRect(
             isPortrait = false, panelAtStart = false,
@@ -1406,156 +1227,108 @@ class PortraitQueueLayoutTest {
         fun wideProgressOf(width: Dp): Float = ((width - 560.dp) / 80.dp).coerceIn(0f, 1f)
         fun sidePaddingOf(width: Dp): Dp = lerpDp(10.dp, 16.dp, wideProgressOf(width))
 
-        // 唱片架路径（非钉宽）：容器宽随 dockT 插值、右停靠容器原点 = 屏宽 − 容器宽
-        fun shelfFrame(t: Float): QueueExpandFrame {
-            val containerW = lerpDp(dockedW, screenW, t)
+        // 两条路径共用同一帧构造：差异只来自 panelContainerWidthProgress 的 edge-to-edge 输入
+        // 与沉浸专属的歌词盒宽公式（isImmersive 区分），其余表达式完全一致
+        fun frame(t: Float, isImmersive: Boolean): QueueExpandFrame {
+            val dockT = panelContainerWidthProgress(
+                isPanelFullscreen = true,
+                panelFullscreenProgress = t,
+                fullscreenEdgeToEdgeLyrics = isImmersive
+            )
+            val containerW = lerpDp(dockedW, screenW, dockT)
             val origin = screenW - containerW
             val layoutLeft = queueImmersiveLayoutLeft(
-                isPortrait = false, panelAtStart = false, widthPinnedByEdgeToEdgeLyrics = false,
-                liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar, dockT = t
+                isPortrait = false,
+                liveMaxWidth = containerW,
+                dockedLayoutWidth = dockedW,
+                dockedColumnWidth = dockedW,
+                fullscreenLayoutWidth = fullscreenLayoutWidth,
+                sidebarWidth = sidebar,
+                dockT = dockT
             )
-            val coverRect = queueCoverRectAt(dockedRect, fullRect, t)
-            // 宽度度量进度源：唱片架读实时容器宽（修复前沉浸读钉宽实时宽会阶跃，现统一冻结端点插值）
-            val widthMetric = containerW
-            val sidePadding = sidePaddingOf(widthMetric)
-            val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgressOf(widthMetric))
-            val coverGap = lerpDp(18.dp, 28.dp, wideProgressOf(widthMetric))
-            val fullLyricsStartRel = sidePadding // 右停靠全屏端盒起点 = sidePadding
-            val lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, t)
-            // 旧盒宽表达式（唱片架路径不变）
-            val lyricsBoxWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding
-            // 旧控制栏表达式（容器居中起点 + 逐帧 fullOffset）
-            val barMaxOffset = containerW - barWidth
-            val sideOffset = floatingControlBarCenteredOffset(barMaxOffset)
+            val coverRect = queueCoverRectAt(dockedRect, fullRect, dockT)
+            val sidePadding = sidePaddingOf(containerW)
+            val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgressOf(containerW))
+            val coverGap = lerpDp(18.dp, 28.dp, wideProgressOf(containerW))
+            // 沉浸右停靠全屏端盒起点 = sidePadding（镜像语义），唱片架共享几何同式
+            val fullLyricsStartRel = sidePadding
+            val lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, dockT)
+            // 沉浸歌词盒宽：右停靠镜像分支（冻结端点插值，语义与唱片架不同）
+            val immersiveBoxWidth = queueImmersiveLyricsBoxWidth(
+                isPortrait = false, panelAtStart = false, dockT = dockT,
+                legacyWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding,
+                dockedEndBoxWidth = (dockedW - sidePaddingOf(dockedW) * 2).coerceAtLeast(1.dp),
+                fullEndBoxWidth = (
+                    screenW - coverLeftInset - fullRect.size - coverGap - sidePadding
+                    ).coerceAtLeast(1.dp)
+            )
+            // 唱片架共享几何盒宽表达式（实时容器宽口径）
+            val sharedBoxWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding
+            // 控制栏旧路径（两路径同一套表达式）
+            val barWidth = floatingControlBarWidth(containerW)
             val coverCenterRel = coverRect.left + coverRect.size / 2
             val margin = queueControlBarSideMargin(
                 availableWidth = containerW,
                 coverCenterFromEdge = containerW - coverCenterRel,
                 barWidth = barWidth
             ) + layoutLeft
-            val fullOffset = (barMaxOffset - margin.coerceIn(0.dp, barMaxOffset))
-            val barOffset = sideOffset + (fullOffset - sideOffset) * t
+            val maxOffset = (containerW - barWidth).coerceAtLeast(0.dp)
+            val sideOffset = floatingControlBarCenteredOffset(maxOffset)
+            val fullOffset = maxOffset - margin.coerceIn(0.dp, maxOffset)
+            val barOffset = sideOffset + (fullOffset - sideOffset) * dockT
             return QueueExpandFrame(
+                dockT = dockT,
                 containerWidth = containerW,
                 coverLeft = origin + layoutLeft + coverRect.left,
                 coverTop = coverRect.top,
                 coverSize = coverRect.size,
                 lyricsBoxStart = lyricsBoxStart,
-                lyricsBoxWidth = lyricsBoxWidth,
+                lyricsBoxWidth = if (isImmersive) immersiveBoxWidth else sharedBoxWidth,
                 sidePadding = sidePadding,
-                sideFontFitWidth = queueLayoutWidth(false, containerW, sidebar, 0f),
+                coverGap = coverGap,
+                coverLeftInset = coverLeftInset,
+                sideFontFitWidth = queueLayoutWidth(false, dockedW, sidebar, 0f),
                 barCenter = origin + barOffset + barWidth / 2
             )
         }
 
-        // 沉浸路径（钉宽）：容器恒满宽、停靠端边缘锚定、控制栏/歌词盒两端冻结
-        fun immersiveFrame(t: Float): QueueExpandFrame {
-            val containerW = screenW
-            val layoutLeft = queueImmersiveLayoutLeft(
-                isPortrait = false, panelAtStart = false, widthPinnedByEdgeToEdgeLyrics = true,
-                liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar, dockT = t
-            )
-            val coverRect = queueCoverRectAt(dockedRect, fullRect, t)
-            val widthMetric = queueWideProgressLayoutWidth(
-                widthPinned = true, dockT = t, liveLayoutWidth = containerW,
-                dockedEndpointWidth = dockedW, fullscreenEndpointWidth = screenW
-            )
-            val sidePadding = sidePaddingOf(widthMetric)
-            val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgressOf(widthMetric))
-            val coverGap = lerpDp(18.dp, 28.dp, wideProgressOf(widthMetric))
-            val sideLayoutW = queueLayoutWidth(false, dockedW, sidebar, 0f)
-            val sideWideProgress = wideProgressOf(sideLayoutW)
-            val dockedEndBoxWidth = (sideLayoutW - lerpDp(10.dp, 16.dp, sideWideProgress) * 2)
-                .coerceAtLeast(1.dp)
-            val fullEndBoxWidth = (
-                containerW - coverLeftInset - fullRect.size - coverGap - sidePadding
-                ).coerceAtLeast(1.dp)
-            val lyricsBoxStart = layoutLeft + lerpDp(sidePadding, sidePadding, t)
-            val lyricsBoxWidth = queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = false, widthPinned = true, dockT = t,
-                legacyWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding,
-                dockedEndBoxWidth = dockedEndBoxWidth,
-                fullEndBoxWidth = fullEndBoxWidth
-            )
-            val endpoints = queueControlBarDockEndpointsOrNull(
-                panelAtStart = false, widthPinned = true, isPortrait = false,
-                liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar,
-                barWidth = barWidth, fullEndCoverCenterRel = fullRect.left + fullRect.size / 2
-            )!!
-            val fullEndOffset = maxOffsetFull - endpoints.fullEndMargin
-            val barOffset = endpoints.dockedEndOffset + (fullEndOffset - endpoints.dockedEndOffset) * t
-            return QueueExpandFrame(
-                containerWidth = containerW,
-                coverLeft = layoutLeft + coverRect.left,
-                coverTop = coverRect.top,
-                coverSize = coverRect.size,
-                lyricsBoxStart = lyricsBoxStart,
-                lyricsBoxWidth = lyricsBoxWidth,
-                sidePadding = sidePadding,
-                sideFontFitWidth = sideLayoutW,
-                barCenter = barOffset + barWidth / 2
-            )
-        }
-
-        fun shelfFrames(): List<QueueExpandFrame> =
-            (0..stepCount).map { shelfFrame(it / stepCount.toFloat()) }
-        fun immersiveFrames(): List<QueueExpandFrame> =
-            (0..stepCount).map { immersiveFrame(it / stepCount.toFloat()) }
-
-        // Δt=0.05 采样下相邻帧差阈值：阶跃 ≥ 数百 dp（修复前控制栏首帧 +736dp、歌词盒首帧 +1468dp）；
-        // 唱片架路径歌词盒/容器随卡片展开线性随动（~73.6dp/步，连续平滑），阈值 80dp 不误伤平滑随动
-        val geometryStepThresholdDp = 80f
+        // 同源断言：容器宽/dockT/封面/派生边距/字号拟合宽/控制栏中心逐帧 0f 容差相等
         for (t in samples()) {
-            val shelf = shelfFrame(t)
-            val immersive = immersiveFrame(t)
-            // 封面绝对 left/top/size：两路径逐 dp 相同（同一条冻结端点插值）
-            assertEquals("t=$t cover left", shelf.coverLeft.value, immersive.coverLeft.value, 0.01f)
-            assertEquals("t=$t cover top", shelf.coverTop.value, immersive.coverTop.value, 0.01f)
-            assertEquals("t=$t cover size", shelf.coverSize.value, immersive.coverSize.value, 0.01f)
-            // 宽度度量派生边距：两路径同曲线同帧（sidePadding/coverGap/coverLeftInset 同源）
-            assertEquals("t=$t sidePadding", shelf.sidePadding.value, immersive.sidePadding.value, 0.01f)
-            // 侧边字号拟合宽度：沉浸钉宽帧恒冻结停靠列宽（不再阶跃 448→1920）
-            assertEquals(dockedW.value, immersive.sideFontFitWidth.value, 1e-4f)
-            assertEquals(shelfFrame(0f).sideFontFitWidth.value, immersive.sideFontFitWidth.value, 1e-4f)
+            val shelf = frame(t, isImmersive = false)
+            val immersive = frame(t, isImmersive = true)
+            assertEquals("t=$t dockT", shelf.dockT, immersive.dockT, 0f)
+            assertEquals("t=$t containerWidth", shelf.containerWidth.value, immersive.containerWidth.value, 0f)
+            assertEquals("t=$t cover left", shelf.coverLeft.value, immersive.coverLeft.value, 0f)
+            assertEquals("t=$t cover top", shelf.coverTop.value, immersive.coverTop.value, 0f)
+            assertEquals("t=$t cover size", shelf.coverSize.value, immersive.coverSize.value, 0f)
+            assertEquals("t=$t lyricsBoxStart", shelf.lyricsBoxStart.value, immersive.lyricsBoxStart.value, 0f)
+            assertEquals("t=$t sidePadding", shelf.sidePadding.value, immersive.sidePadding.value, 0f)
+            assertEquals("t=$t coverGap", shelf.coverGap.value, immersive.coverGap.value, 0f)
+            assertEquals("t=$t coverLeftInset", shelf.coverLeftInset.value, immersive.coverLeftInset.value, 0f)
+            assertEquals("t=$t sideFontFitWidth", shelf.sideFontFitWidth.value, immersive.sideFontFitWidth.value, 0f)
+            assertEquals("t=$t barCenter", shelf.barCenter.value, immersive.barCenter.value, 0f)
         }
-        // 相邻帧差连续（无阶跃）：封面/歌词盒/控制栏
+        // 歌词盒宽度：语义不同（镜像公式 vs 共享表达式），各自全程连续（相邻帧差 ≤ 80dp）
         listOf(
-            "shelf" to { shelfFrames() },
-            "immersive" to { immersiveFrames() }
-        ).forEach { (label, framesOf) ->
-            val frames = framesOf()
-            fun assertContinuous(get: (QueueExpandFrame) -> Dp, name: String, threshold: Float) {
-                for (i in 1 until frames.size) {
-                    val diff = kotlin.math.abs(get(frames[i]).value - get(frames[i - 1]).value)
-                    assertTrue(
-                        "$label $name step at t=${i / stepCount.toFloat()} diff=$diff",
-                        diff <= threshold
-                    )
-                }
+            "shelf" to { t: Float -> frame(t, isImmersive = false) },
+            "immersive" to { t: Float -> frame(t, isImmersive = true) }
+        ).forEach { (label, frameOf) ->
+            var previous = frameOf(0f).lyricsBoxWidth.value
+            for (step in 1..stepCount) {
+                val width = frameOf(step / stepCount.toFloat()).lyricsBoxWidth.value
+                assertTrue(
+                    "$label lyricsBoxWidth step at t=${step / stepCount.toFloat()} diff=${kotlin.math.abs(width - previous)}",
+                    kotlin.math.abs(width - previous) <= 80f
+                )
+                previous = width
             }
-            assertContinuous({ it.coverLeft }, "coverLeft", geometryStepThresholdDp)
-            assertContinuous({ it.coverTop }, "coverTop", geometryStepThresholdDp)
-            assertContinuous({ it.coverSize }, "coverSize", geometryStepThresholdDp)
-            assertContinuous({ it.lyricsBoxStart }, "lyricsBoxStart", geometryStepThresholdDp)
-            assertContinuous({ it.lyricsBoxWidth }, "lyricsBoxWidth", geometryStepThresholdDp)
-            assertContinuous({ it.barCenter }, "barCenter", geometryStepThresholdDp)
         }
-        // 首帧 = 停靠静止态、末帧 = 全屏静止态（沉浸路径，修复后口径）
-        val immFrames = immersiveFrames()
-        val first = immFrames.first()
-        val last = immFrames.last()
-        // 首帧封面停靠位置与控制栏中心 = 停靠封面中心（镜像：屏宽 − 停靠列宽/2）
+        // 首帧 = 停靠静止态、末帧 = 全屏静止态（沉浸路径）
+        val first = frame(0f, isImmersive = true)
+        val last = frame(1f, isImmersive = true)
         assertEquals((screenW - dockedW + dockedRect.left).value, first.coverLeft.value, 1e-4f)
-        assertEquals(
-            (screenW - dockedW / 2).value,
-            first.barCenter.value,
-            1e-4f
-        )
+        assertEquals((screenW - dockedW / 2).value, first.barCenter.value, 1e-4f)
         assertEquals((dockedW - sidePaddingOf(dockedW) * 2).value, first.lyricsBoxWidth.value, 1e-4f)
-        // 末帧封面/控制栏/歌词盒 = 全屏静止态
         assertEquals(
             (fullRect.left + fullRect.size / 2).value,
             last.barCenter.value,
@@ -1566,31 +1339,27 @@ class PortraitQueueLayoutTest {
             last.lyricsBoxWidth.value,
             1e-4f
         )
-        // 沉浸控制栏轨迹单调（不出屏中极值）
-        var previousCenter = first.barCenter.value
-        for (frame in immFrames.drop(1)) {
-            assertTrue(
-                "bar center not monotonic at ${frame.barCenter}",
-                frame.barCenter.value >= previousCenter - 1e-4f
-            )
-            assertTrue(
-                "bar center crossed screen middle at ${frame.barCenter}",
-                kotlin.math.abs(frame.barCenter.value - (screenW / 2).value) > 100f
-            )
-            previousCenter = frame.barCenter.value
-        }
+        // 首帧歌词盒宽两条路径一致（端点同值 428dp）；末帧歌词盒宽语义本就不同：
+        // 唱片架共享几何铺到容器右缘安全边距（1888dp），沉浸右停靠是 3.5.28 镜像语义
+        // （右边距 = 封面让位区，1508dp）——差异来源：右停靠盒宽公式镜像，预期值不同
+        assertEquals(
+            frame(0f, isImmersive = false).lyricsBoxWidth.value,
+            first.lyricsBoxWidth.value,
+            1e-4f
+        )
+        assertEquals(1888.dp.value, frame(1f, isImmersive = false).lyricsBoxWidth.value, 1e-4f)
+        assertEquals(1508.dp.value, last.lyricsBoxWidth.value, 1e-4f)
     }
 
     // ------------------------------------------------------------------
-    // 3.5.29：左停靠沉浸展开（残留跳转）逐帧对照 + 收缩路径回归
+    // 3.5.30：左停靠沉浸展开 vs 唱片架展开逐帧对照（dockT 0→1 步长 0.05）
     // ------------------------------------------------------------------
 
-    // 左停靠展开与右停靠同一套冻结端点口径：封面/歌词盒/控制栏相邻帧差 ≤ 阈值（无阶跃），
-    // 首帧 = 停靠静止态（控制栏 224dp 中心 = 停靠封面中心，歌词盒 428dp）、末帧 = 全屏静止态
-    // （控制栏 198dp 中心 = 全屏封面中心，歌词盒 1508dp）；修复前控制栏首帧 +376dp（108→484 屏中）、
-    // 歌词盒首帧 +752dp（428→1180）——本测试锁定修复后无阶跃
+    // 左停靠与右停靠同一套同源表达式，且左停靠沉浸歌词盒宽走旧表达式（实时容器宽口径），
+    // 与唱片架共享几何逐 dp 相等——歌词盒宽也在 0f 容差同源断言内。
+    // 修复前控制栏首帧 +376dp（108→484 屏中）、歌词盒首帧 +752dp（428→1180），机制对齐后消除。
     @Test
-    fun `left dock immersive expand path matches shelf expand path frame by frame without steps`() {
+    fun `left dock immersive expand path matches shelf expand path frame by frame with same-source expressions`() {
         val screenW = 1920.dp
         val dockedW = 448.dp
         val sidebar = 440.dp
@@ -1599,7 +1368,6 @@ class PortraitQueueLayoutTest {
         val fullCover = 300.dp
         val dockedCoverTop = 88.dp
         val fullCoverTop = 390.dp
-        val barWidth = floatingControlBarWidth(screenW)
         val dockedRect = queueDockedCoverRect(dockedW, dockedCover, dockedCoverTop)
         val fullRect = queueFullscreenCoverRect(
             isPortrait = false, panelAtStart = true,
@@ -1611,33 +1379,50 @@ class PortraitQueueLayoutTest {
         fun wideProgressOf(width: Dp): Float = ((width - 560.dp) / 80.dp).coerceIn(0f, 1f)
         fun sidePaddingOf(width: Dp): Dp = lerpDp(10.dp, 16.dp, wideProgressOf(width))
 
-        // 唱片架路径（非钉宽，左停靠参照基准）：容器宽随 dockT 插值、容器原点 = 屏左
-        fun shelfFrame(t: Float): QueueExpandFrame {
-            val containerW = lerpDp(dockedW, screenW, t)
-            val layoutLeft = queueImmersiveLayoutLeft(
-                isPortrait = false, panelAtStart = true, widthPinnedByEdgeToEdgeLyrics = false,
-                liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar, dockT = t
+        fun frame(t: Float, isImmersive: Boolean): QueueExpandFrame {
+            val dockT = panelContainerWidthProgress(
+                isPanelFullscreen = true,
+                panelFullscreenProgress = t,
+                fullscreenEdgeToEdgeLyrics = isImmersive
             )
-            val coverRect = queueCoverRectAt(dockedRect, fullRect, t)
-            val widthMetric = containerW
-            val sidePadding = sidePaddingOf(widthMetric)
-            val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgressOf(widthMetric))
-            val coverGap = lerpDp(18.dp, 28.dp, wideProgressOf(widthMetric))
+            val containerW = lerpDp(dockedW, screenW, dockT)
+            val layoutLeft = queueImmersiveLayoutLeft(
+                isPortrait = false,
+                liveMaxWidth = containerW,
+                dockedLayoutWidth = dockedW,
+                dockedColumnWidth = dockedW,
+                fullscreenLayoutWidth = fullscreenLayoutWidth,
+                sidebarWidth = sidebar,
+                dockT = dockT
+            )
+            val coverRect = queueCoverRectAt(dockedRect, fullRect, dockT)
+            val sidePadding = sidePaddingOf(containerW)
+            val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgressOf(containerW))
+            val coverGap = lerpDp(18.dp, 28.dp, wideProgressOf(containerW))
             val fullLyricsStartRel = coverLeftInset + fullRect.size + coverGap
-            val lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, t)
-            val lyricsBoxWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding
-            val barMaxOffset = containerW - barWidth
-            val sideOffset = floatingControlBarCenteredOffset(barMaxOffset)
+            val lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, dockT)
+            // 左停靠：沉浸歌词盒宽恒走旧表达式（与唱片架共享几何同式，0f 容差同源）
+            val lyricsBoxWidth = queueImmersiveLyricsBoxWidth(
+                isPortrait = false, panelAtStart = true, dockT = dockT,
+                legacyWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding,
+                dockedEndBoxWidth = (dockedW - sidePaddingOf(dockedW) * 2).coerceAtLeast(1.dp),
+                fullEndBoxWidth = (
+                    screenW - fullLyricsStartRel - sidePadding
+                    ).coerceAtLeast(1.dp)
+            )
+            val barWidth = floatingControlBarWidth(containerW)
             val coverCenterRel = coverRect.left + coverRect.size / 2
             val margin = queueControlBarSideMargin(
                 availableWidth = containerW,
                 coverCenterFromEdge = coverCenterRel,
                 barWidth = barWidth
             ) + layoutLeft
-            val fullOffset = margin.coerceIn(0.dp, barMaxOffset)
-            val barOffset = sideOffset + (fullOffset - sideOffset) * t
+            val maxOffset = (containerW - barWidth).coerceAtLeast(0.dp)
+            val sideOffset = floatingControlBarCenteredOffset(maxOffset)
+            val fullOffset = margin.coerceIn(0.dp, maxOffset)
+            val barOffset = sideOffset + (fullOffset - sideOffset) * dockT
             return QueueExpandFrame(
+                dockT = dockT,
                 containerWidth = containerW,
                 coverLeft = layoutLeft + coverRect.left,
                 coverTop = coverRect.top,
@@ -1645,132 +1430,72 @@ class PortraitQueueLayoutTest {
                 lyricsBoxStart = lyricsBoxStart,
                 lyricsBoxWidth = lyricsBoxWidth,
                 sidePadding = sidePadding,
-                sideFontFitWidth = queueLayoutWidth(false, containerW, sidebar, 0f),
+                coverGap = coverGap,
+                coverLeftInset = coverLeftInset,
+                sideFontFitWidth = queueLayoutWidth(false, dockedW, sidebar, 0f),
                 barCenter = barOffset + barWidth / 2
             )
         }
 
-        // 沉浸路径（钉宽，左停靠，3.5.29 修复后）：容器恒满宽、两端冻结
-        fun immersiveFrame(t: Float): QueueExpandFrame {
-            val containerW = screenW
-            val layoutLeft = queueImmersiveLayoutLeft(
-                isPortrait = false, panelAtStart = true, widthPinnedByEdgeToEdgeLyrics = true,
-                liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar, dockT = t
-            )
-            val coverRect = queueCoverRectAt(dockedRect, fullRect, t)
-            val widthMetric = queueWideProgressLayoutWidth(
-                widthPinned = true, dockT = t, liveLayoutWidth = containerW,
-                dockedEndpointWidth = dockedW, fullscreenEndpointWidth = screenW
-            )
-            val sidePadding = sidePaddingOf(widthMetric)
-            val coverLeftInset = lerpDp(52.dp, 68.dp, wideProgressOf(widthMetric))
-            val coverGap = lerpDp(18.dp, 28.dp, wideProgressOf(widthMetric))
-            val sideLayoutW = queueLayoutWidth(false, dockedW, sidebar, 0f)
-            val sideWideProgress = wideProgressOf(sideLayoutW)
-            val dockedEndBoxWidth = (sideLayoutW - lerpDp(10.dp, 16.dp, sideWideProgress) * 2)
-                .coerceAtLeast(1.dp)
-            val fullLyricsStartRel = coverLeftInset + fullRect.size + coverGap
-            val fullEndBoxWidth = (
-                containerW - fullLyricsStartRel - sidePadding
-                ).coerceAtLeast(1.dp)
-            val lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, t)
-            val lyricsBoxWidth = queueImmersiveLyricsBoxWidth(
-                isPortrait = false, panelAtStart = true, widthPinned = true, dockT = t,
-                legacyWidth = layoutLeft + containerW - lyricsBoxStart - sidePadding,
-                dockedEndBoxWidth = dockedEndBoxWidth,
-                fullEndBoxWidth = fullEndBoxWidth
-            )
-            val endpoints = queueControlBarDockEndpointsOrNull(
-                panelAtStart = true, widthPinned = true, isPortrait = false,
-                liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
-                fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar,
-                barWidth = barWidth, fullEndCoverCenterRel = fullRect.left + fullRect.size / 2
-            )!!
-            val fullEndOffset = endpoints.fullEndMargin.coerceIn(0.dp, screenW - barWidth)
-            val barOffset = endpoints.dockedEndOffset + (fullEndOffset - endpoints.dockedEndOffset) * t
-            return QueueExpandFrame(
-                containerWidth = containerW,
-                coverLeft = layoutLeft + coverRect.left,
-                coverTop = coverRect.top,
-                coverSize = coverRect.size,
-                lyricsBoxStart = lyricsBoxStart,
-                lyricsBoxWidth = lyricsBoxWidth,
-                sidePadding = sidePadding,
-                sideFontFitWidth = sideLayoutW,
-                barCenter = barOffset + barWidth / 2
-            )
-        }
-
-        val geometryStepThresholdDp = 80f
+        // 同源断言（含歌词盒宽）：全部 0f 容差逐帧相等
         for (t in samples()) {
-            val shelf = shelfFrame(t)
-            val immersive = immersiveFrame(t)
-            assertEquals("t=$t cover left", shelf.coverLeft.value, immersive.coverLeft.value, 0.01f)
-            assertEquals("t=$t cover top", shelf.coverTop.value, immersive.coverTop.value, 0.01f)
-            assertEquals("t=$t cover size", shelf.coverSize.value, immersive.coverSize.value, 0.01f)
-            assertEquals("t=$t sidePadding", shelf.sidePadding.value, immersive.sidePadding.value, 0.01f)
-            assertEquals(dockedW.value, immersive.sideFontFitWidth.value, 1e-4f)
+            val shelf = frame(t, isImmersive = false)
+            val immersive = frame(t, isImmersive = true)
+            assertEquals("t=$t dockT", shelf.dockT, immersive.dockT, 0f)
+            assertEquals("t=$t containerWidth", shelf.containerWidth.value, immersive.containerWidth.value, 0f)
+            assertEquals("t=$t cover left", shelf.coverLeft.value, immersive.coverLeft.value, 0f)
+            assertEquals("t=$t cover top", shelf.coverTop.value, immersive.coverTop.value, 0f)
+            assertEquals("t=$t cover size", shelf.coverSize.value, immersive.coverSize.value, 0f)
+            assertEquals("t=$t lyricsBoxStart", shelf.lyricsBoxStart.value, immersive.lyricsBoxStart.value, 0f)
+            assertEquals("t=$t lyricsBoxWidth", shelf.lyricsBoxWidth.value, immersive.lyricsBoxWidth.value, 0f)
+            assertEquals("t=$t sidePadding", shelf.sidePadding.value, immersive.sidePadding.value, 0f)
+            assertEquals("t=$t coverGap", shelf.coverGap.value, immersive.coverGap.value, 0f)
+            assertEquals("t=$t coverLeftInset", shelf.coverLeftInset.value, immersive.coverLeftInset.value, 0f)
+            assertEquals("t=$t sideFontFitWidth", shelf.sideFontFitWidth.value, immersive.sideFontFitWidth.value, 0f)
+            assertEquals("t=$t barCenter", shelf.barCenter.value, immersive.barCenter.value, 0f)
         }
-        listOf(
-            "shelf-left" to { (0..stepCount).map { shelfFrame(it / stepCount.toFloat()) } },
-            "immersive-left" to { (0..stepCount).map { immersiveFrame(it / stepCount.toFloat()) } }
-        ).forEach { (label, framesOf) ->
-            val frames = framesOf()
-            fun assertContinuous(get: (QueueExpandFrame) -> Dp, name: String, threshold: Float) {
-                for (i in 1 until frames.size) {
-                    val diff = kotlin.math.abs(get(frames[i]).value - get(frames[i - 1]).value)
-                    assertTrue(
-                        "$label $name step at t=${i / stepCount.toFloat()} diff=$diff",
-                        diff <= threshold
-                    )
-                }
-            }
-            assertContinuous({ it.coverLeft }, "coverLeft", geometryStepThresholdDp)
-            assertContinuous({ it.coverTop }, "coverTop", geometryStepThresholdDp)
-            assertContinuous({ it.coverSize }, "coverSize", geometryStepThresholdDp)
-            assertContinuous({ it.lyricsBoxStart }, "lyricsBoxStart", geometryStepThresholdDp)
-            assertContinuous({ it.lyricsBoxWidth }, "lyricsBoxWidth", geometryStepThresholdDp)
-            assertContinuous({ it.barCenter }, "barCenter", geometryStepThresholdDp)
-        }
-        // 首帧 = 停靠静止态：封面停靠位、控制栏中心 = 停靠封面中心、歌词盒 = 停靠盒宽
-        val immFrames = (0..stepCount).map { immersiveFrame(it / stepCount.toFloat()) }
-        val first = immFrames.first()
-        val last = immFrames.last()
+        // 首帧 = 停靠静止态：封面停靠位、控制栏中心 = 停靠封面中心（224dp）、歌词盒 = 停靠盒宽（428dp）
+        val first = frame(0f, isImmersive = true)
+        val last = frame(1f, isImmersive = true)
         assertEquals(dockedRect.left.value, first.coverLeft.value, 1e-4f)
         assertEquals((dockedRect.left + dockedCover / 2).value, first.barCenter.value, 1e-4f)
         assertEquals((dockedW - sidePaddingOf(dockedW) * 2).value, first.lyricsBoxWidth.value, 1e-4f)
-        // 末帧 = 全屏静止态
+        // 末帧 = 全屏静止态：控制栏中心 = 全屏封面中心（218dp）、歌词盒 = 全屏盒宽（1508dp）
         assertEquals((fullRect.left + fullRect.size / 2).value, last.barCenter.value, 1e-4f)
         assertEquals(
             (screenW - 68.dp - fullRect.size - 28.dp - sidePaddingOf(screenW)).value,
             last.lyricsBoxWidth.value,
             1e-4f
         )
-        // 沉浸控制栏轨迹单调（左停靠 224→198 递减），不出屏中极值
-        var previousCenter = first.barCenter.value
-        for (frame in immFrames.drop(1)) {
-            assertTrue(
-                "bar center not monotonic at ${frame.barCenter}",
-                frame.barCenter.value <= previousCenter + 1e-4f
-            )
-            assertTrue(
-                "bar center crossed screen middle at ${frame.barCenter}",
-                kotlin.math.abs(frame.barCenter.value - (screenW / 2).value) > 100f
-            )
-            previousCenter = frame.barCenter.value
+        // 相邻帧差连续（无阶跃）：封面/歌词盒/控制栏 ≤ 80dp
+        val frames = samples().map { frame(it, isImmersive = true) }
+        fun assertContinuous(get: (QueueExpandFrame) -> Dp, name: String, threshold: Float) {
+            for (i in 1 until frames.size) {
+                val diff = kotlin.math.abs(get(frames[i]).value - get(frames[i - 1]).value)
+                assertTrue(
+                    "$name step at t=${i / stepCount.toFloat()} diff=$diff",
+                    diff <= threshold
+                )
+            }
         }
+        assertContinuous({ it.coverLeft }, "coverLeft", 80f)
+        assertContinuous({ it.coverTop }, "coverTop", 80f)
+        assertContinuous({ it.coverSize }, "coverSize", 80f)
+        assertContinuous({ it.lyricsBoxStart }, "lyricsBoxStart", 80f)
+        assertContinuous({ it.lyricsBoxWidth }, "lyricsBoxWidth", 80f)
+        assertContinuous({ it.barCenter }, "barCenter", 80f)
     }
 
-    // 沉浸收缩路径（非钉宽帧）与唱片架逐 dp 回归：端点冻结口径只在钉宽帧（展开）生效，
-    // 收缩全程走旧表达式——歌词盒宽/控制栏端点/列宽停靠端点在收缩各帧与 3.5.28 旧值相等
+    // 沉浸收缩路径逐 dp 回归：收缩触发帧 isSidebarFullscreen 已翻 false（非钉宽），
+    // 3.5.30 未改收缩路径任何表达式——歌词盒宽/列宽停靠端点在收缩各帧与 3.5.29 旧值相等。
+    // 控制栏旧路径（容器居中起点 + 逐帧 fullOffset）本就是收缩路径的唯一实现，
+    // queueControlBarDockEndpointsOrNull 删除只移除了「展开钉宽帧」的旁路，收缩帧不变
     @Test
     fun `immersive collapse path stays dp-identical to the 3_5_28 legacy path for both dock sides`() {
         val screenW = 1920.dp
         val dockedW = 448.dp
         val sidebar = 440.dp
         val fullscreenLayoutWidth = 1920.dp
-        val barWidth = floatingControlBarWidth(screenW)
         val fullCover = 300.dp
         val dockedCover = 260.dp
         val dockedRect = queueDockedCoverRect(dockedW, dockedCover, 88.dp)
@@ -1782,8 +1507,7 @@ class PortraitQueueLayoutTest {
             )
             for (step in 0..20) {
                 val t = step / 20f
-                // 收缩全程非钉宽（isSidebarFullscreen=false）：控制栏端点恒 null；歌词盒宽：
-                // 左停靠恒走旧表达式（3.5.29 前后一致），右停靠恒走 3.5.28 冻结端点插值（前后一致）
+                // 收缩全程非钉宽：歌词盒宽左停靠恒走旧表达式、右停靠恒走 3.5.28 冻结端点插值（前后一致）
                 val sidePadding = lerpDp(10.dp, 16.dp, ((screenW - 560.dp) / 80.dp).coerceIn(0f, 1f))
                 val fullLyricsStartRel = if (panelAtStart) {
                     68.dp + fullRect.size + 28.dp
@@ -1791,8 +1515,7 @@ class PortraitQueueLayoutTest {
                     sidePadding
                 }
                 val layoutLeft = queueImmersiveLayoutLeft(
-                    isPortrait = false, panelAtStart = panelAtStart,
-                    widthPinnedByEdgeToEdgeLyrics = false,
+                    isPortrait = false,
                     liveMaxWidth = screenW, dockedLayoutWidth = dockedW, dockedColumnWidth = dockedW,
                     fullscreenLayoutWidth = fullscreenLayoutWidth, sidebarWidth = sidebar, dockT = t
                 )
@@ -1808,23 +1531,20 @@ class PortraitQueueLayoutTest {
                     expectedWidth.value,
                     queueImmersiveLyricsBoxWidth(
                         isPortrait = false, panelAtStart = panelAtStart,
-                        widthPinned = false, dockT = t,
+                        dockT = t,
                         legacyWidth = legacyWidth,
                         dockedEndBoxWidth = 428.dp,
                         fullEndBoxWidth = 1508.dp
                     ).value,
                     1e-4f
                 )
-                // 控制栏端点恒 null（旧路径逐 dp 不变）
+                // 收缩全程封面矩形插值不变（冻结端点共享，回归锁定）
+                val coverRect = queueCoverRectAt(dockedRect, fullRect, t)
                 assertEquals(
-                    null,
-                    queueControlBarDockEndpointsOrNull(
-                        panelAtStart = panelAtStart, widthPinned = false, isPortrait = false,
-                        liveMaxWidth = screenW, dockedLayoutWidth = dockedW,
-                        dockedColumnWidth = dockedW, fullscreenLayoutWidth = fullscreenLayoutWidth,
-                        sidebarWidth = sidebar, barWidth = barWidth,
-                        fullEndCoverCenterRel = fullRect.left + fullRect.size / 2
-                    )
+                    "panelAtStart=$panelAtStart t=$t cover left",
+                    (dockedRect.left + (fullRect.left - dockedRect.left) * t).value,
+                    coverRect.left.value,
+                    1e-4f
                 )
             }
         }
@@ -1837,29 +1557,11 @@ class PortraitQueueLayoutTest {
         assertEquals(liveDocked, frozenDocked)
         assertEquals(428.dp, frozenDocked)
     }
-
-    // 唱片架（非沉浸）路径从未进入钉宽帧：控制栏端点两态恒 null、歌词盒宽不经过
-    // queueImmersiveLyricsBoxWidth（唱片架迷你歌词几何用旧表达式），本测试锁定端点 null 真值
-    @Test
-    fun `shelf path never enters pinned-width endpoints for either dock side`() {
-        val liveMaxWidth = 1200.dp
-        val barWidth = floatingControlBarWidth(liveMaxWidth)
-        for (panelAtStart in listOf(true, false)) {
-            assertEquals(
-                null,
-                queueControlBarDockEndpointsOrNull(
-                    panelAtStart = panelAtStart, widthPinned = false, isPortrait = false,
-                    liveMaxWidth = liveMaxWidth, dockedLayoutWidth = 448.dp,
-                    dockedColumnWidth = 448.dp, fullscreenLayoutWidth = 1200.dp,
-                    sidebarWidth = 440.dp, barWidth = barWidth, fullEndCoverCenterRel = 208.dp
-                )
-            )
-        }
-    }
 }
 
-// 展开路径逐帧采样帧（问题三对照用）
+// 展开路径逐帧采样帧（3.5.30 同源对照用）
 private data class QueueExpandFrame(
+    val dockT: Float,
     val containerWidth: Dp,
     val coverLeft: Dp,
     val coverTop: Dp,
@@ -1867,6 +1569,8 @@ private data class QueueExpandFrame(
     val lyricsBoxStart: Dp,
     val lyricsBoxWidth: Dp,
     val sidePadding: Dp,
+    val coverGap: Dp,
+    val coverLeftInset: Dp,
     val sideFontFitWidth: Dp,
     val barCenter: Dp
 )
