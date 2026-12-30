@@ -1,5 +1,7 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -384,5 +386,91 @@ class PlayerPresentationStateTest {
         assertTrue(queueControlBarVisible(sideDocked = false, floatingBarVisible = false, isPlaying = false))
         // 信息淡出完成后再隐藏按钮，避免两者同时消失
         assertTrue(COVER_FLOW_LABEL_FADE_OUT_MS > 0)
+    }
+
+    // —— 全屏层左滑收起 / 侧边层左缘右滑展开手势判定 ——
+
+    @Test
+    fun `collapse swipe triggers on distance or fast flick but not on light swipe`() {
+        val panelWidth = 1080f
+        // 阈值口径与播放页下滑 dismiss 同源：10% 宽度 / 450px/s
+        assertEquals(0.10f, FullscreenCollapseSwipeDistanceFraction, 0f)
+        assertEquals(450f, FullscreenCollapseSwipeVelocityPx, 0f)
+        // 轻微慢滑：位移与速度都够不到阈值，不触发
+        assertFalse(isFullscreenCollapseSwipe(totalDx = -30f, releaseVelocityX = -80f, panelWidthPx = panelWidth))
+        // 慢长滑：位移达到面板宽 10%（108px）即触发
+        assertTrue(isFullscreenCollapseSwipe(totalDx = -108f, releaseVelocityX = 0f, panelWidthPx = panelWidth))
+        // 快速轻扫：位移很小但左向速度超过 450px/s 也触发
+        assertTrue(isFullscreenCollapseSwipe(totalDx = -40f, releaseVelocityX = -900f, panelWidthPx = panelWidth))
+        // 阈值边界：恰好差一点都不触发
+        assertFalse(isFullscreenCollapseSwipe(totalDx = -107.9f, releaseVelocityX = -449f, panelWidthPx = panelWidth))
+        // 右向滑动（左→右）不是收起手势
+        assertFalse(isFullscreenCollapseSwipe(totalDx = 300f, releaseVelocityX = 900f, panelWidthPx = panelWidth))
+        // 右向快速挥动同样不触发
+        assertFalse(isFullscreenCollapseSwipe(totalDx = -10f, releaseVelocityX = 600f, panelWidthPx = panelWidth))
+        // 面板宽非法时保守不触发
+        assertFalse(isFullscreenCollapseSwipe(totalDx = -500f, releaseVelocityX = -900f, panelWidthPx = 0f))
+    }
+
+    @Test
+    fun `expand swipe mirrors collapse with same thresholds and opposite direction`() {
+        val panelWidth = 1080f
+        // 侧边右滑（无冲突区域起手）：位移达 10% 面板宽或右向速度超 450px/s 任一满足即展开
+        assertTrue(isFullscreenExpandSwipe(totalDx = 108f, releaseVelocityX = 0f, panelWidthPx = panelWidth))
+        assertTrue(isFullscreenExpandSwipe(totalDx = 40f, releaseVelocityX = 900f, panelWidthPx = panelWidth))
+        // 轻微滑动不触发
+        assertFalse(isFullscreenExpandSwipe(totalDx = 30f, releaseVelocityX = 80f, panelWidthPx = panelWidth))
+        assertFalse(isFullscreenExpandSwipe(totalDx = 107.9f, releaseVelocityX = 449f, panelWidthPx = panelWidth))
+        // 左向滑动不是展开手势
+        assertFalse(isFullscreenExpandSwipe(totalDx = -300f, releaseVelocityX = -900f, panelWidthPx = panelWidth))
+        assertFalse(isFullscreenExpandSwipe(totalDx = 0f, releaseVelocityX = 0f, panelWidthPx = panelWidth))
+        assertFalse(isFullscreenExpandSwipe(totalDx = 500f, releaseVelocityX = 900f, panelWidthPx = 0f))
+    }
+
+    @Test
+    fun `direction intent locks early and passes vertical rightward and taps through`() {
+        val slop = 24f
+        // slop 内未定：继续观察，不放行也不认领
+        assertEquals(SwipeDirectionIntent.Undecided, swipeDirectionIntent(-10f, 4f, slop))
+        assertEquals(SwipeDirectionIntent.Undecided, swipeDirectionIntent(0f, 0f, slop))
+        // 明确左向横移：收起手势在这一帧立即认领（不等手势结束，原手势不被延迟）
+        assertEquals(SwipeDirectionIntent.Left, swipeDirectionIntent(-30f, 8f, slop))
+        // 明确右向横移：展开手势认领，收起手势此刻即放行（唱片架翻页/右向原逻辑不被延迟）
+        assertEquals(SwipeDirectionIntent.Right, swipeDirectionIntent(30f, 8f, slop))
+        // 竖向明确（歌词滚动、播放页下滑 dismiss、侧边面板拖动）：新手势放行，事件原样透传
+        assertEquals(SwipeDirectionIntent.PassThrough, swipeDirectionIntent(4f, -40f, slop))
+        assertEquals(SwipeDirectionIntent.PassThrough, swipeDirectionIntent(-4f, 60f, slop))
+        // 斜向均衡（adx == ady）：放行不抢
+        assertEquals(SwipeDirectionIntent.PassThrough, swipeDirectionIntent(-40f, 40f, slop))
+        // 静止点按/长按：无位移、松手时未认领，手势层不消费任何事件
+        assertEquals(SwipeDirectionIntent.Undecided, swipeDirectionIntent(0f, 0f, slop))
+        // 收起手势只认左向：右向意图对收起等于放行；展开手势只认右向：左向意图等于放行
+        val rightward = swipeDirectionIntent(30f, 0f, slop)
+        val leftward = swipeDirectionIntent(-30f, 0f, slop)
+        assertEquals(SwipeDirectionIntent.Right, rightward)
+        assertEquals(SwipeDirectionIntent.Left, leftward)
+    }
+
+    @Test
+    fun `expand and collapse gestures trigger anywhere outside conflict zones`() {
+        // 冲突区域原则：起手点是否生效只看该位置有无竞争手势区域，不再限制边缘。
+        // 唱片架中心卡/沉浸居中封面 = 冲突区域（封面翻页/点击照常，新手势不吞事件）
+        val cover = Rect(left = 340f, top = 220f, right = 740f, bottom = 620f)
+        // 冲突区域内起手（封面中心、内边缘、信息条方向的角点）→ 不拦截、不触发
+        assertTrue(swipeStartsOnQueueCover(Offset(540f, 400f), cover))
+        assertTrue(swipeStartsOnQueueCover(Offset(341f, 300f), cover))
+        assertTrue(swipeStartsOnQueueCover(Offset(739f, 619f), cover))
+        // 无冲突区域任意位置起手（封面左右空白、上下、四角）→ 可触发
+        listOf(
+            Offset(100f, 400f), Offset(900f, 400f), Offset(540f, 700f),
+            Offset(540f, 100f), Offset(10f, 10f), Offset(1070f, 700f)
+        ).forEach { point ->
+            assertFalse("点 (${point.x},${point.y}) 不在冲突区域内，应可起手", swipeStartsOnQueueCover(point, cover))
+        }
+        // 冲突区域矩形缺失（唱片架尚未布局上报）时视作无冲突，手势照常生效
+        assertFalse(swipeStartsOnQueueCover(Offset(540f, 400f), null))
+        // 沉浸态居中封面同理：矩形内避让、矩形外生效
+        assertTrue(swipeStartsOnQueueCover(Offset(200f, 300f), Rect(100f, 200f, 300f, 400f)))
+        assertFalse(swipeStartsOnQueueCover(Offset(50f, 300f), Rect(100f, 200f, 300f, 400f)))
     }
 }

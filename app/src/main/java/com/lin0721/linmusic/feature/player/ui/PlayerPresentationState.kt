@@ -1,7 +1,10 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.unit.Dp
+import kotlin.math.abs
 
 // 队列页的两种内容形态：唱片架 / 沉浸歌词；与播放页一起构成单层宿主的三种状态
 enum class PlayerQueueMode {
@@ -114,6 +117,72 @@ internal fun resolvePlayerLayerBackAction(
     showQueuePage -> PlayerLayerBackAction.ExitQueuePage
     else -> PlayerLayerBackAction.PassThrough
 }
+
+// 全屏层左滑收起 / 侧边层左缘右滑展开共用阈值：量级对齐播放页下滑 dismiss
+//（位移 > 10% 屏高 || 速度 > 450px/s），换成横向口径——位移达到面板宽度 10% 或松手同向速度
+// 达到 450px/s，任一满足即触发；轻微滑动（两个阈值都够不到）不触发
+internal const val FullscreenCollapseSwipeDistanceFraction = 0.10f
+internal const val FullscreenCollapseSwipeVelocityPx = 450f
+
+// 侧边展开（右滑）与全屏收起（左滑）的起手原则：判定不在「边缘」，而在「该位置是否存在竞争手势」——
+// 起手点命中冲突区域（唱片架封面翻页卡、沉浸居中封面、播放页封面滑动切歌/进度条等由子层认领的区域）
+// 就直接不拦截，事件交给原有逻辑；未命中冲突区域则整面板内都可起手，按方向与阈值判定
+
+// 拖动方向分流判定：位移过 slop 后手上方向一确定就给出结论，手势层立刻认领或放行，
+// 不等手势结束才决定，原有手势不会被延迟。
+// Left/Right = 明确的横向意图（供收起/展开认领）；PassThrough = 竖向明确（歌词滚动、面板拖动等）或
+// 斜向均衡（放行给原逻辑）；Undecided = 还在 slop 内继续观察
+internal enum class SwipeDirectionIntent { Undecided, Left, Right, PassThrough }
+
+internal fun swipeDirectionIntent(
+    totalDx: Float,
+    totalDy: Float,
+    touchSlopPx: Float
+): SwipeDirectionIntent {
+    val absDx = abs(totalDx)
+    val absDy = abs(totalDy)
+    return when {
+        absDx <= touchSlopPx && absDy <= touchSlopPx -> SwipeDirectionIntent.Undecided
+        absDx > absDy && totalDx < 0f -> SwipeDirectionIntent.Left
+        absDx > absDy && totalDx > 0f -> SwipeDirectionIntent.Right
+        else -> SwipeDirectionIntent.PassThrough
+    }
+}
+
+// 方向判定共享内核：direction = -1 左向（全屏收起）、+1 右向（侧边展开）。
+// 只认同向位移与同向速度；反向、零位移（含静止点按）与面板宽非法时恒不触发
+internal fun isPresentationSwipeBeyondThreshold(
+    totalDx: Float,
+    releaseVelocityX: Float,
+    panelWidthPx: Float,
+    direction: Int
+): Boolean {
+    if (panelWidthPx <= 0f) return false
+    val directionalDistance = totalDx * direction
+    if (directionalDistance <= 0f) return false
+    val distanceReached = directionalDistance >= panelWidthPx * FullscreenCollapseSwipeDistanceFraction
+    val velocityReached = releaseVelocityX * direction >= FullscreenCollapseSwipeVelocityPx
+    return distanceReached || velocityReached
+}
+
+// 全屏层一次右→左滑动是否收起回侧边：totalDx 左向为负，releaseVelocityX 左向为负（px/s）
+internal fun isFullscreenCollapseSwipe(
+    totalDx: Float,
+    releaseVelocityX: Float,
+    panelWidthPx: Float
+): Boolean = isPresentationSwipeBeyondThreshold(totalDx, releaseVelocityX, panelWidthPx, direction = -1)
+
+// 侧边层一次左→右滑动（无冲突区域起手）是否展开为全屏：totalDx 右向为正
+internal fun isFullscreenExpandSwipe(
+    totalDx: Float,
+    releaseVelocityX: Float,
+    panelWidthPx: Float
+): Boolean = isPresentationSwipeBeyondThreshold(totalDx, releaseVelocityX, panelWidthPx, direction = 1)
+
+// 起手点封面避让：全屏唱片架取封面中心卡片外接框（coverCenterBounds）、
+// 沉浸取居中共享封面外接框，两者都是 root 坐标；矩形内起手不拦截，封面自身拖动/点击照常
+internal fun swipeStartsOnQueueCover(startInRoot: Offset, coverBoundsInRoot: Rect?): Boolean =
+    coverBoundsInRoot?.contains(startInRoot) == true
 
 // 只有全屏层的沉浸才允许面板铺满宽度并去系统栏 inset；侧边沉浸必须保持停靠面板尺寸
 internal fun panelUsesFullscreenEdgeToEdge(

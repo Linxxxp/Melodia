@@ -13,6 +13,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,8 +73,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
@@ -271,6 +276,8 @@ internal fun FullPlayerQueuePage(
     val shelfReplaceEvent = queueReplaceEvent?.takeIf { it.id != handledReplaceEventId }
     // 侧边停靠层（侧边唱片架/侧边沉浸）控制栏始终显示；只有全屏两种形态参与 5 秒静置隐藏
     val panelSideDocked = onToggleSidebarFullscreen != null && !isSidebarFullscreen
+    // 全屏层左滑收起手势只在宿主面板处于全屏时注册；侧边停靠层与手机全屏页（无侧边切换）不加任何滑动手势
+    val panelFullscreenToggle = onToggleSidebarFullscreen != null && isSidebarFullscreen
     // 静置隐藏顺序：播放中歌曲信息先淡出，淡出完成后再隐藏按钮；暂停时信息与按钮保持可见，恢复播放后回到 5 秒规则
     LaunchedEffect(visible, lyricsMode, isPlaying, visibilityResetKey, panelSideDocked) {
         if (!visible) {
@@ -462,6 +469,27 @@ internal fun FullPlayerQueuePage(
         { if (presence.value < 0.999f) 0f else (1f - morph.value).coerceIn(0f, 1f) }
     }
 
+    // —— 全屏层左滑收起手势 ——
+    // 沉浸态共享封面的布局外接框（root 坐标）；唱片架态用 coverCenterBounds 的中心卡外接框。
+    // 声明提前到这里供交互层手势读取，赋值仍在下方共享封面节点上
+    var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
+    // 本交互层原点在 root 坐标系中的位置：手势起手点是层内局部坐标，封面矩形是 root 坐标，比较前需换算
+    var swipeLayerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    val latestCollapseSwipeEnabled by rememberUpdatedState(panelFullscreenToggle && visible)
+    // 侧边停靠层左缘右滑展开全屏的开关：只挂侧边层，全屏层与手机全屏页不注册
+    val latestExpandSwipeEnabled by rememberUpdatedState(panelSideDocked && visible)
+    val latestOnCollapseSwipe = rememberUpdatedState(onToggleSidebarFullscreen)
+    // 起手时页面必须处于稳定形态：presence 收拢中、形态切换中都不响应；morph/presence 是稳定对象，可安全捕获
+    val collapseSwipeStable: () -> Boolean = remember(morph, presence) {
+        {
+            presence.value >= 0.999f && (morph.value <= 0.001f || morph.value >= 0.999f)
+        }
+    }
+    // 封面避让矩形（root 坐标）：唱片架取中心卡外接框，沉浸取居中共享封面外接框
+    val swipeCoverBoundsInRoot: () -> Rect? = {
+        if (latestLyricsMode) targetRootBounds else coverCenterBounds.current()
+    }
+
     if (pageRendered) {
         ImmersiveTheme(base = colors.base) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -512,6 +540,79 @@ internal fun FullPlayerQueuePage(
                                 }
                             }
                         }
+                        // 全屏层（唱片架/沉浸）左滑收起：右→左滑回侧边停靠层，宿主 onToggleSidebarFullscreen
+                        // 经 withContentLevelOf 保留当前形态（唱片架回侧边唱片架、沉浸回侧边沉浸）。
+                        // 封面避让：中心卡片/沉浸居中封面矩形内起手不拦截，封面自身拖动/点击照常；
+                        // 方向一确定（过 slop 的明确左向横移）立即认领并消费，唱片架翻页/歌词滚动不被延迟；
+                        // 位移或松手速度任一达到阈值才收起，轻微滑动与竖向滑动不触发；侧边停靠层不注册本手势
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                if (!latestCollapseSwipeEnabled || !collapseSwipeStable()) {
+                                    return@awaitEachGesture
+                                }
+                                // 起手点换算到 root 坐标后做封面避让
+                                val startInRoot = down.position + swipeLayerOriginInRoot
+                                if (swipeStartsOnQueueCover(startInRoot, swipeCoverBoundsInRoot())) {
+                                    return@awaitEachGesture
+                                }
+                                // 方向锁定：只有明确左向横移才认领；竖向/右向在方向确定那一刻放行，
+                                // 不消费任何事件，原有手势立即接管
+                                val claimed = trackDirectionalSwipe(
+                                    down = down,
+                                    pass = PointerEventPass.Initial,
+                                    respectDescendantConsumption = false,
+                                    shouldClaim = { it == SwipeDirectionIntent.Left }
+                                ) ?: return@awaitEachGesture
+                                val releaseVelocityX = claimed.tracker.calculateVelocity().x
+                                if (isFullscreenCollapseSwipe(
+                                        totalDx = claimed.totalDx,
+                                        releaseVelocityX = releaseVelocityX,
+                                        panelWidthPx = size.width.toFloat()
+                                    )
+                                ) {
+                                    latestOnCollapseSwipe.value?.invoke()
+                                }
+                            }
+                        }
+                        // 侧边停靠层（唱片架/沉浸）右滑展开全屏：与左滑收起配对，保留当前形态。
+                        // 冲突区域（封面中心卡/沉浸居中封面）内起手不拦截，封面翻页与点击照常；
+                        // 其余区域整面板可起手，方向确定后立即分流，竖向与点击照常透传
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                if (!latestExpandSwipeEnabled || !collapseSwipeStable()) {
+                                    return@awaitEachGesture
+                                }
+                                val startInRoot = down.position + swipeLayerOriginInRoot
+                                if (swipeStartsOnQueueCover(startInRoot, swipeCoverBoundsInRoot())) {
+                                    return@awaitEachGesture
+                                }
+                                val claimed = trackDirectionalSwipe(
+                                    down = down,
+                                    pass = PointerEventPass.Initial,
+                                    respectDescendantConsumption = false,
+                                    shouldClaim = { it == SwipeDirectionIntent.Right }
+                                ) ?: return@awaitEachGesture
+                                val releaseVelocityX = claimed.tracker.calculateVelocity().x
+                                if (isFullscreenExpandSwipe(
+                                        totalDx = claimed.totalDx,
+                                        releaseVelocityX = releaseVelocityX,
+                                        panelWidthPx = size.width.toFloat()
+                                    )
+                                ) {
+                                    latestOnCollapseSwipe.value?.invoke()
+                                }
+                            }
+                        }
+                        // 本层原点换算：封面避让矩形是 root 坐标，起手点需要加上本层偏移
+                        .onGloballyPositioned { swipeLayerOriginInRoot = it.boundsInRoot().topLeft }
                 ) {
                     val topSafeInsets = WindowInsets.statusBars
                         .union(WindowInsets.displayCutout)
@@ -1093,7 +1194,7 @@ internal fun FullPlayerQueuePage(
                         val sharedCoverUrl = remember(coverUrl, sharedCoverTargetPx) {
                             coverUrlForSize(coverUrl, sharedCoverTargetPx)
                         }
-                        var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
+                        // targetRootBounds（沉浸封面布局外接框）声明已提前到交互层手势处，这里只负责赋值：
                         // 沉浸态大封面右上角内侧小红点：与唱片架卡片同一实现，画在封面节点内部随封面一起位移/缩放；
                         // 共享封面恒为当前播放曲目，显示条件由绘制侧按已红心判定，未红心不画
                         val sharedCoverDotVisual = rememberCurrentTrackDotVisual(
@@ -1718,4 +1819,59 @@ private fun QueuePageTopBar(
 
 // 唱片架态顶栏下的迷你歌词由共享 FullScreenLyricsStage 以「整句单次绘制」方式渲染（见上方调用），
 // 这里不再保留旧的逐字/双行实现，避免两套歌词同时存在。
+
+// 认领结果：松手时拿到整段位移与速度采样器
+internal class DirectionalSwipeClaim(
+    internal val tracker: androidx.compose.ui.input.pointer.util.VelocityTracker,
+    internal val totalDx: Float
+)
+
+// 方向锁定的拖动跟踪（收起/展开两条滑动手势共用）：
+// down 之后手上方向一确定（位移过 slop）就按 shouldClaim 决定认领或放行——
+// 认领后位移在指定 pass 消费，子层手势立即失效；竖向/反向/未认领松手全程不消费任何事件，
+// 原有手势（封面拖动、翻页、歌词滚动、点击）零延迟接管。
+// respectDescendantConsumption = true 时在 Main pass 观察子层：任一子手势（进度条、封面滑动切歌、
+// 横向卡片列表等）已消费位移就立即放行，用于无法用矩形枚举冲突区域的页面（冲突区域由子层自己认领）
+internal suspend fun AwaitPointerEventScope.trackDirectionalSwipe(
+    down: androidx.compose.ui.input.pointer.PointerInputChange,
+    pass: PointerEventPass,
+    respectDescendantConsumption: Boolean,
+    shouldClaim: (SwipeDirectionIntent) -> Boolean
+): DirectionalSwipeClaim? {
+    val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+    tracker.addPosition(down.uptimeMillis, down.position)
+    val slop = viewConfiguration.touchSlop
+    var claimed = false
+    while (true) {
+        val event = awaitPointerEvent(pass)
+        val change = event.changes.firstOrNull { it.id == down.id } ?: return null
+        if (change.positionChanged()) {
+            tracker.addPosition(change.uptimeMillis, change.position)
+        }
+        if (claimed) {
+            event.changes.forEach { if (it.positionChanged()) it.consume() }
+        } else {
+            if (!change.pressed) return null
+            // 子层竞争手势已认领：整段放行（冲突区域原则——有别的横向手势的地方新手势不生效）
+            if (respectDescendantConsumption && change.isConsumed) return null
+            val intent = swipeDirectionIntent(
+                totalDx = change.position.x - down.position.x,
+                totalDy = change.position.y - down.position.y,
+                touchSlopPx = slop
+            )
+            when {
+                intent == SwipeDirectionIntent.Undecided -> Unit
+                shouldClaim(intent) -> claimed = true
+                else -> return null
+            }
+        }
+        if (!change.pressed) {
+            if (!claimed) return null
+            return DirectionalSwipeClaim(
+                tracker = tracker,
+                totalDx = change.position.x - down.position.x
+            )
+        }
+    }
+}
 

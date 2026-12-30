@@ -46,6 +46,8 @@ import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
@@ -77,6 +79,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.isSpecified
@@ -1224,6 +1228,39 @@ private fun FullPlayerScreenContent(
                         onDragStarted = { isGestureStartedAtTop = true },
                         onDragStopped = { velocity -> handleDragRelease(velocity = velocity) }
                     )
+                } else {
+                    Modifier
+                }
+            )
+            // 侧边停靠层普通播放页：右滑展开全屏（唱片架/沉浸形态在队列层内各自注册同款手势）。
+            // 冲突避让不走矩形枚举，交给子层认领结果：在 Main pass 观察，进度条拖动、封面滑动切歌、
+            // 横向卡片列表等任何子手势已消费位移就立即整段放行；竖向滚动/点击/长按照常透传。
+            // 阈值与方向判定与全屏左滑收起共用同一套常量与纯函数
+            .then(
+                if (sideDockedLayer && !queueFormVisible) {
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Main
+                            )
+                            val claimed = trackDirectionalSwipe(
+                                down = down,
+                                pass = PointerEventPass.Main,
+                                respectDescendantConsumption = true,
+                                shouldClaim = { it == SwipeDirectionIntent.Right }
+                            ) ?: return@awaitEachGesture
+                            val releaseVelocityX = claimed.tracker.calculateVelocity().x
+                            if (isFullscreenExpandSwipe(
+                                    totalDx = claimed.totalDx,
+                                    releaseVelocityX = releaseVelocityX,
+                                    panelWidthPx = size.width.toFloat()
+                                )
+                            ) {
+                                onToggleSidebarFullscreen?.invoke()
+                            }
+                        }
+                    }
                 } else {
                     Modifier
                 }
