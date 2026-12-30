@@ -713,10 +713,9 @@ internal fun FullPlayerQueuePage(
                         var dockedRestCoverSize by remember { mutableStateOf<Dp?>(null) }
                         // 停靠态的侧边布局列宽快照：侧边端点与列位置都用它，过渡中不读实时容器宽
                         var dockedRestLayoutWidth by remember { mutableStateOf<Dp?>(null) }
-                        // 全屏稳定端点矩形快照：全屏稳定（dockT≈1）时冻结，回程（全屏→侧边）期间沿用，
-                        // 去程与回程共用同一对冻结端点，封面从全屏位置连续移动到侧边位置。
+                        // 全屏稳定端点矩形快照：由 QueueFullscreenCoverRectFreezer 管理（见其文档），
                         // 按横竖屏区分：旋转后旧快照作废，回退到实时值重算，避免把另一方向的几何带过来
-                        var fullRestRect by remember(isPortrait) { mutableStateOf<QueueCoverRect?>(null) }
+                        val fullRectFreezer = remember(isPortrait) { QueueFullscreenCoverRectFreezer() }
                         // 快照只在「宿主确实处于侧边停靠」时写入（hostSideDocked）：
                         // 进入全屏沉浸的首帧，宿主容器因 edge-to-edge 沉浸直接钉在全屏宽，而 dockT 仍≈0
                         // （容器宽进度与 dockT 不同源、不同帧）——若无此守卫，快照会在该帧被全屏宽污染，
@@ -729,8 +728,7 @@ internal fun FullPlayerQueuePage(
                                 dockedRestCoverSize = dockCoverSize
                                 dockedRestLayoutWidth = layoutW
                             }
-                        }
-                        // 停靠宽持久化（真侧边停靠且值变化时才写）：快照是进程内状态，
+                        }                        // 停靠宽持久化（真侧边停靠且值变化时才写）：快照是进程内状态，
                         // 进程结束/首装后首次以全屏沉浸态组合时快照缺失，用上次记录的停靠宽兜底
                         LaunchedEffect(hostSideDocked, dockT <= 0.001f, layoutW) {
                             if (hostSideDocked && dockT <= 0.001f && persistedDockedPanelWidthDp != layoutW) {
@@ -802,15 +800,21 @@ internal fun FullPlayerQueuePage(
                         // 横屏列恒贴容器左侧（queueLayoutLeft 横屏恒 0），两端偏移均为 0，退化为原路径。
                         // 全屏端容器宽取冻结值（面板宿主 = 稳定铺开宽、手机 overlay = 恒定容器宽），
                         // 列偏移与 3.5.12 静止实时值逐 dp 相等；铺开列宽（fullLayoutWidth）只用于列内居中，
-                        // 不再兼任列偏移分母——否则手机全屏 overlay 的列偏移恒为 0、整列左偏（3.5.15 回归）
-                        val dockedLayoutLeft = queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth)
-                        val fullLayoutLeft = queueFullscreenLayoutLeft(
-                            isPortrait,
-                            fullscreenLayoutWidth,
-                            maxW,
-                            sidebarWidth
+                        // 不再兼任列偏移分母——否则手机全屏 overlay 的列偏移恒为 0、整列左偏（3.5.15 回归）。
+                        // 3.5.26：钉宽帧（edge-to-edge 沉浸把容器钉在全屏宽、dockT 仍在动画）下右停靠的
+                        // 停靠端按停靠边缘锚定（queueDockedEdgeAnchorOffset），左停靠与静止态逐 dp 等于旧路径
+                        val widthPinnedByEdgeToEdgeLyrics = isSidebarFullscreen && lyricsMode
+                        val layoutLeft = queueImmersiveLayoutLeft(
+                            isPortrait = isPortrait,
+                            panelAtStart = panelAtStart,
+                            widthPinnedByEdgeToEdgeLyrics = widthPinnedByEdgeToEdgeLyrics,
+                            liveMaxWidth = maxW,
+                            dockedLayoutWidth = dockedLayoutWidth,
+                            dockedColumnWidth = dockedColumnWidth,
+                            fullscreenLayoutWidth = fullscreenLayoutWidth,
+                            sidebarWidth = sidebarWidth,
+                            dockT = dockT
                         )
-                        val layoutLeft = lerpDp(dockedLayoutLeft, fullLayoutLeft, dockT)
                         val fullWideProgress = ((fullLayoutWidth - 560.dp) / 80.dp).coerceIn(0f, 1f)
                         val coverLeftInsetStable = lerpDp(52.dp, 68.dp, fullWideProgress)
                         // 竖屏全屏沿用侧边竖排几何（封面在上、歌词在下），只随布局宽度放宽，不套用横屏左右分栏
@@ -841,12 +845,8 @@ internal fun FullPlayerQueuePage(
                                 coverLeftInset = coverLeftInsetStable
                             )
                         }
-                        SideEffect {
-                            if (dockT >= 0.999f) {
-                                fullRestRect = computeFullRect()
-                            }
-                        }
-                        val fullRect = fullRestRect ?: computeFullRect()
+                        // 全屏态自身渲染与过渡插值读同一份冻结矩形（冻结器统一管理刷新/沿用/换侧规则）
+                        val fullRect = fullRectFreezer.resolve(dockT, panelAtStart) { computeFullRect() }
                         val fullLyricsStartRel = if (isPortrait) {
                             sidePadding
                         } else if (panelAtStart) {
@@ -886,7 +886,7 @@ internal fun FullPlayerQueuePage(
                         // 回程第 0 帧与全屏静止矩形重合，中间不出现向左/向右的额外位移或闪跳。
                         // 侧边端封面在侧边布局列宽（dockedColumnWidth）内居中，与唱片架居中卡同一容器
                         // 宽度来源与居中规则（横屏列宽==容器宽，退化为原停靠容器居中）；竖屏列位置由
-                        // 冻结的 dockedLayoutLeft/fullLayoutLeft 按 dockT 插值提供，不读实时容器宽。
+                        // queueImmersiveLayoutLeft 在冻结端点间按 dockT 插值提供，不读实时容器宽。
                         // 全屏端仍只用 fullscreenLayoutWidth，两侧互不串用
                         val dockedRect = QueueCoverRect(
                             left = queueDockedCoverLeftRel(dockedColumnWidth, dockedCoverSizeStable),
@@ -1628,7 +1628,7 @@ internal fun coverMorphBorderAlpha(progress: Float): Float =
 internal fun coverMorphShadowFactor(progress: Float): Float = 1f - progress.coerceIn(0f, 1f)
 
 // 侧边 ↔ 全屏插值：只在 Dp 维度做线性插值，几何值全部来自同一组布局量
-private fun lerpDp(start: androidx.compose.ui.unit.Dp, stop: androidx.compose.ui.unit.Dp, fraction: Float): androidx.compose.ui.unit.Dp =
+internal fun lerpDp(start: androidx.compose.ui.unit.Dp, stop: androidx.compose.ui.unit.Dp, fraction: Float): androidx.compose.ui.unit.Dp =
     start + (stop - start) * fraction.coerceIn(0f, 1f)
 
 // 竖屏（横屏之外）唱片架/沉浸的布局宽度：停靠态收口到侧边栏宽度，全屏态放宽到与普通播放页竖屏全屏一致的列宽比例；
@@ -1732,6 +1732,82 @@ internal fun queueFullscreenCoverLeftRel(
     coverLeftInset
 } else {
     (fullLayoutWidth - coverLeftInset - fullCoverSize).coerceAtLeast(0.dp)
+}
+
+// 3.5.26 沉浸 edge-to-edge 钉宽帧的停靠端锚定偏移：
+// 进入全屏沉浸的整个过渡期间，panelContainerWidthProgress 被钉为 1（容器恒全屏宽）而 dockT 仍在 0→1 动画，
+// 容器 TopEnd 对齐时原点 = 屏宽 − 容器宽 = 0（全屏宽下即屏幕左缘）。停靠端几何若仍以容器原点为基准，
+// 右停靠的封面会在首帧被画到停靠左侧的镜像位置再滑向全屏端（「先闪到中间再归位」）；
+// 左停靠容器原点恒 0、与停靠锚点重合，同帧正确——旧路径隐含了「容器原点 == 停靠锚点」的左侧假设。
+// 停靠右时把停靠端列偏移加上「实时容器宽 − 停靠布局宽」，停靠端几何始终锚定在停靠边缘；
+// 左停靠恒 0（逐 dp 等于旧路径），静止停靠（实时宽 == 停靠宽）两侧都为 0
+internal fun queueDockedEdgeAnchorOffset(
+    panelAtStart: Boolean,
+    widthPinned: Boolean,
+    liveMaxWidth: Dp,
+    dockedLayoutWidth: Dp
+): Dp = when {
+    panelAtStart -> 0.dp
+    !widthPinned -> 0.dp
+    else -> (liveMaxWidth - dockedLayoutWidth).coerceAtLeast(0.dp)
+}
+
+// 沉浸队列层列偏移唯一入口：停靠端（含边缘锚定偏移）与全屏端按 dockT 在冻结端点间插值。
+// 两条停靠侧、横竖屏共用同一套宽度来源与居中规则（queueLayoutWidth/queueLayoutLeft/queueFullscreenLayoutLeft），
+// 差异只剩「右停靠 + 钉宽帧」这一项锚定偏移，不给任一侧单独打补丁
+internal fun queueImmersiveLayoutLeft(
+    isPortrait: Boolean,
+    panelAtStart: Boolean,
+    widthPinnedByEdgeToEdgeLyrics: Boolean,
+    liveMaxWidth: Dp,
+    dockedLayoutWidth: Dp,
+    dockedColumnWidth: Dp,
+    fullscreenLayoutWidth: Dp,
+    sidebarWidth: Dp,
+    dockT: Float
+): Dp = lerpDp(
+    queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth) +
+        queueDockedEdgeAnchorOffset(
+            panelAtStart = panelAtStart,
+            widthPinned = widthPinnedByEdgeToEdgeLyrics,
+            liveMaxWidth = liveMaxWidth,
+            dockedLayoutWidth = dockedLayoutWidth
+        ),
+    queueFullscreenLayoutLeft(isPortrait, fullscreenLayoutWidth, liveMaxWidth, sidebarWidth),
+    dockT
+)
+
+// 全屏端封面矩形冻结器（纯状态机，重组期逐帧驱动，替代原 remember + SideEffect）：
+// - 稳定全屏（dockT≥0.999）且停靠侧未变：逐帧用当前输入刷新（与旧 SideEffect 行为一致）
+// - 稳定全屏中停靠侧翻转（3.5.25 按方向收起 / 设置切换）：不刷新——本帧封面仍画在旧侧位置，
+//   插值起点必须是旧侧矩形；若当帧重冻结为新侧矩形，下一帧封面会瞬移（闪）
+// - 收起过渡（dockT 离开 1 直到归零）：沿用过渡开始时的那份矩形。同侧时过渡中输入不变，
+//   冻结矩形与实时计算逐 dp 相等；换侧时保持旧侧矩形保证视觉连续
+// - 展开过渡（dockT 从 0 上升）与停靠侧已被设置切换的过期矩形：用当前停靠侧实时计算，
+//   到达全屏后按当前侧收口刷新
+internal class QueueFullscreenCoverRectFreezer {
+    private var frozen: QueueCoverRect? = null
+    private var frozenSideAtStart: Boolean? = null
+    private var leaveStartedAtFull = false
+
+    fun resolve(dockT: Float, panelAtStart: Boolean, compute: () -> QueueCoverRect): QueueCoverRect {
+        val atFull = dockT >= 0.999f
+        val sideFlippedAtFull = leaveStartedAtFull &&
+            frozenSideAtStart != null &&
+            frozenSideAtStart != panelAtStart
+        if (atFull && !sideFlippedAtFull) {
+            frozen = compute()
+            frozenSideAtStart = panelAtStart
+        }
+        leaveStartedAtFull = atFull || (leaveStartedAtFull && dockT > 0.001f)
+        val frozenRect = frozen
+        return when {
+            frozenRect == null -> compute()
+            frozenSideAtStart == panelAtStart -> frozenRect
+            leaveStartedAtFull -> frozenRect
+            else -> compute()
+        }
+    }
 }
 
 // 空白处双击语义（唱片架与沉浸歌词共用同一条判定）：
