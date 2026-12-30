@@ -804,6 +804,12 @@ internal fun FullPlayerQueuePage(
                             ).coerceAtLeast(80.dp)
                         val dockLyricsWidthStable = (sideLayoutW - sideHorizontalPadding * 2)
                             .coerceAtLeast(1.dp)
+                        // 停靠端沉浸盒宽（冻结停靠列宽口径，sidePadding 10/16 与 dockLyricsWidth 同式）：
+                        // 静止停靠与实时 dockLyricsWidth 逐 dp 相等；钉宽过渡帧用它做歌词盒宽/列宽插值的
+                        // 停靠端点，实时容器宽阶跃满宽不再污染任何端点（3.5.29）
+                        val dockedEndImmersiveBoxWidth = (
+                            sideLayoutW - lerpDp(10.dp, 16.dp, sideWideProgress) * 2
+                            ).coerceAtLeast(1.dp)
                         // 列的水平位置两端都由冻结宽推出、过渡中按 dockT 插值，全程不读实时容器宽：
                         // 全屏沉浸 edge-to-edge 让宽在切换瞬间直接跳满，而 dockT 仍接近 0，
                         // 按实时容器宽居中会把整列（含封面）先拖向屏幕中心再折回（去/回程对称出现）。
@@ -916,7 +922,12 @@ internal fun FullPlayerQueuePage(
                             lyricsBoxTop = geometryLyricsTop,
                             lyricsBoxHeight = geometryLyricsHeight,
                             lyricsBoxStart = layoutLeft + lerpDp(sidePadding, fullLyricsStartRel, dockT),
-                            lyricsColumnWidth = lerpDp(dockLyricsWidth, fullLyricsWidthRel, dockT) -
+                            // 3.5.29 停靠端点用冻结停靠列宽盒宽（dockedEndImmersiveBoxWidth，与实时
+                            // dockLyricsWidth 静止态逐 dp 相等）：钉宽展开触发帧（dockT≈0 且容器已钉满）
+                            // 不再把全屏宽写进 stableImmersiveWidthState（歌词舞台测量宽），展开过渡期
+                            // 持有的测量宽 = 停靠值，与收缩过渡期持有全屏值互为镜像；两端 settled 写入值
+                            // 与旧实现逐 dp 相等，收缩路径不变
+                            lyricsColumnWidth = lerpDp(dockedEndImmersiveBoxWidth, fullLyricsWidthRel, dockT) -
                                 horizontalPadding * 2
                         )
                         val coverSize = geometry.coverSize
@@ -1100,13 +1111,12 @@ internal fun FullPlayerQueuePage(
                         // 3.5.28 沉浸歌词盒宽（queueImmersiveLyricsBoxWidth）：右停靠横屏镜像左停靠语义，
                         // 右边距 = coverLeftInset+封面+gap 与左停靠左边距同源，可用宽度两侧一致、
                         // 文字视觉中心互为镜像（修「右停靠沉浸歌词太靠右」）；停靠端用冻结停靠列宽推导
-                        // （sideLayoutW 已是冻结停靠列宽，钉宽帧首帧盒宽不阶跃），字号分母 fullLyricsWidthRel 不变
-                        val dockedEndImmersiveBoxWidth = (
-                            sideLayoutW - lerpDp(10.dp, 16.dp, sideWideProgress) * 2
-                            ).coerceAtLeast(1.dp)
+                        // （sideLayoutW 已是冻结停靠列宽，钉宽帧首帧盒宽不阶跃），字号分母 fullLyricsWidthRel 不变；
+                        // 3.5.29 左停靠钉宽帧同样走冻结端点插值（widthPinned 门控，见函数注释）
                         val immersiveLyricWidth = queueImmersiveLyricsBoxWidth(
                             isPortrait = isPortrait,
                             panelAtStart = panelAtStart,
+                            widthPinned = widthPinnedByEdgeToEdgeLyrics,
                             dockT = dockT,
                             legacyWidth = layoutLeft + layoutW - lyricsBoxStart - sidePadding,
                             dockedEndBoxWidth = dockedEndImmersiveBoxWidth,
@@ -1850,6 +1860,11 @@ internal fun queueWideProgressLayoutWidth(
 // 居中（queueControlBarSideMargin 同一 L 公式），首帧控制栏中心 = 停靠封面中心，与入场侧标记
 // controlBarEntrySideOnRight(panelAtStart) 同侧同源；全屏端用冻结全屏几何的 L（与旧路径 dockT=1
 // 逐 dp 相等）。两端冻结后由 dockT 一条插值驱动，首帧即落正确侧、全程单调不出屏中极值
+// 3.5.29 扩展到左停靠/竖屏钉宽帧：左停靠容器原点 == 停靠锚点（锚定偏移恒 0），但停靠端落位仍按
+// 「钉满容器居中」取值——首帧控制栏从停靠静止位（108dp）跳到屏幕中部（484dp@1200 再折回全屏端），
+// 与收缩（非钉宽帧容器宽随 dockT 连续插值、居中起点逐帧连续）不对称。修复把停靠端冻结为
+// 静止停靠态实际落位（列偏移 + 停靠列内容器居中，与 dockT=0 旧路径 sideOffset 逐 dp 相等），
+// 全屏端公式不变（与旧路径 dockT=1 逐 dp 相等）；非钉宽帧（唱片架、收缩）恒返回 null 走旧路径
 internal data class QueueControlBarDockEndpoints(
     val dockedEndOffset: Dp,
     val fullEndMargin: Dp
@@ -1867,13 +1882,18 @@ internal fun queueControlBarDockEndpointsOrNull(
     barWidth: Dp,
     fullEndCoverCenterRel: Dp
 ): QueueControlBarDockEndpoints? {
+    // 非钉宽帧（唱片架两态、沉浸收缩全程）：容器宽随 dockT 连续插值，旧路径本身连续平滑，
+    // 恒返回 null 保持逐 dp 不变
+    if (!widthPinned) return null
     val anchorOffset = queueDockedEdgeAnchorOffset(
         panelAtStart = panelAtStart,
         widthPinned = widthPinned,
         liveMaxWidth = liveMaxWidth,
         dockedLayoutWidth = dockedLayoutWidth
     )
-    if (anchorOffset == 0.dp) return null
+    // 右停靠钉宽帧：容器原点在屏左缘，停靠端补锚定偏移 + 停靠列内封面中心落位（3.5.28 口径）；
+    // 左停靠：容器原点 == 停靠锚点，停靠端 = 列偏移 + 停靠列内容器居中（静止停靠态 sideOffset
+    // 的冻结值，dockT=0 与旧路径逐 dp 相等——停靠封面居中于停靠列，居中口径与封面中心同源）
     val dockedEndOffset = (
         queueLayoutLeft(isPortrait, dockedLayoutWidth, dockedColumnWidth) +
             anchorOffset +
@@ -1902,18 +1922,25 @@ internal fun queueControlBarDockEndpointsOrNull(
 // 且盒宽比左停靠多出整个封面让位区——「沉浸歌词太靠右」。镜像后右边距 = coverLeftInset+封面+gap，
 // 与左停靠左边距同源，左右可用宽度一致、文字视觉中心互为镜像；停靠端用冻结停靠列宽推导
 // （钉宽帧首帧不阶跃），全屏端 = fullLyricsWidthRel（同一封面让位口径，字号分母不变）。
-// 左停靠与竖屏恒走旧表达式逐 dp 不变
+// 左停靠与竖屏恒走旧表达式逐 dp 不变。
+// 3.5.29 左停靠钉宽帧（沉浸展开）：旧表达式盒宽 = layoutLeft + 实时 layoutW − 歌词盒起点 − sidePadding，
+// 钉宽帧实时宽首帧阶跃满宽（428→~1900dp）——与收缩（非钉宽帧容器宽随 dockT 连续插值、逐帧平滑）
+// 的不对称来源。修复复用右停靠 3.5.28 已验证的同一套冻结端点 dockT 插值（停靠端 = 冻结停靠列宽盒宽、
+// 全屏端 = fullLyricsWidthRel），仅钉宽过渡帧生效（dockT≥0.999 与非钉宽帧恒走旧表达式逐 dp 不变）：
+// 两端点与旧路径在静止态逐 dp 相等，展开即收缩的镜像时间轴
 internal fun queueImmersiveLyricsBoxWidth(
     isPortrait: Boolean,
     panelAtStart: Boolean,
+    widthPinned: Boolean,
     dockT: Float,
     legacyWidth: Dp,
     dockedEndBoxWidth: Dp,
     fullEndBoxWidth: Dp
-): Dp = if (!isPortrait && !panelAtStart) {
-    lerpDp(dockedEndBoxWidth, fullEndBoxWidth, dockT).coerceAtLeast(1.dp)
-} else {
-    legacyWidth.coerceAtLeast(1.dp)
+): Dp = when {
+    !isPortrait && !panelAtStart -> lerpDp(dockedEndBoxWidth, fullEndBoxWidth, dockT).coerceAtLeast(1.dp)
+    !isPortrait && widthPinned && dockT < 0.999f ->
+        lerpDp(dockedEndBoxWidth, fullEndBoxWidth, dockT).coerceAtLeast(1.dp)
+    else -> legacyWidth.coerceAtLeast(1.dp)
 }
 
 // 全屏端封面矩形冻结器（纯状态机，重组期逐帧驱动，替代原 remember + SideEffect）：
