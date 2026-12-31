@@ -722,9 +722,17 @@ private fun SweepLyricLine(
             if (!sweepFrameLoopActive || !motionEnabled || !resumed || loopEndElapsedMs <= 0L) {
                 return@LaunchedEffect
             }
+            // 3.5.33 改动 4：33ms 节流的本地时钟（约 30fps 发布一次帧时间戳）
+            var lastTick = 0L
             while (true) {
                 val finished = withFrameNanos { frameNanos ->
-                    frameTick.longValue = frameNanos
+                    // 3.5.33 改动 4：帧循环节流到 33ms（约 30fps），与 KaraokeLyricRow 的
+                    // KARAOKE_TICK_NANOS 已验证口径一致——逐字扫光按相邻已发布帧时间差计算，
+                    // 低于刷新率的推进不可分辨；只降状态写入频率（绘制失效），判定逻辑不变
+                    if (frameNanos - lastTick >= SWEEP_FRAME_TICK_NANOS) {
+                        lastTick = frameNanos
+                        frameTick.longValue = frameNanos
+                    }
                     latestPositionProvider.value() - line.timeMs >= loopEndElapsedMs
                 }
                 if (finished) break
@@ -733,7 +741,16 @@ private fun SweepLyricLine(
         Spacer(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                // 3.5.33 改动 4：离屏按需——原实现恒定 Offscreen（层面积=整行宽×块高），
+                // 但横向裁剪只在超宽行（lineOverflowPx > 0.5）才生效；本行无 BlendMode 整层混合，
+                // 非超宽行走 Auto 免去每帧离屏层分配与合成（超宽行保持 Offscreen 不变）
+                .graphicsLayer {
+                    compositingStrategy = if (lineOverflowPx > 0.5f) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                }
                 // 仅超宽行裁剪横向到可用宽度，纵向留出强调字上浮/辉光空间；未超宽行保持基线不裁剪
                 .drawWithContent {
                     if (lineOverflowPx > 0.5f) {
@@ -1522,6 +1539,11 @@ internal const val ImmersiveLyricMaxCharsPerLine = 11f
 internal const val NextFontScale = 0.72f
 private const val SecondaryFontScale = 0.45f
 private const val DefaultSweepDurationMs = 3000L
+
+// 3.5.33 改动 4：Stage 行帧循环节流 33ms（约 30fps），与 KaraokeLyricRow 的
+// KARAOKE_TICK_NANOS 已验证口径一致：低于刷新率的逐字扫光推进不可分辨，
+// 只降低状态写入与绘制失效频率，不改变任何扫光计算
+private const val SWEEP_FRAME_TICK_NANOS = 33_000_000L
 // 行间距与字号等比：16dp / 38sp ≈ 0.42，唱片架迷你歌词与沉浸大字共用同一公式，
 // 过渡中行距随插值字号按比例连续变化，不再有固定下限造成两端行距不一致
 private const val LineGapRatio = 0.42f
