@@ -3,6 +3,7 @@ package com.lin0721.linmusic.feature.player.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import com.lin0721.linmusic.core.plugin.LocalPlayerLayouts
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +50,14 @@ enum class BackdropMode { Collapsed, Immersive }
 
 // 用原生 Modifier.blur 软化光斑（仅沉浸式光斑游走需要模糊漫反射）
 private val BACKDROP_BLUR_RADIUS = 60.dp
+
+// 3.5.33 改动 1：沉浸模糊层半分辨率链路（与 CoverBlurBackdrop 3.5.31 六项之 2 同构）。
+// 内容 Box 只占容器 1/2 尺寸（居中）、模糊半径等比减半、外层放大 2 倍——模糊在半尺寸
+// 图层上执行后放大回屏，r/2 × 放大 2 = r，视觉半径与 3.5.32 完全一致；模糊像素量与
+// GPU 带宽降为 1/4（1920×720 下约 220MB/s → 约 55MB/s）。内容是纯色 + 软径向渐变，
+// 半分辨率降采样不可分辨；绘制坐标按自身尺寸取比例，中心对齐 + 2 倍缩放后逐点映射
+// 回满屏坐标，光斑位置/半径的屏幕结果不变。
+private const val IMMERSIVE_BLUR_DOWNSCALE = 2
 
 // Collapsed 渐隐终点固定，动态改 endY 会让 8-bit 色带边缘每帧爬动
 private const val COLLAPSED_GRADIENT_END_DP = 1100f
@@ -249,21 +259,32 @@ fun PlayerBackdrop(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .blur(BACKDROP_BLUR_RADIUS)
-                        .drawBehind {
-                            val baseSize = size.minDimension
-                            val phaseMs = meshPhaseMs.longValue
-                            val darkCenterX = meshPingPong(phaseMs, 20000L, 1.0f, 1.4f)
-                            val darkCenterY = meshPingPong(phaseMs, 16000L, 1.0f, 1.5f)
-                            val darkRadiusScale = meshPingPong(phaseMs, 12000L, 0.5f, 0.7f)
-                            drawSingleHueMesh(
-                                fill = fillColor,
-                                darkBlob = darkBlob,
-                                darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
-                                darkRadius = baseSize * darkRadiusScale
-                            )
+                        // 外层放大 2 倍：半尺寸模糊结果放大回满屏，视觉半径不变
+                        .graphicsLayer {
+                            scaleX = IMMERSIVE_BLUR_DOWNSCALE.toFloat()
+                            scaleY = IMMERSIVE_BLUR_DOWNSCALE.toFloat()
                         }
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxSize(1f / IMMERSIVE_BLUR_DOWNSCALE)
+                            .blur(BACKDROP_BLUR_RADIUS / IMMERSIVE_BLUR_DOWNSCALE)
+                            .drawBehind {
+                                val baseSize = size.minDimension
+                                val phaseMs = meshPhaseMs.longValue
+                                val darkCenterX = meshPingPong(phaseMs, 20000L, 1.0f, 1.4f)
+                                val darkCenterY = meshPingPong(phaseMs, 16000L, 1.0f, 1.5f)
+                                val darkRadiusScale = meshPingPong(phaseMs, 12000L, 0.5f, 0.7f)
+                                drawSingleHueMesh(
+                                    fill = fillColor,
+                                    darkBlob = darkBlob,
+                                    darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
+                                    darkRadius = baseSize * darkRadiusScale
+                                )
+                            }
+                    )
+                }
                 content()
             }
         }
