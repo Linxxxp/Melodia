@@ -379,11 +379,11 @@ internal object FlowBackdropMotion {
                 // 半径同样叠一条慢周期做呼吸，幅度很小，不影响整体亮度。
                 FlowSpotFrame(
                     centerX = 0.5f +
-                        0.34f * sineWave(phaseMs + 3_300L, LIGHT_WANDER_X_MS) +
-                        0.14f * sineWave(phaseMs + 12_100L, LIGHT_WANDER_X2_MS),
+                        0.26f * sineWave(phaseMs + 3_300L, LIGHT_WANDER_X_MS) +
+                        0.10f * sineWave(phaseMs + 12_100L, LIGHT_WANDER_X2_MS),
                     centerY = 0.5f +
-                        0.30f * sineWave(phaseMs, LIGHT_WANDER_Y_MS) +
-                        0.12f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
+                        0.28f * sineWave(phaseMs, LIGHT_WANDER_Y_MS) +
+                        0.10f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
                     radiusFraction = 0.52f + 0.10f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
                     alpha = 0.40f,
                     // 3.5.43：回到调色板次色（与主色至少差 28°），只叠加轻微色相漂移；
@@ -781,7 +781,9 @@ private fun DrawScope.drawFlowBackdrop(
         val layerA = layerAlpha.coerceIn(0f, 1f)
         for (spot in frame.spots) {
             val center = Offset(spot.centerX * size.width, spot.centerY * size.height)
-            val radius = longEdge * spot.radiusFraction
+            // 3.5.44：半径按短边算。原来用 longEdge，横屏下半径接近两倍屏高，
+            // 屏内只剩渐变最外圈几乎透明的一段，光斑看起来根本不存在
+            val radius = minOf(size.width, size.height) * spot.radiusFraction
             val slotColor = colors.getOrElse(spot.colorSlot) { colors[0] }
             // 每枚光斑直接使用不同色槽的调色板颜色并提饱和，色相彼此拉开
             val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg)
