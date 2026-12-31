@@ -418,8 +418,9 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
 // 3.5.38：流光层轻模糊半径（px）。只够抹平暗部色阶环，不足以让画面糊掉
-// 3.5.40：流光层绘制分辨率系数（0.5 = 半分辨率，绘制完放大回满屏）
-private const val FLOW_LAYER_DOWNSCALE = 0.5f
+// 3.5.40：流光层绘制分辨率系数（0.52 = 略小于半分辨率，绘制完按 1/0.52 放大覆盖满屏）
+// 3.5.45：从 0.50 提到 0.52，覆盖 104% 溢出画布，避免奇数像素下底部/右侧留一条 1–2px 的暗缝
+private const val FLOW_LAYER_DOWNSCALE = 0.52f
 private const val FLOW_LAYER_BLUR_PX = 10f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
@@ -598,7 +599,7 @@ fun FlowCoverBackdrop(
                 drawRect(color = Color.Black, alpha = dimAlpha)
             }
         }
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
+        // 3.5.45：去掉整层暗色 scrim——它把光斑一起压暗，且用户不需要这层压黑
         content()
     }
 }
@@ -786,8 +787,8 @@ private fun DrawScope.drawFlowBackdrop(
             val radius = minOf(size.width, size.height) * spot.radiusFraction
             val slotColor = colors.getOrElse(spot.colorSlot) { colors[0] }
             // 每枚光斑直接使用不同色槽的调色板颜色并提饱和，色相彼此拉开
-            val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg)
-            val core = lerp(spotColor, Color.White, 0.10f)
+            val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg).lighten(0.22f)
+            val core = lerp(spotColor, Color.White, 0.30f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0f to core.copy(alpha = spot.alpha * layerA),
