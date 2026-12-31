@@ -384,11 +384,12 @@ internal object FlowBackdropMotion {
                     centerY = 0.5f +
                         0.30f * sineWave(phaseMs, LIGHT_WANDER_Y_MS) +
                         0.12f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
-                    radiusFraction = 0.52f + 0.20f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
+                    radiusFraction = 0.52f + 0.10f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
                     alpha = 0.40f,
-                    colorSlot = 0,
-                    // 3.5.42：原来只偏 12° 与渐变底几乎同色，光斑看不出来；拉到 85° 让它在任何主色下都析出对比
-                    hueShiftDeg = 85f + hueDrift,
+                    // 3.5.43：回到调色板次色（与主色至少差 28°），只叠加轻微色相漂移；
+                    // 单色时会退回 colors[0]。3.5.42 用主色偏 85° 是合成色，不是原来那枚的取色
+                    colorSlot = 1,
+                    hueShiftDeg = hueDrift2,
                     coreStop = 0.46f
                 ),
             ),
