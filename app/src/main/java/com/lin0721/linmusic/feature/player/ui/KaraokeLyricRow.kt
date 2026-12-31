@@ -24,11 +24,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -672,6 +673,8 @@ private fun NormalKaraokeLyricRow(
     // 裁剪路径复用：裁剪矩形每帧都要重建，Path 背后是原生对象且带 finalizer，
     // 每帧新建会持续制造 GC 压力，在满帧率下尤其容易造成掉帧毛刺
     val reusableClipPath = remember { Path() }
+    // 3.5.33 改动 3：羽化带局部 saveLayer 的画笔（复用，避免逐帧分配）
+    val reusableMaskPaint = remember { Paint() }
     // 逐帧心跳：写一个每帧都不同的帧时间戳，供绘制阶段读取以换取每帧重绘。
     // 没有它的话，重绘只能被 50ms 一次的播放器进度轮询触发，逐字扫色会掉到 20Hz。
     var frameTick by remember(line) { mutableLongStateOf(0L) }
@@ -797,12 +800,9 @@ private fun NormalKaraokeLyricRow(
                     val ready = lyricLayoutInfo != null && isActive
                     // 走逐字裁剪时，排版结果出来之前先不显示，避免闪一帧整行高亮
                     alpha = if (ready) 1f else 0f
-                    // 仅在激活且启用 DstIn 柔边遮罩时开启离屏合成，避免非激活行或纯硬裁剪分配离屏层
-                    compositingStrategy = if (ready && advancedEffect && featherWidth > 0.dp) {
-                        CompositingStrategy.Offscreen
-                    } else {
-                        CompositingStrategy.Auto
-                    }
+                    // 3.5.33 改动 3：不再整行 CompositingStrategy.Offscreen——原离屏层覆盖
+                    // 整行宽×行高（约 1600×60px），而 DstIn 羽化只需要 16dp 羽化带；
+                    // 羽化带已改为 drawWithContent 内的局部 saveLayer（约 32×60px）
                 }
                 .drawWithContent {
                     val info = lyricLayoutInfo
@@ -816,6 +816,7 @@ private fun NormalKaraokeLyricRow(
                         val spans = computePlayedSpans(info, relativeProgress, featherHalfPx)
                         drawClippedSlotLayer(
                             clipPath = reusableClipPath,
+                            maskPaint = reusableMaskPaint,
                             lineLayouts = info.lineLayouts,
                             spans = spans,
                             featherHalfPx = featherHalfPx
@@ -945,17 +946,14 @@ private fun RubyKaraokeLyricRow(
         if (isActive) {
             val baseClipPath = remember { Path() }
             val rubyClipPath = remember { Path() }
+            // 3.5.33 改动 3：羽化带局部 saveLayer 的画笔（复用，避免逐帧分配）
+            val rubyMaskPaint = remember { Paint() }
             val useFeather = advancedEffect && featherWidth > 0.dp
             Spacer(
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer {
-                        compositingStrategy = if (useFeather) {
-                            CompositingStrategy.Offscreen
-                        } else {
-                            CompositingStrategy.Auto
-                        }
-                    }
+                    // 3.5.33 改动 3：不再整层 CompositingStrategy.Offscreen（层面积=整行宽×块高）；
+                    // DstIn 羽化已由 drawClippedSlotLayer 内的局部 saveLayer 承担
                     .drawBehind {
                         val layout = layoutCache.currentLayout ?: return@drawBehind
                         @Suppress("UNUSED_VARIABLE")
@@ -966,6 +964,7 @@ private fun RubyKaraokeLyricRow(
                         val baseSpans = computePlayedSpans(layout.baseLayoutInfo, relativeProgress, featherHalfPx)
                         drawClippedSlotLayer(
                             clipPath = baseClipPath,
+                            maskPaint = rubyMaskPaint,
                             lineLayouts = layout.baseLayoutInfo.lineLayouts,
                             spans = baseSpans,
                             featherHalfPx = featherHalfPx
@@ -991,6 +990,7 @@ private fun RubyKaraokeLyricRow(
                             val rubySpans = computePlayedSpans(layout.rubyLayoutInfo, relativeProgress, featherHalfPx)
                             drawClippedSlotLayer(
                                 clipPath = rubyClipPath,
+                                maskPaint = rubyMaskPaint,
                                 lineLayouts = layout.rubyLayoutInfo.lineLayouts,
                                 spans = rubySpans,
                                 featherHalfPx = featherHalfPx
@@ -1020,51 +1020,77 @@ private fun RubyKaraokeLyricRow(
 
 private inline fun DrawScope.drawClippedSlotLayer(
     clipPath: Path,
+    maskPaint: Paint,
     lineLayouts: List<LineLayout>,
     spans: List<PlayedSpan>,
     featherHalfPx: Float,
     drawContentInClip: DrawScope.() -> Unit
 ) {
+    // 3.5.33 改动 3：取消整行 CompositingStrategy.Offscreen（层面积=整行宽×行高，约 1600×60px）。
+    // DstIn 羽化实际只作用于以高亮右缘为中心、约 2×featherHalfPx 宽（16dp≈32px）的窄带：
+    // 实色段直接画（无层），仅羽化带在绘制期局部 saveLayer → 裁剪重绘带内文本 → DstIn 渐变 →
+    // restore，层面积缩到约 32×60px（≈1/50）；DstIn 语义保留，避免出现硬竖线。
     clipPath.rewind()
-    var hasAnyClip = false
+    var hasAnySolid = false
     lineLayouts.forEachIndexed { lineIndex, lineLayout ->
-        val clipRight = spans[lineIndex].clipRight
-        if (clipRight > lineLayout.left) {
-            hasAnyClip = true
+        val span = spans[lineIndex]
+        val center = span.featherCenterX
+        // 演唱行实色段止于羽化带左缘（带内 alpha 由 DstIn 接管）；其余行整段实色
+        val solidRight = if (center != null) center - span.featherHalfPx else span.clipRight
+        if (solidRight > lineLayout.left) {
+            hasAnySolid = true
             clipPath.addRect(
                 Rect(
                     left = lineLayout.left,
                     top = lineLayout.top,
-                    right = clipRight.coerceIn(lineLayout.left, lineLayout.right),
+                    right = solidRight.coerceIn(lineLayout.left, lineLayout.right),
                     bottom = lineLayout.bottom
                 )
             )
         }
     }
-    if (!hasAnyClip) return
-    clipPath(clipPath) {
-        drawContentInClip()
-        if (featherHalfPx > 0f) {
-            spans.forEachIndexed { lineIndex, span ->
-                val centerX = span.featherCenterX ?: return@forEachIndexed
-                val lineLayout = lineLayouts[lineIndex]
-                val left = (centerX - span.featherHalfPx).coerceAtLeast(lineLayout.left)
-                val right = span.clipRight
-                // 遮罩横向覆盖整行：渐变右侧必须透明，窄矩形 DstIn 会让未覆盖的裁剪区域残留白色细线；
-                // 纵向严格限制在当前槽位内
-                if (right > left) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0f to Color.Black,
-                            1f to Color.Transparent,
-                            startX = left,
-                            endX = right
-                        ),
-                        topLeft = Offset(lineLayout.left, lineLayout.top),
-                        size = Size(lineLayout.right - lineLayout.left, lineLayout.bottom - lineLayout.top),
-                        blendMode = BlendMode.DstIn
+    if (hasAnySolid) {
+        clipPath(clipPath) {
+            drawContentInClip()
+        }
+    }
+    if (featherHalfPx <= 0f) return
+    lineLayouts.forEachIndexed { lineIndex, lineLayout ->
+        val span = spans[lineIndex]
+        val centerX = span.featherCenterX ?: return@forEachIndexed
+        val left = (centerX - span.featherHalfPx).coerceAtLeast(lineLayout.left)
+        val right = span.clipRight
+        if (right > left) {
+            val band = Rect(left, lineLayout.top, right, lineLayout.bottom)
+            drawIntoCanvas { canvas ->
+                canvas.saveLayer(band, maskPaint)
+                // 带内重绘文本：裁剪右缘仍是外扩后的 clipRight
+                clipPath.rewind()
+                clipPath.addRect(
+                    Rect(
+                        left = lineLayout.left,
+                        top = lineLayout.top,
+                        right = right.coerceIn(lineLayout.left, lineLayout.right),
+                        bottom = lineLayout.bottom
                     )
+                )
+                clipPath(clipPath) {
+                    drawContentInClip()
                 }
+                // DstIn 渐变横向铺满整个带层（1→0）：Porter-Duff DstIn 会擦除源矩形之外
+                // 的目标像素，遮罩必须覆盖整个离屏层，层边缘不残留；带左缘 alpha=1 与实色段连续
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0f to Color.Black,
+                        1f to Color.Transparent,
+                        startX = left,
+                        endX = right
+                    ),
+                    topLeft = Offset(left, lineLayout.top),
+                    size = Size(right - left, lineLayout.bottom - lineLayout.top),
+                    blendMode = BlendMode.DstIn
+                )
+                canvas.restore()
             }
         }
     }
