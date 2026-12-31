@@ -5,9 +5,6 @@ import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,8 +48,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -138,7 +133,6 @@ import com.lin0721.linmusic.core.ui.theme.melodiaNavigationBarBottomPadding
 import com.lin0721.linmusic.core.ui.theme.melodiaStatusBarTopPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.compose.koinInject
 
@@ -484,10 +478,6 @@ internal fun FullPlayerQueuePage(
     var targetRootBounds by remember { mutableStateOf<Rect?>(null) }
     // 本交互层原点在 root 坐标系中的位置：手势起手点是层内局部坐标，封面矩形是 root 坐标，比较前需换算
     var swipeLayerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-    // 3.5.52：横滑展开/收起的跟手位移。手势期间整层跟着手指走（只在绘制期读值，不触发重组），
-    // 松手后弹回 0——够阈值时宿主同时开始收起过渡，两者同向叠加，视觉上从松手位置直接接上
-    var followOffsetPx by remember { mutableFloatStateOf(0f) }
-    val followScope = rememberCoroutineScope()
     val latestCollapseSwipeEnabled by rememberUpdatedState(panelFullscreenToggle && visible)
     // 侧边停靠层滑向全屏展开手势的开关：只挂侧边层，全屏层与手机全屏页不注册；方向按停靠侧镜像决定
     val latestExpandSwipeEnabled by rememberUpdatedState(panelSideDocked && visible)
@@ -552,60 +542,7 @@ internal fun FullPlayerQueuePage(
 
     if (pageRendered) {
         ImmersiveTheme(base = colors.base) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // 3.5.52：横滑展开/收起的跟手位移（整层跟着手指走，含背景与共享封面）
-                    .graphicsLayer { translationX = followOffsetPx }
-                    // 只观察不消费：横滑方向确定后把位移写进 followOffsetPx，松手弹回；
-                    // 收起/展开的实际结果仍由既有的阈值手势与宿主决定
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial
-                            )
-                            if (!latestCollapseSwipeEnabled && !latestExpandSwipeEnabled) {
-                                return@awaitEachGesture
-                            }
-                            if (!collapseSwipeStable()) return@awaitEachGesture
-                            if (swipeStartHitsConflictZone(down.position + swipeLayerOriginInRoot)) {
-                                return@awaitEachGesture
-                            }
-                            var claimed = false
-                            var dx = 0f
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                dx = change.position.x - down.position.x
-                                val dy = change.position.y - down.position.y
-                                if (!claimed &&
-                                    kotlin.math.abs(dx) > viewConfiguration.touchSlop &&
-                                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f
-                                ) {
-                                    claimed = true
-                                }
-                                if (claimed) {
-                                    val limit = size.width * 0.6f
-                                    followOffsetPx = dx.coerceIn(-limit, limit)
-                                }
-                                if (!change.pressed) break
-                            }
-                            if (claimed) {
-                                followScope.launch {
-                                    animate(
-                                        initialValue = followOffsetPx,
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    ) { value, _ -> followOffsetPx = value }
-                                }
-                            }
-                        }
-                    }
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 // 背景：渐变底 + 两枚径向光斑，随 presence 交叉淡入/淡出；只在播放且可见时推进。
                 // 3.5.32：过渡期 GraphicsLayer 快照冻结降级为默认关闭（BACKDROP_TRANSITION_FREEZE_ENABLED），
                 // 过渡全程走实时绘制路径；拖动/惯性期光斑相位定格（shelfBackdropHold）保留。
