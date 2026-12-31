@@ -755,13 +755,17 @@ private fun DrawScope.drawFlowBackdrop(
         // 3.5.53：回到 2.9.0 的观感——单色竖向渐变（提亮 0.20/0.06 → 本色 → 压暗 0.44）
         // + 一层斜向提亮薄层 + 两枚白调亮斑；不再混入多色相薄层
         val color = colors[0]
+        // 4.4.0：中段过渡拉长、末段铺平。原四档渐变从中段本色直接跳到压暗 0.44，
+        // 过渡太陡；末尾那档极暗色又会随 overscan 位移滑进屏内，形成会动的底部暗条。
+        // 现在六档均匀压暗，且最后 14% 保持同一色值，暗档不再露出。
+        val darkTail = lerp(color, Color.Black, 0.30f)
         val gradient = Brush.verticalGradient(
-            colors = listOf(
-                lerp(color, Color.White, 0.20f),
-                lerp(color, Color.White, 0.06f),
-                color,
-                lerp(color, Color.Black, 0.44f)
-            ),
+            0f to lerp(color, Color.White, 0.16f),
+            0.22f to lerp(color, Color.White, 0.05f),
+            0.48f to color,
+            0.70f to lerp(color, Color.Black, 0.12f),
+            0.86f to darkTail,
+            1f to darkTail,
             startY = top,
             endY = top + baseHeight
         )
