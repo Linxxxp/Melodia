@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
+import kotlin.math.floor
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -366,29 +367,48 @@ internal object FlowBackdropMotion {
         return (elapsed.toFloat() / CROSSFADE_MS.toFloat()).coerceIn(0f, 1f)
     }
 
+    // 3.5.49：平滑值噪声（0..1），按整数时间格做 hash + smoothstep 插值。
+    // 与正弦相比没有固定周期，轨迹不会绕回原路，观感才是「随机漂移」而不是「来回摆」。
+    private fun hash01(index: Int, seed: Int): Float {
+        var h = index * 374761393 + seed * 668265263
+        h = (h xor (h shr 13)) * 1274126177
+        return ((h xor (h shr 16)) and 0x7FFFFFFF) / 2147483647f
+    }
+
+    internal fun valueNoise(phaseMs: Long, periodMs: Long, seed: Int): Float {
+        val x = phaseMs.toFloat() / periodMs.toFloat()
+        val i = floor(x).toInt()
+        val f = x - i
+        val s = f * f * (3f - 2f * f)
+        val a = hash01(i, seed)
+        val b = hash01(i + 1, seed)
+        return a + (b - a) * s
+    }
+
+    // 两个倍频叠加的有界噪声：主倍频决定大方向，次倍频抖动细节
+    internal fun noiseBipolar(phaseMs: Long, periodMs: Long, seed: Int): Float {
+        val coarse = valueNoise(phaseMs, periodMs, seed) * 2f - 1f
+        val fine = valueNoise(phaseMs, (periodMs * 0.37f).toLong().coerceAtLeast(600L), seed + 97) * 2f - 1f
+        return (coarse * 0.76f + fine * 0.24f).coerceIn(-1f, 1f)
+    }
+
     fun frame(phaseMs: Long, crossfade: Float): FlowBackdropFrame {
         val progress = crossfade.coerceIn(0f, 1f)
         val hueDrift = 12f * sineWave(phaseMs, HUE_PERIOD_MS)
         val hueDrift2 = 10f * sineWave(phaseMs + 2_900L, HUE_SECONDARY_PERIOD_MS)
         return FlowBackdropFrame(
-            baseOffsetX = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS),
-            baseOffsetY = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS),
+            baseOffsetX = BASE_AMPLITUDE_X * noiseBipolar(phaseMs, 17_000L, 11),
+            baseOffsetY = BASE_AMPLITUDE_Y * noiseBipolar(phaseMs, 23_000L, 21),
             spots = listOf(
-                // 3.5.41：只留一枚光斑。路径改由两条互不成整数倍周期的正弦叠加，
-                // 轨迹不会像单周期那样绕回同一条线上，看起来是持续漂移而不是「来回摆」；
-                // 半径同样叠一条慢周期做呼吸，幅度很小，不影响整体亮度。
+                // 3.5.49：单光斑，位置/半径/色相各走一条独立噪声，互不同步，看不出周期
                 FlowSpotFrame(
-                    centerX = 0.5f +
-                        0.26f * sineWave(phaseMs + 3_300L, LIGHT_WANDER_X_MS) +
-                        0.10f * sineWave(phaseMs + 12_100L, LIGHT_WANDER_X2_MS),
-                    centerY = 0.5f +
-                        0.28f * sineWave(phaseMs, LIGHT_WANDER_Y_MS) +
-                        0.10f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
-                    radiusFraction = 0.52f + 0.10f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
+                    centerX = 0.5f + 0.30f * noiseBipolar(phaseMs, 19_000L, 31),
+                    centerY = 0.5f + 0.30f * noiseBipolar(phaseMs, 27_000L, 41),
+                    radiusFraction = 0.52f + 0.12f * noiseBipolar(phaseMs, 31_000L, 51),
                     alpha = 0.34f,
                     // 3.5.48：光斑颜色回默认主色（只叠 12° 微偏 + 缓慢色相漂移），不再取次色
                     colorSlot = 0,
-                    hueShiftDeg = 12f + hueDrift,
+                    hueShiftDeg = 12f + 6f * noiseBipolar(phaseMs, 37_000L, 61),
                     coreStop = 0.46f
                 ),
             ),
@@ -744,8 +764,16 @@ private fun DrawScope.drawFlowBackdrop(
             .hueShift(frame.baseWarmShiftDeg).lighten(0.05f)
         val cool = lerp(primary, third, 0.48f)
             .hueShift(frame.baseCoolShiftDeg).darken(0.05f)
-        // 3.5.48：改成轻微对角（横向占 35% 宽）。纯竖向渐变上下平移肉眼几乎看不出变化，
-        // 加上横向分量后 overscan 位移才会带出明暗带的移动，底色不再是「静止一张图」
+        // 3.5.49：竖向为主、缓慢旋转（±22°，由独立噪声驱动），配合 overscan 位移，
+        // 明暗带既会上下走也会转向，不再是一张固定角度的斜纹
+        val angleRad = Math.toRadians(
+            (90.0 + 22.0 * FlowBackdropMotion.noiseBipolar(phaseMs, 29_000L, 71)).coerceIn(60.0, 120.0)
+        )
+        val dirX = cos(angleRad).toFloat()
+        val dirY = sin(angleRad).toFloat()
+        val halfLen = baseHeight * 0.62f
+        val centerX = left + baseWidth / 2f
+        val centerY = top + baseHeight / 2f
         val gradient = Brush.linearGradient(
             colors = listOf(
                 warm,
@@ -755,8 +783,8 @@ private fun DrawScope.drawFlowBackdrop(
                 cool,
                 cool
             ),
-            start = Offset(left, top),
-            end = Offset(left + baseWidth * 0.35f, top + baseHeight)
+            start = Offset(centerX - dirX * halfLen, centerY - dirY * halfLen),
+            end = Offset(centerX + dirX * halfLen, centerY + dirY * halfLen)
         )
         drawRect(
             brush = gradient,
