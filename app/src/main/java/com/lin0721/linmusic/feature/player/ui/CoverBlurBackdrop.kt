@@ -385,7 +385,7 @@ internal object FlowBackdropMotion {
                         0.28f * sineWave(phaseMs, LIGHT_WANDER_Y_MS) +
                         0.10f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
                     radiusFraction = 0.52f + 0.10f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
-                    alpha = 0.40f,
+                    alpha = 0.34f,
                     // 3.5.43：回到调色板次色（与主色至少差 28°），只叠加轻微色相漂移；
                     // 单色时会退回 colors[0]。3.5.42 用主色偏 85° 是合成色，不是原来那枚的取色
                     colorSlot = 1,
@@ -744,14 +744,17 @@ private fun DrawScope.drawFlowBackdrop(
             .hueShift(frame.baseWarmShiftDeg).lighten(0.12f)
         val cool = lerp(primary, third, 0.48f)
             .hueShift(frame.baseCoolShiftDeg).darken(0.14f)
-        val deep = cool.darken(0.46f)
+        // 3.5.47：渐变的末端不再压暗（原来是 cool.darken(0.46)）。底图按 1.36 倍 overscan 上下位移，
+        // 屏底落在渐变 0.83–0.93 这一段，暗端被推进屏内就成了「会动、时高时低的暗条」。
+        // 现在末端改用两段同色的 cool 抹平，位移时屏底看到的是恒定色，不再有暗带进出。
         val gradient = Brush.verticalGradient(
             colors = listOf(
                 warm,
                 lerp(warm, primary, 0.55f),
                 primary,
                 lerp(primary, cool, 0.72f),
-                deep
+                cool,
+                cool
             ),
             startY = top,
             endY = top + baseHeight
@@ -787,8 +790,8 @@ private fun DrawScope.drawFlowBackdrop(
             val radius = minOf(size.width, size.height) * spot.radiusFraction
             val slotColor = colors.getOrElse(spot.colorSlot) { colors[0] }
             // 每枚光斑直接使用不同色槽的调色板颜色并提饱和，色相彼此拉开
-            val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg).lighten(0.22f)
-            val core = lerp(spotColor, Color.White, 0.30f)
+            val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg).lighten(0.10f)
+            val core = lerp(spotColor, Color.White, 0.18f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0f to core.copy(alpha = spot.alpha * layerA),
