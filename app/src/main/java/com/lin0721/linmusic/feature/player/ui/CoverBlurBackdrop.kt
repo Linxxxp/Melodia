@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -61,7 +60,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
-import kotlin.math.floor
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -317,7 +315,7 @@ internal data class FlowBackdropFrame(
 )
 
 internal object FlowBackdropMotion {
-    // 3.5.40：回 15fps——10fps 在低频位移下会看出「一格格跳」，比多出来的这点开销更伤观感
+    // 约 15fps 的相位推进：低频到看不出逐帧，又足够让位移持续可感知
     const val TICK_MS = 66L
     // 单帧步进上限：进程被挂起/回到前台时不会一下子跳过一大段相位
     const val MAX_STEP_MS = 150L
@@ -327,12 +325,10 @@ internal object FlowBackdropMotion {
     // 周期 9–14s：渐变底与三枚光斑各自错相、不同周期，画面持续缓慢流动
     private const val BASE_PERIOD_X_MS = 11_000L
     private const val BASE_PERIOD_Y_MS = 9_400L
-    // 3.5.41：单光斑漂移路径的两组正弦周期，彼此不成整数倍，合成轨迹才会持续漂移
-    private const val LIGHT_WANDER_X_MS = 23_900L
-    private const val LIGHT_WANDER_X2_MS = 9_100L
-    private const val LIGHT_WANDER_Y_MS = 31_700L
-    private const val LIGHT_WANDER_Y2_MS = 12_400L
-    private const val LIGHT_WANDER_R_MS = 26_300L
+    private const val LIGHT_PERIOD_X_MS = 10_800L
+    private const val LIGHT_PERIOD_Y_MS = 9_700L
+    private const val LIGHT2_PERIOD_X_MS = 12_200L
+    private const val LIGHT2_PERIOD_Y_MS = 10_400L
     private const val LIGHT3_PERIOD_X_MS = 13_600L
     private const val LIGHT3_PERIOD_Y_MS = 11_800L
     // 色相漂移周期更慢，避免颜色快速变化造成视觉噪点
@@ -341,8 +337,8 @@ internal object FlowBackdropMotion {
     private const val HUE_TERTIARY_PERIOD_MS = 15_200L
 
     // 渐变底位移幅度：约屏宽 16%（渐变底按 1.36 倍 overscan 渲染，不会露边）
-    const val BASE_AMPLITUDE_X = 0.17f
-    const val BASE_AMPLITUDE_Y = 0.13f
+    const val BASE_AMPLITUDE_X = 0.16f
+    const val BASE_AMPLITUDE_Y = 0.10f
 
     // 三枚光斑的游走范围、半径与透明度上限，便于单测断言「幅度有界、不过曝」
     const val SPOT_MIN = -0.10f
@@ -367,50 +363,44 @@ internal object FlowBackdropMotion {
         return (elapsed.toFloat() / CROSSFADE_MS.toFloat()).coerceIn(0f, 1f)
     }
 
-    // 3.5.49：平滑值噪声（0..1），按整数时间格做 hash + smoothstep 插值。
-    // 与正弦相比没有固定周期，轨迹不会绕回原路，观感才是「随机漂移」而不是「来回摆」。
-    private fun hash01(index: Int, seed: Int): Float {
-        var h = index * 374761393 + seed * 668265263
-        h = (h xor (h shr 13)) * 1274126177
-        return ((h xor (h shr 16)) and 0x7FFFFFFF) / 2147483647f
-    }
-
-    internal fun valueNoise(phaseMs: Long, periodMs: Long, seed: Int): Float {
-        val x = phaseMs.toFloat() / periodMs.toFloat()
-        val i = floor(x).toInt()
-        val f = x - i
-        val s = f * f * (3f - 2f * f)
-        val a = hash01(i, seed)
-        val b = hash01(i + 1, seed)
-        return a + (b - a) * s
-    }
-
-    // 两个倍频叠加的有界噪声：主倍频决定大方向，次倍频抖动细节
-    internal fun noiseBipolar(phaseMs: Long, periodMs: Long, seed: Int): Float {
-        val coarse = valueNoise(phaseMs, periodMs, seed) * 2f - 1f
-        val fine = valueNoise(phaseMs, (periodMs * 0.37f).toLong().coerceAtLeast(600L), seed + 97) * 2f - 1f
-        return (coarse * 0.76f + fine * 0.24f).coerceIn(-1f, 1f)
-    }
-
     fun frame(phaseMs: Long, crossfade: Float): FlowBackdropFrame {
         val progress = crossfade.coerceIn(0f, 1f)
         val hueDrift = 12f * sineWave(phaseMs, HUE_PERIOD_MS)
         val hueDrift2 = 10f * sineWave(phaseMs + 2_900L, HUE_SECONDARY_PERIOD_MS)
         return FlowBackdropFrame(
-            baseOffsetX = BASE_AMPLITUDE_X * noiseBipolar(phaseMs, 17_000L, 11),
-            baseOffsetY = BASE_AMPLITUDE_Y * noiseBipolar(phaseMs, 23_000L, 21),
+            baseOffsetX = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS),
+            baseOffsetY = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS),
             spots = listOf(
-                // 3.5.49：单光斑，位置/半径/色相各走一条独立噪声，互不同步，看不出周期
+                // 主色亮斑：从左上游走到右下，色相小幅暖向呼吸
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.30f * noiseBipolar(phaseMs, 19_000L, 31),
-                    centerY = 0.5f + 0.30f * noiseBipolar(phaseMs, 27_000L, 41),
-                    radiusFraction = 0.52f + 0.12f * noiseBipolar(phaseMs, 31_000L, 51),
+                    centerX = 0.5f + 0.42f * sineWave(phaseMs + 3_300L, LIGHT_PERIOD_X_MS),
+                    centerY = 0.42f + 0.30f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS),
+                    radiusFraction = 0.40f,
                     alpha = 0.34f,
-                    // 3.5.48：光斑颜色回默认主色（只叠 12° 微偏 + 缓慢色相漂移），不再取次色
                     colorSlot = 0,
-                    hueShiftDeg = 12f + 6f * noiseBipolar(phaseMs, 37_000L, 61),
+                    hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
                 ),
+                // 次色亮斑：反向错相、半径略小，使用调色板中与主色差异明显的第二色
+                FlowSpotFrame(
+                    centerX = 0.5f - 0.40f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
+                    centerY = 0.58f - 0.28f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
+                    radiusFraction = 0.33f,
+                    alpha = 0.30f,
+                    colorSlot = 1,
+                    hueShiftDeg = hueDrift2,
+                    coreStop = 0.42f
+                ),
+                // 互补 / 第三色亮斑：更慢的独立周期穿过画面中部，形成第三层可辨认的色彩流动
+                FlowSpotFrame(
+                    centerX = 0.46f + 0.34f * sineWave(phaseMs + 5_900L, LIGHT3_PERIOD_X_MS),
+                    centerY = 0.54f - 0.32f * sineWave(phaseMs + 1_700L, LIGHT3_PERIOD_Y_MS),
+                    radiusFraction = 0.25f,
+                    alpha = 0.26f,
+                    colorSlot = 2,
+                    hueShiftDeg = -hueDrift2 * 0.8f + 6f,
+                    coreStop = 0.40f
+                )
             ),
             crossfade = progress,
             baseWarmShiftDeg = 8f + hueDrift * 0.5f,
@@ -436,11 +426,6 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
 
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
-// 3.5.38：流光层轻模糊半径（px）。只够抹平暗部色阶环，不足以让画面糊掉
-// 3.5.40：流光层绘制分辨率系数（0.52 = 略小于半分辨率，绘制完按 1/0.52 放大覆盖满屏）
-// 3.5.45：从 0.50 提到 0.52，覆盖 104% 溢出画布，避免奇数像素下底部/右侧留一条 1–2px 的暗缝
-private const val FLOW_LAYER_DOWNSCALE = 0.52f
-private const val FLOW_LAYER_BLUR_PX = 10f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
 // 暂停时动态背景平滑压暗：独立暗度系数 0→0.35，约 500ms 缓动，不改图层/色板，与切歌 alpha 过渡互不干扰
@@ -580,22 +565,7 @@ fun FlowCoverBackdrop(
     }
 
     Box(modifier) {
-        Canvas(
-            Modifier
-                // 3.5.40：半分辨率绘制再放大回满屏。渐变/光斑全是低频内容，放大看不出损失，
-                // 像素填充降到 1/4，模糊半径按 1/2 换算保持屏幕上的视觉强度不变。
-                .fillMaxSize(FLOW_LAYER_DOWNSCALE)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = 1f / FLOW_LAYER_DOWNSCALE
-                    scaleY = 1f / FLOW_LAYER_DOWNSCALE
-                    renderEffect = BlurEffect(
-                        FLOW_LAYER_BLUR_PX * FLOW_LAYER_DOWNSCALE,
-                        FLOW_LAYER_BLUR_PX * FLOW_LAYER_DOWNSCALE,
-                        TileMode.Clamp
-                    )
-                }
-        ) {
+        Canvas(Modifier.matchParentSize()) {
             val widthPx = size.width.roundToInt().coerceAtLeast(1)
             val heightPx = size.height.roundToInt().coerceAtLeast(1)
             val crossfade = when {
@@ -618,7 +588,6 @@ fun FlowCoverBackdrop(
                 drawRect(color = Color.Black, alpha = dimAlpha)
             }
         }
-        // 3.5.48：整层暗色 scrim 加回来（10%），统一压暗背景，让前景卡片与文字对比更稳
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
         content()
     }
@@ -761,30 +730,20 @@ private fun DrawScope.drawFlowBackdrop(
         val third = colors.getOrElse(2) { primary.hueShift(140f) }.vivid(1.55f)
         // 渐变底直接混入调色板的次色/互补色，不再只对单一色做明暗变化
         val warm = lerp(primary, secondary, 0.42f)
-            .hueShift(frame.baseWarmShiftDeg).lighten(0.05f)
+            .hueShift(frame.baseWarmShiftDeg).lighten(0.12f)
         val cool = lerp(primary, third, 0.48f)
-            .hueShift(frame.baseCoolShiftDeg).darken(0.05f)
-        // 3.5.49：竖向为主、缓慢旋转（±22°，由独立噪声驱动），配合 overscan 位移，
-        // 明暗带既会上下走也会转向，不再是一张固定角度的斜纹
-        val angleRad = Math.toRadians(
-            (90.0 + 22.0 * FlowBackdropMotion.noiseBipolar(phaseMs, 29_000L, 71)).coerceIn(60.0, 120.0)
-        )
-        val dirX = cos(angleRad).toFloat()
-        val dirY = sin(angleRad).toFloat()
-        val halfLen = baseHeight * 0.62f
-        val centerX = left + baseWidth / 2f
-        val centerY = top + baseHeight / 2f
-        val gradient = Brush.linearGradient(
+            .hueShift(frame.baseCoolShiftDeg).darken(0.14f)
+        val deep = cool.darken(0.46f)
+        val gradient = Brush.verticalGradient(
             colors = listOf(
                 warm,
                 lerp(warm, primary, 0.55f),
                 primary,
-                lerp(primary, cool, 0.55f),
-                cool,
-                cool
+                lerp(primary, cool, 0.72f),
+                deep
             ),
-            start = Offset(centerX - dirX * halfLen, centerY - dirY * halfLen),
-            end = Offset(centerX + dirX * halfLen, centerY + dirY * halfLen)
+            startY = top,
+            endY = top + baseHeight
         )
         drawRect(
             brush = gradient,
@@ -812,13 +771,11 @@ private fun DrawScope.drawFlowBackdrop(
         val layerA = layerAlpha.coerceIn(0f, 1f)
         for (spot in frame.spots) {
             val center = Offset(spot.centerX * size.width, spot.centerY * size.height)
-            // 3.5.44：半径按短边算。原来用 longEdge，横屏下半径接近两倍屏高，
-            // 屏内只剩渐变最外圈几乎透明的一段，光斑看起来根本不存在
-            val radius = minOf(size.width, size.height) * spot.radiusFraction
+            val radius = longEdge * spot.radiusFraction
             val slotColor = colors.getOrElse(spot.colorSlot) { colors[0] }
             // 每枚光斑直接使用不同色槽的调色板颜色并提饱和，色相彼此拉开
-            val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg).lighten(0.10f)
-            val core = lerp(spotColor, Color.White, 0.18f)
+            val spotColor = slotColor.vivid(1.70f).hueShift(spot.hueShiftDeg)
+            val core = lerp(spotColor, Color.White, 0.10f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0f to core.copy(alpha = spot.alpha * layerA),
