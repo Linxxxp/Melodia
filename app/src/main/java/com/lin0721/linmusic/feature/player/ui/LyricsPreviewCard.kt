@@ -65,6 +65,8 @@ fun LyricsCard(
     onOpenFullScreen: () -> Unit
 ) {
     val meshPhaseMs = rememberMeshPhaseMs(animateMesh)
+    // 3.5.35 C：光斑渐变 Paint 按颜色缓存，与 PlayerBackdrop 沉浸层同一套复用逻辑
+    val meshCache = remember { HueMeshPaintCache() }
 
     // 铺底与未唱到的歌词颜色跟全屏歌词页同一套配方，随主题深浅变化
     val immersive = rememberImmersiveColors(base)
@@ -103,6 +105,7 @@ fun LyricsCard(
                     val darkCenterY = meshPingPong(phaseMs, 13000L, 1.20f, 1.35f)
                     val darkRadiusScale = meshPingPong(phaseMs, 10000L, 0.40f, 0.50f)
                     drawSingleHueMesh(
+                        cache = meshCache,
                         fill = fillColor,
                         darkBlob = darkBlob,
                         darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),

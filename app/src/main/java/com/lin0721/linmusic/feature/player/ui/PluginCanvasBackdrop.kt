@@ -66,6 +66,74 @@ private const val POSITION_SYNC_MS = 1000L
 private const val POSITION_POLL_MS = 250L
 private const val SEEK_TOLERANCE_MS = 600L
 
+// ---------------------------------------------------------------------------
+// 3.5.35 B：画布 state JSON 按内容 key 复用 + 过渡期节流下发
+// 旧实现把 buildJsonObject{}.toString() 直接写在组合体里且读取了播放进度：播放中每秒重组、
+// 颜色 800ms 过渡期逐帧重建字符串、逐帧比较、逐帧 evaluateJavascript。现在组合期只重算
+// 输入 key（全为值类型，比较零成本），JSON 只在 key 变化且距上次下发 ≥250ms 时重建并下发
+// 一次，过渡期中间帧合并到下一次下发（下发内容始终为最新输入），内置路径（无第三方插件
+// 时不创建本组件）不受影响。
+// ---------------------------------------------------------------------------
+private const val CANVAS_STATE_MIN_INTERVAL_MS = 250L
+
+// 画布 state 的全部输入（值类型 + 内容比较的 Map/List/数据类），构成复用 key
+internal data class CanvasStateInputs(
+    val widthPx: Int,
+    val heightPx: Int,
+    val density: Float,
+    val dark: Boolean,
+    val motion: Boolean,
+    val visible: Boolean,
+    val playing: Boolean,
+    val base: Color,
+    val colors: Map<String, Color>,
+    val palette: List<Color>,
+    val extended: Boolean,
+    val wantsCover: Boolean,
+    val cover: CanvasCoverImage?,
+    val trackId: String?,
+    val durationMs: Long,
+    val positionMs: Long
+)
+
+// 纯函数：由输入构建 state JSON（与旧内联 buildJsonObject 字段与顺序完全一致）
+internal fun buildCanvasStateJson(inputs: CanvasStateInputs): String {
+    return buildJsonObject {
+        put("version", 1)
+        put("width", inputs.widthPx / inputs.density)
+        put("height", inputs.heightPx / inputs.density)
+        put("pixelRatio", inputs.density.coerceAtMost(1.5f))
+        put("theme", if (inputs.dark) "dark" else "light")
+        put("coverColor", "#%06X".format(inputs.base.toArgb() and 0xFFFFFF))
+        put("colors", buildJsonObject {
+            inputs.colors.forEach { (name, color) -> put(name, "#%06X".format(color.toArgb() and 0xFFFFFF)) }
+        })
+        put("playing", inputs.playing)
+        put("motion", inputs.motion)
+        put("visible", inputs.visible)
+        if (inputs.extended) {
+            put("palette", buildJsonArray { inputs.palette.forEach { add("#%06X".format(it.toArgb() and 0xFFFFFF)) } })
+            if (inputs.wantsCover) {
+                val image = inputs.cover
+                put("cover", if (image == null) JsonNull else buildJsonObject {
+                    put("src", image.src)
+                    put("width", image.width)
+                    put("height", image.height)
+                })
+            }
+            if (inputs.trackId != null) {
+                put("positionMs", inputs.positionMs)
+                put("durationMs", inputs.durationMs.coerceAtLeast(0L))
+                put("trackId", inputs.trackId)
+            }
+        }
+    }.toString()
+}
+
+// 纯函数：距上次下发的节流窗口剩余等待（≥0；时钟回拨按满窗口处理），供单测断言
+internal fun canvasStateEmitDelayMs(lastEmitAtMs: Long, nowMs: Long): Long =
+    (CANVAS_STATE_MIN_INTERVAL_MS - (nowMs - lastEmitAtMs)).coerceIn(0L, CANVAS_STATE_MIN_INTERVAL_MS)
+
 // 插件 Canvas 2D 背景：受限 WebView，无网络、无原生桥接、不接收触摸
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -125,36 +193,37 @@ fun PluginCanvasBackdrop(
             }
         }
     }
-    val state = buildJsonObject {
-        put("version", 1)
-        put("width", size.width / density)
-        put("height", size.height / density)
-        put("pixelRatio", density.coerceAtMost(1.5f))
-        put("theme", if (dark) "dark" else "light")
-        put("coverColor", "#%06X".format(base.toArgb() and 0xFFFFFF))
-        put("colors", buildJsonObject {
-            resolvedColors.forEach { (name, color) -> put(name, "#%06X".format(color.toArgb() and 0xFFFFFF)) }
-        })
-        put("playing", playing)
-        put("motion", motion)
-        put("visible", visible)
-        if (extended) {
-            put("palette", buildJsonArray { animatedPalette.forEach { add("#%06X".format(it.toArgb() and 0xFFFFFF)) } })
-            if (wantsCover) {
-                val image = cover
-                put("cover", if (image == null) JsonNull else buildJsonObject {
-                    put("src", image.src)
-                    put("width", image.width)
-                    put("height", image.height)
-                })
-            }
-            if (info != null) {
-                put("positionMs", syncedPositionMs)
-                put("durationMs", info.durationMs.coerceAtLeast(0L))
-                put("trackId", info.trackId)
-            }
-        }
-    }.toString()
+    // 3.5.35 B：组合期只重算输入 key；JSON 首帧同步构建（AndroidView factory/onPageFinished
+    // 需要完整 state），后续 key 变化经 ≥250ms 节流窗口合并下发（下发内容始终为最新输入）
+    val stateInputs = CanvasStateInputs(
+        widthPx = size.width,
+        heightPx = size.height,
+        density = density,
+        dark = dark,
+        motion = motion,
+        visible = visible,
+        playing = playing,
+        base = base,
+        colors = resolvedColors,
+        palette = animatedPalette,
+        extended = extended,
+        wantsCover = wantsCover,
+        cover = cover,
+        trackId = info?.trackId,
+        durationMs = info?.durationMs ?: 0L,
+        positionMs = syncedPositionMs
+    )
+    var state by remember { mutableStateOf(buildCanvasStateJson(stateInputs)) }
+    var emittedInputs by remember { mutableStateOf(stateInputs) }
+    var lastEmitAtMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(stateInputs) {
+        if (stateInputs == emittedInputs) return@LaunchedEffect
+        val wait = canvasStateEmitDelayMs(lastEmitAtMs, SystemClock.elapsedRealtime())
+        if (wait > 0) delay(wait)
+        state = buildCanvasStateJson(stateInputs)
+        emittedInputs = stateInputs
+        lastEmitAtMs = SystemClock.elapsedRealtime()
+    }
     Box(
         modifier.then(if (transparent) Modifier else Modifier.background(MaterialTheme.colorScheme.background)).onSizeChanged { size = it }
     ) {

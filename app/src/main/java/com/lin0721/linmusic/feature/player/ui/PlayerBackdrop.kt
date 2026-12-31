@@ -29,6 +29,8 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,6 +72,82 @@ private const val NOISE_MAX_ALPHA = 4
 private const val NOISE_MASK_SOLID_FRACTION = 0.9f
 private const val NOISE_SEED = 20261005
 
+// ---------------------------------------------------------------------------
+// 3.5.35 A：静态抖动噪点（8-bit 色阶修复）
+// 大面积平滑渐变在 8-bit 色深下会出现量化台阶（暗部最明显）；在其上叠加一层极低强度的
+// 随机噪点即可打散相邻色阶的边界。噪点 tile 只在首次访问时生成一次并缓存（by lazy），
+// 不逐帧重算；粒度 2px（2–4px 区间），单像素 alpha 0..10（上限 10/255 ≈ 3.9%、均匀分布
+// 均值 ≈ 2%，即 2–4% 强度区间）。Immersive 光斑层与本文件外部的流光层共用同一张噪点图。
+// ---------------------------------------------------------------------------
+private const val DITHER_TILE_PX = 128
+private const val DITHER_GRAIN_PX = 2
+private const val DITHER_MAX_ALPHA = 10
+private const val DITHER_SEED = 20261231
+
+// 纯函数：生成噪点像素（白噪 alpha，颜色恒白），便于单测断言强度/粒度/确定性
+internal fun ditherNoisePixels(tilePx: Int, grainPx: Int, maxAlpha: Int, seed: Int): IntArray {
+    val random = Random(seed)
+    val cells = tilePx / grainPx
+    val cellAlphas = IntArray(cells * cells) { random.nextInt(maxAlpha + 1) }
+    return IntArray(tilePx * tilePx) { index ->
+        val x = index % tilePx
+        val y = index / tilePx
+        val alpha = cellAlphas[y / grainPx * cells + x / grainPx]
+        (alpha shl 24) or 0x00FFFFFF
+    }
+}
+
+// 全进程单份噪点画刷
+internal val backdropDitherBrush: ShaderBrush by lazy {
+    val pixels = ditherNoisePixels(DITHER_TILE_PX, DITHER_GRAIN_PX, DITHER_MAX_ALPHA, DITHER_SEED)
+    val bitmap = Bitmap.createBitmap(pixels, DITHER_TILE_PX, DITHER_TILE_PX, Bitmap.Config.ARGB_8888)
+    ShaderBrush(ImageShader(bitmap.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+}
+
+// ---------------------------------------------------------------------------
+// 3.5.35 C：沉浸光斑每 tick 渐变分配清理
+// 旧实现每次 100ms tick 在 drawBehind 里新建 2 个 Brush.radialGradient + listOf + 原生
+// Shader。现在渐变（颜色与停靠点）只在颜色变化（切歌）时构建并按 argb 键缓存复用；光斑
+// 中心/半径的逐 tick 变化改到绘制期用 shader 本地矩阵处理：单位圆（圆心原点、半径 1）经
+// scale(radius) + translate(center) 映射到目标圆，渐变圆与旧 Brush.radialGradient(colors,
+// center, radius) 逐位一致（颜色、停靠点、几何均不变），逐 tick 零分配。
+// ---------------------------------------------------------------------------
+internal const val LIGHT_BLOB_INTENSITY = 0.5f
+internal const val DARK_BLOB_INTENSITY = 0.6f
+
+// 纯函数：光斑渐变的起始颜色（与旧实现 blob.copy(alpha = intensity) 一致），供单测断言颜色不变
+internal fun blobGradientArgb(blob: Color, intensity: Float): Int = blob.copy(alpha = intensity).toArgb()
+
+// 纯函数：中心/半径 → 本地矩阵参数（先等比缩放 radius，再平移到 center），供单测断言几何不变
+internal fun blobMatrixValues(centerX: Float, centerY: Float, radius: Float): FloatArray =
+    floatArrayOf(radius, radius, centerX, centerY)
+
+internal class HueMeshPaintCache {
+    private val paints = HashMap<Int, android.graphics.Paint>()
+    private val matrix = android.graphics.Matrix()
+    private val transparentArgb = Color.Transparent.toArgb()
+
+    // 按 argb（含烘焙 alpha）复用同一 Paint/RadialGradient：颜色不变时零分配
+    fun paintFor(argb: Int): android.graphics.Paint = paints.getOrPut(argb) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                0f, 0f, 1f,
+                intArrayOf(argb, transparentArgb),
+                floatArrayOf(0f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+    }
+
+    fun applyBlobTransform(paint: android.graphics.Paint, centerX: Float, centerY: Float, radius: Float) {
+        val values = blobMatrixValues(centerX, centerY, radius)
+        matrix.reset()
+        matrix.postScale(values[0], values[1])
+        matrix.postTranslate(values[2], values[3])
+        paint.shader.setLocalMatrix(matrix)
+    }
+}
+
 // 光斑游走周期十几秒、位移很小，约 10fps 推进肉眼无差别，避免整块模糊层满帧重绘
 private const val MESH_TICK_MS = 100L
 
@@ -85,7 +163,9 @@ private fun createNoiseBrush(): ShaderBrush {
 // 单一色相的模糊光斑：深色底 + lighten/darken 变体，Immersive 背景与歌词预览卡共用
 // fill 必须是明显压暗过的变体，不能直接传未处理的 base——base 现在取自 Vibrant
 // lightBlob 为 null 时只画 darkBlob 这一枚
+// 3.5.35 C：cache 按颜色缓存渐变 Paint，中心/半径在绘制期经本地矩阵设置
 internal fun DrawScope.drawSingleHueMesh(
+    cache: HueMeshPaintCache,
     fill: Color,
     lightBlob: Color? = null,
     lightCenter: Offset = Offset.Zero,
@@ -95,26 +175,17 @@ internal fun DrawScope.drawSingleHueMesh(
     darkRadius: Float
 ) {
     drawRect(color = fill)
-    if (lightBlob != null) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(lightBlob.copy(alpha = 0.5f), Color.Transparent),
-                center = lightCenter,
-                radius = lightRadius
-            ),
-            center = lightCenter,
-            radius = lightRadius
-        )
+    drawIntoCanvas { canvas ->
+        val native = canvas.nativeCanvas
+        if (lightBlob != null) {
+            val lightPaint = cache.paintFor(blobGradientArgb(lightBlob, LIGHT_BLOB_INTENSITY))
+            cache.applyBlobTransform(lightPaint, lightCenter.x, lightCenter.y, lightRadius)
+            native.drawCircle(lightCenter.x, lightCenter.y, lightRadius, lightPaint)
+        }
+        val darkPaint = cache.paintFor(blobGradientArgb(darkBlob, DARK_BLOB_INTENSITY))
+        cache.applyBlobTransform(darkPaint, darkCenter.x, darkCenter.y, darkRadius)
+        native.drawCircle(darkCenter.x, darkCenter.y, darkRadius, darkPaint)
     }
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(darkBlob.copy(alpha = 0.6f), Color.Transparent),
-            center = darkCenter,
-            radius = darkRadius
-        ),
-        center = darkCenter,
-        radius = darkRadius
-    )
 }
 
 // 光斑游走相位（毫秒）：仅 animate 为真时推进，停下即定格；只应在绘制阶段读取，避免触发重组
@@ -254,6 +325,8 @@ fun PlayerBackdrop(
             val immersive = rememberImmersiveColors(base)
             val fillColor = immersive.fill
             val darkBlob = immersive.blob
+            // 3.5.35 C：光斑渐变 Paint 按颜色缓存，切歌才重建，100ms tick 只改本地矩阵
+            val meshCache = remember { HueMeshPaintCache() }
 
             Box(modifier = modifier) {
                 Box(
@@ -277,6 +350,7 @@ fun PlayerBackdrop(
                                 val darkCenterY = meshPingPong(phaseMs, 16000L, 1.0f, 1.5f)
                                 val darkRadiusScale = meshPingPong(phaseMs, 12000L, 0.5f, 0.7f)
                                 drawSingleHueMesh(
+                                    cache = meshCache,
                                     fill = fillColor,
                                     darkBlob = darkBlob,
                                     darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
@@ -285,6 +359,14 @@ fun PlayerBackdrop(
                             }
                     )
                 }
+                // 3.5.35 A：静态抖动噪点层，画在模糊光斑背景之上、内容之下，打散模糊后
+                // 大面积渐变的 8-bit 量化台阶。噪点必须在模糊层之外才不会被 60dp 模糊抹掉；
+                // 本层绘制内容静态，不随 mesh tick 重绘，噪点 tile 全进程只生成一次。
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .drawBehind { drawRect(brush = backdropDitherBrush) }
+                )
                 content()
             }
         }
