@@ -140,7 +140,10 @@ fun MelodiaBottomOverlay(
     isLocalMode: Boolean = false,
     onOpenSidebar: () -> Unit = {},
     activeTab: Screen? = null,
-    onOverlayHeightChanged: (Dp) -> Unit = {}
+    onOverlayHeightChanged: (Dp) -> Unit = {},
+    // 3.5.33 改动 2：迷你条被全屏播放器/沉浸页完全盖住时返回 false，进度条跳过进度读取与绘制；
+    // 门控按播放层 offsetY 判定（offsetY>0 即未完全盖住），收起动画全程保持实时
+    miniPlayerVisibleProvider: (() -> Boolean)? = null
 ) {
     val density = LocalDensity.current
     Column(
@@ -239,6 +242,7 @@ fun MelodiaBottomOverlay(
                                     expanded = true,
                                     remoteDeviceName = remoteDeviceName,
                                     onDeviceClick = onDeviceClick,
+                                    miniPlayerVisibleProvider = miniPlayerVisibleProvider,
                                     // 和展开态面板同宽，两者上下贴齐
                                     modifier = Modifier
                                         .padding(
@@ -306,6 +310,7 @@ fun MelodiaBottomOverlay(
                                 likeMode = miniPlayerLikeMode,
                                 remoteDeviceName = remoteDeviceName,
                                 onDeviceClick = onDeviceClick,
+                                miniPlayerVisibleProvider = miniPlayerVisibleProvider,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = MelodiaSpacing.sm)

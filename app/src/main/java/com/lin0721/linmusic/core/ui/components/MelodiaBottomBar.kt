@@ -42,7 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import com.lin0721.linmusic.core.plugin.LayoutColor
 import com.lin0721.linmusic.core.plugin.LayoutFill
@@ -146,7 +148,10 @@ fun MiniPlayerCard(
     likeMode: MiniPlayerLikeMode = MiniPlayerLikeMode.Collect,
     expanded: Boolean = false,
     remoteDeviceName: String? = null,
-    onDeviceClick: (() -> Unit)? = null
+    onDeviceClick: (() -> Unit)? = null,
+    // 3.5.33 改动 2：迷你条被全屏播放器/沉浸页完全盖住时返回 false，进度条跳过读取与绘制；
+    // null = 无门控（全屏播放页内部使用，始终可见）
+    miniPlayerVisibleProvider: (() -> Boolean)? = null
 ) {
     val motion = LocalUiMotion.current
     if (currentTrack == null) return
@@ -400,7 +405,7 @@ fun MiniPlayerCard(
                                     }
                                 }
                             }
-                            LayoutNodeType.PROGRESS -> MiniPlayerProgress(currentPositionProvider, duration, nodeModifier)
+                            LayoutNodeType.PROGRESS -> MiniPlayerProgress(currentPositionProvider, duration, nodeModifier, visibleProvider = miniPlayerVisibleProvider)
                             LayoutNodeType.TIME -> LayoutTimeText(node, currentPositionProvider, duration, nodeModifier)
                             LayoutNodeType.MINI_LYRIC -> Box(nodeModifier) {
                                 MiniLyricLine(
@@ -478,7 +483,8 @@ fun MiniPlayerCard(
                 MiniPlayerProgress(
                     currentPositionProvider = currentPositionProvider,
                     duration = duration,
-                    modifier = Modifier.padding(horizontal = miniPlayerCornerRadius)
+                    modifier = Modifier.padding(horizontal = miniPlayerCornerRadius),
+                    visibleProvider = miniPlayerVisibleProvider
                 )
             }
         }
@@ -739,14 +745,17 @@ private fun MiniPlayerContentRow(
     }
 }
 
-// 进度条组件
+// 进度条组件。3.5.33 改动 2：进度读取下压到绘制期——组合期不再读 currentPositionProvider，
+// 迷你栏不再随进度更新整栏重组（原为 1Hz 整栏重组，且全屏播放器/沉浸页盖住时仍照跑）；
+// visibleProvider 返回 false（被全屏播放器完全盖住）时跳过读取与绘制
 @Composable
 fun MiniPlayerProgress(
     currentPositionProvider: () -> Long,
     duration: Long,
     modifier: Modifier = Modifier,
     trackColor: Color = MelodiaColors.OnPlayer.copy(alpha = 0.18f),
-    progressColor: Color = MelodiaColors.Accent
+    progressColor: Color = MelodiaColors.Accent,
+    visibleProvider: (() -> Boolean)? = null
 ) {
     Box(
         modifier = modifier
@@ -754,17 +763,19 @@ fun MiniPlayerProgress(
             .height(progressScaled(2.dp))
             .clip(CircleShape)
             .background(trackColor)
-    ) {
-        val currentPosition = currentPositionProvider()
-        val progress = if (duration > 0) currentPosition.toFloat() / duration else 0f
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .clip(CircleShape)
-                .background(progressColor)
-        )
-    }
+            .drawBehind {
+                if (visibleProvider?.invoke() == false) return@drawBehind
+                val position = currentPositionProvider()
+                val progress = if (duration > 0) position.toFloat() / duration else 0f
+                val fraction = progress.coerceIn(0f, 1f)
+                if (fraction > 0f) {
+                    drawRect(
+                        color = progressColor,
+                        size = Size(size.width * fraction, size.height)
+                    )
+                }
+            }
+    )
 }
 
 //底部导航栏。expanded=true 时用于平板宽屏下的独立悬浮卡片（圆角、不贴屏幕边缘），

@@ -45,6 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -679,6 +683,19 @@ fun FullScreenLyricsSettingsSheet(
 // ────────────────────────────────────────────────────────────────────────────
 // 全屏歌词页的播放控制区（工具栏 + 进度条 + 五键播放控制）
 // ────────────────────────────────────────────────────────────────────────────
+// 3.5.33 改动 2：当前时间文本独立叶子 scope——positionState 的读取与秒级量化都发生在本函数内，
+// 进度流更新只在秒值变化时重组这一个 Text，不波及控制面板其余部分（formatTime 输出 m:ss，
+// 亚秒变化不影响显示）
+@Composable
+private fun ElapsedTimeText(positionState: State<Long>) {
+    Text(
+        formatTime(positionState.value),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 12.sp,
+        style = melodiaNumberStyle()
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullScreenControls(
@@ -716,10 +733,22 @@ fun FullScreenControls(
     var seekPosition by remember { mutableFloatStateOf(0f) }
     val currentOnSeek by rememberUpdatedState(onSeek)
 
-    val currentPosition = currentPositionProvider()
-    val progress = if (duration > 0) {
-        if (isSeeking) seekPosition else currentPosition.toFloat() / duration
-    } else 0f
+    // 3.5.33 改动 2：组合期不再读 currentPositionProvider——原实现在歌词页可见时按进度更新频率
+    // （20Hz）整面板重组（工具栏/滑杆/时间/按钮整棵树）。滑杆进度下压为 derivedStateOf，
+    // 只在绘制期读取；时间文本走独立叶子 scope 并做秒级量化
+    val progressState = remember(duration, currentPositionProvider) {
+        derivedStateOf {
+            if (duration > 0) {
+                if (isSeeking) seekPosition else currentPositionProvider().toFloat() / duration
+            } else 0f
+        }
+    }
+    val displayPositionState = remember(duration, currentPositionProvider) {
+        derivedStateOf {
+            if (isSeeking) (seekPosition * duration).toLong()
+            else (currentPositionProvider() / 1000L) * 1000L
+        }
+    }
 
     Column(
         modifier = modifier
@@ -748,7 +777,6 @@ fun FullScreenControls(
 
         // 2. 进度条
         var trackWidthPx by remember { mutableFloatStateOf(0f) }
-        val density = LocalDensity.current
 
         Box(
             modifier = Modifier
@@ -783,38 +811,44 @@ fun FullScreenControls(
                             if (released) currentOnSeek((seekPosition * duration).toLong())
                         }
                     }
+                }
+                // 3.5.33 改动 2：底轨/高亮条/滑块全部移入绘制期，progressState 只在此读取，
+                // 进度更新仅触发重绘不触发重组（组合结构静止）
+                .drawBehind {
+                    val p = progressState.value.coerceIn(0f, 1f)
+                    val trackHeight = 3.dp.toPx()
+                    val corner = 1.5.dp.toPx()
+                    val trackTop = (size.height - trackHeight) / 2f
+                    val radius = CornerRadius(corner)
+                    // 背景底轨
+                    drawRoundRect(
+                        color = MelodiaColors.Overlay.copy(alpha = 0.2f),
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(size.width, trackHeight),
+                        cornerRadius = radius
+                    )
+                    // 播放高亮条
+                    if (p > 0f) {
+                        drawRoundRect(
+                            color = MelodiaColors.TextPrimary,
+                            topLeft = Offset(0f, trackTop),
+                            size = Size(size.width * p, trackHeight),
+                            cornerRadius = radius
+                        )
+                    }
+                    // 进度滑块 Thumb（isSeeking 时放大，读取在绘制期完成）
+                    val thumbDp = if (isSeeking) 14.dp else 8.dp
+                    val thumbPx = thumbDp.toPx()
+                    val thumbOffsetPx = (p * size.width - thumbPx / 2f)
+                        .coerceIn(0f, (size.width - thumbPx).coerceAtLeast(0f))
+                    drawCircle(
+                        color = MelodiaColors.TextPrimary,
+                        radius = thumbPx / 2f,
+                        center = Offset(thumbOffsetPx + thumbPx / 2f, size.height / 2f)
+                    )
                 },
             contentAlignment = Alignment.CenterStart
-        ) {
-            // 背景底轨
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(MelodiaColors.Overlay.copy(alpha = 0.2f))
-            )
-            // 播放高亮条
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress.coerceIn(0f, 1f))
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(MelodiaColors.TextPrimary)
-            )
-            // 进度滑块 Thumb
-            val thumbSize = if (isSeeking) 14.dp else 8.dp
-            val thumbRadiusPx = with(density) { (thumbSize / 2).toPx() }
-            val thumbOffsetPx = (progress.coerceIn(0f, 1f) * trackWidthPx - thumbRadiusPx)
-                .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2).coerceAtLeast(0f))
-            val thumbOffsetDp = with(density) { thumbOffsetPx.toDp() }
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffsetDp)
-                    .size(thumbSize)
-                    .background(MelodiaColors.TextPrimary, CircleShape)
-            )
-        }
+        )
 
         // 3. 当前播放时间与总时长（两端完全对齐进度条轨道与工具栏两端）
         Row(
@@ -823,8 +857,8 @@ fun FullScreenControls(
                 .padding(top = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val displayPosition = if (isSeeking) (seekPosition * duration).toLong() else currentPosition
-            Text(formatTime(displayPosition), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
+            // 3.5.33 改动 2：时间文本走独立叶子 scope + 秒级量化，进度流只在秒值变化时重组这一个 Text
+            ElapsedTimeText(displayPositionState)
             Text(formatTime(duration), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
         }
 

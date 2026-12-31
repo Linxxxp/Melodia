@@ -1248,6 +1248,11 @@ fun MelodiaApp() {
                             isLoginScreenVisible = isLoginScreenVisible || showSidebarWebLogin,
                             isMiniPlayerHidden = miniPlayerSuppressor.requestCount > 0,
                             isPanelDocked = isPanelDocked,
+                            // 3.5.33 改动 2：播放层完全盖住（isOpen 且 offsetY=0）时迷你条进度
+                            // 跳过读取与绘制；offsetY>0（收起动画/拖拽/预见式返回）保持实时
+                            miniPlayerVisibleProvider = {
+                                !playerSheet.isOpen || playerSheet.offsetY > 0f
+                            },
                             currentTrack = currentTrack,
                             isPlaying = miniPlayerShowPause,
                             currentPositionProvider = currentPositionProvider,
