@@ -340,8 +340,8 @@ internal object FlowBackdropMotion {
     private const val HUE_TERTIARY_PERIOD_MS = 15_200L
 
     // 渐变底位移幅度：约屏宽 16%（渐变底按 1.36 倍 overscan 渲染，不会露边）
-    const val BASE_AMPLITUDE_X = 0.16f
-    const val BASE_AMPLITUDE_Y = 0.10f
+    const val BASE_AMPLITUDE_X = 0.17f
+    const val BASE_AMPLITUDE_Y = 0.13f
 
     // 三枚光斑的游走范围、半径与透明度上限，便于单测断言「幅度有界、不过曝」
     const val SPOT_MIN = -0.10f
@@ -386,10 +386,9 @@ internal object FlowBackdropMotion {
                         0.10f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
                     radiusFraction = 0.52f + 0.10f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
                     alpha = 0.34f,
-                    // 3.5.43：回到调色板次色（与主色至少差 28°），只叠加轻微色相漂移；
-                    // 单色时会退回 colors[0]。3.5.42 用主色偏 85° 是合成色，不是原来那枚的取色
-                    colorSlot = 1,
-                    hueShiftDeg = hueDrift2,
+                    // 3.5.48：光斑颜色回默认主色（只叠 12° 微偏 + 缓慢色相漂移），不再取次色
+                    colorSlot = 0,
+                    hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
                 ),
             ),
@@ -599,7 +598,8 @@ fun FlowCoverBackdrop(
                 drawRect(color = Color.Black, alpha = dimAlpha)
             }
         }
-        // 3.5.45：去掉整层暗色 scrim——它把光斑一起压暗，且用户不需要这层压黑
+        // 3.5.48：整层暗色 scrim 加回来（10%），统一压暗背景，让前景卡片与文字对比更稳
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = FLOW_BACKDROP_SCRIM_ALPHA)))
         content()
     }
 }
@@ -741,23 +741,22 @@ private fun DrawScope.drawFlowBackdrop(
         val third = colors.getOrElse(2) { primary.hueShift(140f) }.vivid(1.55f)
         // 渐变底直接混入调色板的次色/互补色，不再只对单一色做明暗变化
         val warm = lerp(primary, secondary, 0.42f)
-            .hueShift(frame.baseWarmShiftDeg).lighten(0.12f)
+            .hueShift(frame.baseWarmShiftDeg).lighten(0.05f)
         val cool = lerp(primary, third, 0.48f)
-            .hueShift(frame.baseCoolShiftDeg).darken(0.14f)
-        // 3.5.47：渐变的末端不再压暗（原来是 cool.darken(0.46)）。底图按 1.36 倍 overscan 上下位移，
-        // 屏底落在渐变 0.83–0.93 这一段，暗端被推进屏内就成了「会动、时高时低的暗条」。
-        // 现在末端改用两段同色的 cool 抹平，位移时屏底看到的是恒定色，不再有暗带进出。
-        val gradient = Brush.verticalGradient(
+            .hueShift(frame.baseCoolShiftDeg).darken(0.05f)
+        // 3.5.48：改成轻微对角（横向占 35% 宽）。纯竖向渐变上下平移肉眼几乎看不出变化，
+        // 加上横向分量后 overscan 位移才会带出明暗带的移动，底色不再是「静止一张图」
+        val gradient = Brush.linearGradient(
             colors = listOf(
                 warm,
                 lerp(warm, primary, 0.55f),
                 primary,
-                lerp(primary, cool, 0.72f),
+                lerp(primary, cool, 0.55f),
                 cool,
                 cool
             ),
-            startY = top,
-            endY = top + baseHeight
+            start = Offset(left, top),
+            end = Offset(left + baseWidth * 0.35f, top + baseHeight)
         )
         drawRect(
             brush = gradient,
