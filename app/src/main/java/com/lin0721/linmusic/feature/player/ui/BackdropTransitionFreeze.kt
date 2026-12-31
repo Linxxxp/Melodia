@@ -30,13 +30,22 @@ import kotlin.math.roundToInt
 // 配合 FlowCoverBackdrop 的 advanceGate 在过渡期冻结光斑相位（恢复后从冻结相位续跑），
 // 末帧实时绘制与快照同相位同几何。过渡结束时 dockT 读取变化会主动失效本层重绘，
 // 不依赖容器停止重排（否则末帧会一直停留在被拉伸的快照上）。
-internal fun playerBackdropTransitionFrozen(dockT: Float): Boolean =
-    dockT > 0.001f && dockT < 0.999f
+// 3.5.32 回归降级总开关：3.5.31 用户实测「背景割裂、异常未模糊色块、普通播放页歌词从底部透出」，
+// 高度怀疑过渡期 GraphicsLayer 快照路径（快照尺寸与逐帧变化的目标尺寸不一致导致拉伸/裁切错位，
+// 以及部分车机 GPU 对放大 blit 的纹理分块接缝）。按「宁可少省一点也不能有观感问题」原则，
+// 冻结路径整体降级为默认不启用：挂载点保留、快照代码保留，dockTProvider 非 null 时也直接走
+// 3.5.30 的实时绘制路径（逐帧完整重绘）；后续若定位到确切几何根因可单独翻回 true 验证。
+// 注意：拖动期光斑相位定格（shelfBackdropHold，六项之 5）不经此开关，保持启用。
+internal const val BACKDROP_TRANSITION_FREEZE_ENABLED = false
 
-// dockTProvider 传 null 时（无停靠全屏能力的宿主）恒走原路径，不录制任何快照
+internal fun playerBackdropTransitionFrozen(dockT: Float): Boolean =
+    BACKDROP_TRANSITION_FREEZE_ENABLED && dockT > 0.001f && dockT < 0.999f
+
+// dockTProvider 传 null 时（无停靠全屏能力的宿主）恒走原路径，不录制任何快照；
+// BACKDROP_TRANSITION_FREEZE_ENABLED = false 时（3.5.32 回归降级）同样恒走原路径
 @Composable
 internal fun Modifier.playerBackdropTransitionFreeze(dockTProvider: (() -> Float)?): Modifier {
-    if (dockTProvider == null) return this
+    if (dockTProvider == null || !BACKDROP_TRANSITION_FREEZE_ENABLED) return this
     val snapshot = rememberGraphicsLayer()
     // 单元素标记盒：读写在绘制期进行，不挂快照观察，避免绘制期写状态引发重绘环
     val hasSnapshot = remember { booleanArrayOf(false) }

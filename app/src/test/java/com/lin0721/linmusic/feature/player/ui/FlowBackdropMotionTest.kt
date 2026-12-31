@@ -58,16 +58,32 @@ class FlowBackdropMotionTest {
         assertEquals(10_066L, phase)
     }
 
-    // 3.5.31 过渡期背景冻结：dockT 稳定端（侧边 0 / 全屏 1）不冻结，过渡区间内冻结
+    // 3.5.32 回归降级：冻结总开关关闭后，过渡区间内也不冻结（整段过渡走 3.5.30 实时绘制路径）；
+    // 几何带阈值（0.001/0.999）仍保留在 playerBackdropTransitionFrozen 内，供翻回开关时复用
     @Test
-    fun `backdrop transition freeze only inside dock transition band`() {
-        assertFalse(playerBackdropTransitionFrozen(0f))
-        assertFalse(playerBackdropTransitionFrozen(0.001f))
-        assertTrue(playerBackdropTransitionFrozen(0.0011f))
-        assertTrue(playerBackdropTransitionFrozen(0.5f))
-        assertTrue(playerBackdropTransitionFrozen(0.9989f))
-        assertFalse(playerBackdropTransitionFrozen(0.999f))
-        assertFalse(playerBackdropTransitionFrozen(1f))
+    fun `backdrop transition freeze disabled gate never freezes`() {
+        assertFalse(BACKDROP_TRANSITION_FREEZE_ENABLED)
+        val samples = floatArrayOf(0f, 0.001f, 0.0011f, 0.25f, 0.5f, 0.75f, 0.9989f, 0.999f, 1f)
+        for (dockT in samples) {
+            assertFalse(playerBackdropTransitionFrozen(dockT))
+        }
+        // 全区间采样（步长 1/64）无遗漏：任何 dockT 下都不进入冻结/快照路径
+        var t = 0f
+        repeat(65) {
+            assertFalse(playerBackdropTransitionFrozen(t))
+            t += 1f / 64f
+        }
+    }
+
+    // 3.5.31 引入、3.5.32 保留（不受冻结开关影响）：拖动期相位定格。hold=true 定格、hold=false 逐位等同 nextPhase
+    @Test
+    fun `shelf drag phase hold stays enabled after freeze downgrade`() {
+        val phase = 4_200L
+        assertEquals(phase, flowPhaseAdvance(hold = true, phaseMs = phase, deltaMs = 66L))
+        assertEquals(
+            FlowBackdropMotion.nextPhase(phase, 66L),
+            flowPhaseAdvance(hold = false, phaseMs = phase, deltaMs = 66L)
+        )
     }
 
     @Test
