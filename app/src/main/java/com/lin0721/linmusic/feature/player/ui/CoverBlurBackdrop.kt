@@ -28,7 +28,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -41,6 +46,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import coil3.imageLoader
@@ -556,8 +562,15 @@ fun FlowCoverBackdrop(
         }
     }
     // 暂停/不可见/取色等待就退出循环：相位原地冻结，恢复后从当前相位续跑
+    // 4.4.1：绘制位图缓存与视口尺寸（视口只在 Canvas 尺寸回调里写，不参与组合）
+    val baseCache = remember { FlowBaseBitmapCache() }
+    val viewport = remember { IntArray(2) }
+    // 逻辑相位与显示相位分离：逻辑相位始终推进，只有画面元素移动 >= 0.6px 时才写显示相位触发重绘
+    val logicalPhase = remember { longArrayOf(0L) }
+
     LaunchedEffect(animate) {
         if (!animate) return@LaunchedEffect
+        logicalPhase[0] = phaseMs.longValue
         var last = SystemClock.elapsedRealtime()
         while (true) {
             delay(FlowBackdropMotion.TICK_MS)
@@ -566,17 +579,32 @@ fun FlowCoverBackdrop(
             last = now
             // 3.5.31：定格门生效期间只推进本地时钟（last 已更新）、不推进相位，
             // 恢复后从定格相位零跳变续跑，不出现「过渡/拖动期间累积 delta 一次性跳走」
-            phaseMs.longValue = flowPhaseAdvance(
+            val next = flowPhaseAdvance(
                 hold = advanceGate?.invoke() == true,
-                phaseMs = phaseMs.longValue,
+                phaseMs = logicalPhase[0],
                 deltaMs = delta
             )
+            logicalPhase[0] = next
+            // 4.4.1：亚像素抑制——慢速流动时大量 tick 的位移不足半个像素，跳过重绘
+            val crossfadeNow = FlowBackdropMotion.crossfadeProgress(crossfadeStart, next)
+            val crossfadeActive = fromColors != toColors && crossfadeNow < 1f
+            if (crossfadeActive ||
+                flowFrameMovesAtLeast(
+                    before = FlowBackdropMotion.frame(phaseMs.longValue, crossfadeNow),
+                    after = FlowBackdropMotion.frame(next, crossfadeNow),
+                    widthPx = viewport[0],
+                    heightPx = viewport[1],
+                    minPx = 0.6f
+                )
+            ) {
+                phaseMs.longValue = next
+            }
             // 过渡完成后把已完全不透明的新层落成底层，交换帧绘制结果与完成前完全一致
             if (fromColors != toColors &&
-                FlowBackdropMotion.crossfadeProgress(crossfadeStart, phaseMs.longValue) >= 1f
+                FlowBackdropMotion.crossfadeProgress(crossfadeStart, next) >= 1f
             ) {
                 fromColors = toColors
-                crossfadeStart = phaseMs.longValue
+                crossfadeStart = next
             }
         }
     }
@@ -584,6 +612,10 @@ fun FlowCoverBackdrop(
     Box(modifier) {
         Canvas(
             Modifier
+                .onSizeChanged {
+                    viewport[0] = it.width
+                    viewport[1] = it.height
+                }
                 // 3.5.51：半分辨率绘制再放大回满屏。流光全是低频渐变，放大看不出损失，
                 // 这层每帧的像素填充降到 1/4；覆盖 104% 是为了避开奇数像素在底边留下的暗缝。
                 .fillMaxSize(FLOW_LAYER_DOWNSCALE)
@@ -608,7 +640,8 @@ fun FlowCoverBackdrop(
                 fromColors = fromColors,
                 toColors = toColors,
                 phaseMs = phaseMs.longValue,
-                crossfade = crossfade
+                crossfade = crossfade,
+                baseCache = baseCache
             )
             val dimAlpha = flowPauseDimAlpha(pauseDim.value)
             if (dimAlpha > 0.001f) {
@@ -732,13 +765,61 @@ internal fun beginNextFlowCrossfade(
 // 渐变底 + 三枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大。
 // 交叉淡入采用「双图层 + alpha 叠加」：底层 fromColors 始终 alpha=1 不透明铺满，上层 toColors
 // 整层（底图 + 薄层 + 三枚光斑）按 crossfade 作为层 alpha 从 0 叠加到 1，不做单层颜色插值重绘。
+// 4.4.1：底色层（竖向渐变 + 斜向提亮薄层）只随尺寸与色值变化，按 key 烘成一张位图复用。
+// 每 tick 只做一次 1:1 贴图，省掉两次全屏渐变光栅化；色值/尺寸变了才重建一次。
+private class FlowBaseBitmapCache {
+    private var key: String? = null
+    private var bitmap: ImageBitmap? = null
+
+    fun obtain(color: Color, widthPx: Int, heightPx: Int, draw: DrawScope.() -> Unit): ImageBitmap {
+        val k = "${color.value}:$widthPx:$heightPx"
+        if (k == key) bitmap?.let { return it }
+        val w = widthPx.coerceAtLeast(1)
+        val h = heightPx.coerceAtLeast(1)
+        val image = ImageBitmap(w, h)
+        CanvasDrawScope().draw(
+            density = Density(1f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = Canvas(image),
+            size = Size(w.toFloat(), h.toFloat())
+        ) { draw() }
+        key = k
+        bitmap = image
+        return image
+    }
+}
+
+// 4.4.1：亚像素抑制。相位推进后若三枚元素在屏幕上移动都不足 minPx，就不写状态、不重绘
+internal fun flowFrameMovesAtLeast(
+    before: FlowBackdropFrame,
+    after: FlowBackdropFrame,
+    widthPx: Int,
+    heightPx: Int,
+    minPx: Float
+): Boolean {
+    if (widthPx <= 0 || heightPx <= 0) return true
+    if (kotlin.math.abs((after.baseOffsetX - before.baseOffsetX) * widthPx) >= minPx) return true
+    if (kotlin.math.abs((after.baseOffsetY - before.baseOffsetY) * heightPx) >= minPx) return true
+    val longEdge = maxOf(widthPx, heightPx).toFloat()
+    val count = minOf(before.spots.size, after.spots.size)
+    for (index in 0 until count) {
+        val a = before.spots[index]
+        val b = after.spots[index]
+        if (kotlin.math.abs((b.centerX - a.centerX) * widthPx) >= minPx) return true
+        if (kotlin.math.abs((b.centerY - a.centerY) * heightPx) >= minPx) return true
+        if (kotlin.math.abs((b.radiusFraction - a.radiusFraction) * longEdge) >= minPx) return true
+    }
+    return false
+}
+
 private fun DrawScope.drawFlowBackdrop(
     widthPx: Int,
     heightPx: Int,
     fromColors: List<Color>,
     toColors: List<Color>,
     phaseMs: Long,
-    crossfade: Float
+    crossfade: Float,
+    baseCache: FlowBaseBitmapCache
 ) {
     val frame = FlowBackdropMotion.frame(phaseMs, crossfade)
     val baseWidth = widthPx * FLOW_BACKDROP_OVERSCAN
@@ -755,38 +836,41 @@ private fun DrawScope.drawFlowBackdrop(
         // 3.5.53：回到 2.9.0 的观感——单色竖向渐变（提亮 0.20/0.06 → 本色 → 压暗 0.44）
         // + 一层斜向提亮薄层 + 两枚白调亮斑；不再混入多色相薄层
         val color = colors[0]
-        // 4.4.0：中段过渡拉长、末段铺平。原四档渐变从中段本色直接跳到压暗 0.44，
-        // 过渡太陡；末尾那档极暗色又会随 overscan 位移滑进屏内，形成会动的底部暗条。
-        // 现在六档均匀压暗，且最后 14% 保持同一色值，暗档不再露出。
-        val darkTail = lerp(color, Color.Black, 0.30f)
-        val gradient = Brush.verticalGradient(
-            0f to lerp(color, Color.White, 0.16f),
-            0.22f to lerp(color, Color.White, 0.05f),
-            0.48f to color,
-            0.70f to lerp(color, Color.Black, 0.12f),
-            0.86f to darkTail,
-            1f to darkTail,
-            startY = top,
-            endY = top + baseHeight
-        )
-        drawRect(
-            brush = gradient,
-            topLeft = Offset(left, top),
-            size = baseSize,
-            alpha = layerAlpha
-        )
-        val sheen = Brush.linearGradient(
-            colors = listOf(
-                lerp(color, Color.White, 0.24f).copy(alpha = 0.18f),
-                Color.Transparent
-            ),
-            start = Offset(left, top),
-            end = Offset(left + baseWidth, top + baseHeight)
-        )
-        drawRect(
-            brush = sheen,
-            topLeft = Offset(left, top),
-            size = baseSize,
+        // 4.4.0：中段过渡拉长、末段铺平（四档改六档、末尾 14% 同色），避免突然的色阶跳变与随位移露出的暗条。
+        // 4.4.1：整层（渐变 + 斜向薄层）按色值/尺寸烘成位图缓存，每 tick 只贴一次图
+        val cached = baseCache.obtain(
+            color = color,
+            widthPx = baseWidth.roundToInt().coerceAtLeast(1),
+            heightPx = baseHeight.roundToInt().coerceAtLeast(1)
+        ) {
+            val darkTail = lerp(color, Color.Black, 0.30f)
+            val gradient = Brush.verticalGradient(
+                0f to lerp(color, Color.White, 0.16f),
+                0.22f to lerp(color, Color.White, 0.05f),
+                0.48f to color,
+                0.70f to lerp(color, Color.Black, 0.12f),
+                0.86f to darkTail,
+                1f to darkTail,
+                startY = 0f,
+                endY = size.height
+            )
+            drawRect(brush = gradient, size = size)
+            val sheen = Brush.linearGradient(
+                colors = listOf(
+                    lerp(color, Color.White, 0.24f).copy(alpha = 0.18f),
+                    Color.Transparent
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height)
+            )
+            drawRect(brush = sheen, size = size)
+        }
+        drawImage(
+            image = cached,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(cached.width, cached.height),
+            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+            dstSize = IntSize(cached.width, cached.height),
             alpha = layerAlpha
         )
         val layerA = layerAlpha.coerceIn(0f, 1f)
