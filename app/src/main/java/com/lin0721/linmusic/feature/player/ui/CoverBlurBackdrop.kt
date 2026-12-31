@@ -315,10 +315,10 @@ internal data class FlowBackdropFrame(
 )
 
 internal object FlowBackdropMotion {
-    // 约 15fps 的相位推进：低频到看不出逐帧，又足够让位移持续可感知
-    const val TICK_MS = 66L
+    // 3.5.39：整层已统一加轻模糊，10fps 的相位推进在模糊下看不出逐帧，开销比 15fps 再省三分之一
+    const val TICK_MS = 100L
     // 单帧步进上限：进程被挂起/回到前台时不会一下子跳过一大段相位
-    const val MAX_STEP_MS = 150L
+    const val MAX_STEP_MS = 200L
     // 切歌封面主色交叉淡入时长
     const val CROSSFADE_MS = 900L
 
@@ -417,7 +417,7 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
 // 3.5.38：流光层轻模糊半径（px）。只够抹平暗部色阶环，不足以让画面糊掉
-private const val FLOW_LAYER_BLUR_PX = 18f
+private const val FLOW_LAYER_BLUR_PX = 10f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
 // 暂停时动态背景平滑压暗：独立暗度系数 0→0.35，约 500ms 缓动，不改图层/色板，与切歌 alpha 过渡互不干扰
