@@ -326,10 +326,12 @@ internal object FlowBackdropMotion {
     // 周期 9–14s：渐变底与三枚光斑各自错相、不同周期，画面持续缓慢流动
     private const val BASE_PERIOD_X_MS = 11_000L
     private const val BASE_PERIOD_Y_MS = 9_400L
-    private const val LIGHT_PERIOD_X_MS = 10_800L
-    private const val LIGHT_PERIOD_Y_MS = 9_700L
-    private const val LIGHT2_PERIOD_X_MS = 16_800L
-    private const val LIGHT2_PERIOD_Y_MS = 8_200L
+    // 3.5.41：单光斑漂移路径的两组正弦周期，彼此不成整数倍，合成轨迹才会持续漂移
+    private const val LIGHT_WANDER_X_MS = 23_900L
+    private const val LIGHT_WANDER_X2_MS = 9_100L
+    private const val LIGHT_WANDER_Y_MS = 31_700L
+    private const val LIGHT_WANDER_Y2_MS = 12_400L
+    private const val LIGHT_WANDER_R_MS = 26_300L
     private const val LIGHT3_PERIOD_X_MS = 13_600L
     private const val LIGHT3_PERIOD_Y_MS = 11_800L
     // 色相漂移周期更慢，避免颜色快速变化造成视觉噪点
@@ -372,25 +374,21 @@ internal object FlowBackdropMotion {
             baseOffsetX = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS),
             baseOffsetY = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS),
             spots = listOf(
-                // 主色亮斑：从左上游走到右下，色相小幅暖向呼吸
+                // 3.5.41：只留一枚光斑。路径改由两条互不成整数倍周期的正弦叠加，
+                // 轨迹不会像单周期那样绕回同一条线上，看起来是持续漂移而不是「来回摆」；
+                // 半径同样叠一条慢周期做呼吸，幅度很小，不影响整体亮度。
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.42f * sineWave(phaseMs + 3_300L, LIGHT_PERIOD_X_MS),
-                    centerY = 0.42f + 0.30f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS),
-                    radiusFraction = 0.40f,
-                    alpha = 0.34f,
+                    centerX = 0.5f +
+                        0.34f * sineWave(phaseMs + 3_300L, LIGHT_WANDER_X_MS) +
+                        0.14f * sineWave(phaseMs + 12_100L, LIGHT_WANDER_X2_MS),
+                    centerY = 0.5f +
+                        0.30f * sineWave(phaseMs, LIGHT_WANDER_Y_MS) +
+                        0.12f * sineWave(phaseMs + 7_400L, LIGHT_WANDER_Y2_MS),
+                    radiusFraction = 0.42f + 0.05f * sineWave(phaseMs + 2_600L, LIGHT_WANDER_R_MS),
+                    alpha = 0.36f,
                     colorSlot = 0,
                     hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
-                ),
-                // 次色亮斑：竖向为主、周期与主斑明显拉开，避免和主斑走成两条几乎重合的横线
-                FlowSpotFrame(
-                    centerX = 0.48f + 0.20f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
-                    centerY = 0.48f + 0.40f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
-                    radiusFraction = 0.33f,
-                    alpha = 0.32f,
-                    colorSlot = 1,
-                    hueShiftDeg = hueDrift2,
-                    coreStop = 0.42f
                 ),
             ),
             crossfade = progress,
