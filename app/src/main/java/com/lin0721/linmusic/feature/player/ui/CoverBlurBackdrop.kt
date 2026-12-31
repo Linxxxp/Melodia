@@ -395,33 +395,33 @@ internal object FlowBackdropMotion {
         val hueDrift = 12f * sineWave(phaseMs, HUE_PERIOD_MS)
         val hueDrift2 = 10f * sineWave(phaseMs + 2_900L, HUE_SECONDARY_PERIOD_MS)
         return FlowBackdropFrame(
-            baseOffsetX = BASE_AMPLITUDE_X * noiseBipolar(phaseMs, 17_000L, 11),
-            baseOffsetY = BASE_AMPLITUDE_Y * noiseBipolar(phaseMs, 23_000L, 21),
+            baseOffsetX = BASE_AMPLITUDE_X * noiseBipolar(phaseMs, 4_400L, 11),
+            baseOffsetY = BASE_AMPLITUDE_Y * noiseBipolar(phaseMs, 3_900L, 21),
             spots = listOf(
-                // 3.5.51：三枚光斑的位置/半径都改由互不相关的平滑值噪声驱动，
-                // 没有固定周期，路径不会绕回原路；半径叠一条慢噪声做呼吸。
+                // 3.5.52：噪声周期取正弦周期的一半左右——smoothstep 噪声的最大速度约为
+                // 3A/P，正弦是 2πA/P，P 减半后流速与 3.5.34 基本一致，但没有固定周期、不会绕回原路。
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.42f * noiseBipolar(phaseMs, 19_000L, 31),
-                    centerY = 0.5f + 0.36f * noiseBipolar(phaseMs, 23_000L, 33),
-                    radiusFraction = 0.40f + 0.10f * noiseBipolar(phaseMs, 29_000L, 35),
+                    centerX = 0.5f + 0.45f * noiseBipolar(phaseMs, 4_600L, 31),
+                    centerY = 0.5f + 0.38f * noiseBipolar(phaseMs, 4_100L, 33),
+                    radiusFraction = 0.40f + 0.10f * noiseBipolar(phaseMs, 8_000L, 35),
                     alpha = 0.34f,
                     colorSlot = 0,
                     hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
                 ),
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.40f * noiseBipolar(phaseMs, 21_000L, 41),
-                    centerY = 0.5f + 0.34f * noiseBipolar(phaseMs, 27_000L, 43),
-                    radiusFraction = 0.33f + 0.09f * noiseBipolar(phaseMs, 31_000L, 45),
+                    centerX = 0.5f + 0.42f * noiseBipolar(phaseMs, 5_100L, 41),
+                    centerY = 0.5f + 0.36f * noiseBipolar(phaseMs, 4_400L, 43),
+                    radiusFraction = 0.33f + 0.09f * noiseBipolar(phaseMs, 9_000L, 45),
                     alpha = 0.30f,
                     colorSlot = 1,
                     hueShiftDeg = hueDrift2,
                     coreStop = 0.42f
                 ),
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.36f * noiseBipolar(phaseMs, 25_000L, 51),
-                    centerY = 0.5f + 0.32f * noiseBipolar(phaseMs, 33_000L, 53),
-                    radiusFraction = 0.25f + 0.08f * noiseBipolar(phaseMs, 37_000L, 55),
+                    centerX = 0.5f + 0.38f * noiseBipolar(phaseMs, 5_600L, 51),
+                    centerY = 0.5f + 0.34f * noiseBipolar(phaseMs, 4_900L, 53),
+                    radiusFraction = 0.25f + 0.08f * noiseBipolar(phaseMs, 10_000L, 55),
                     alpha = 0.26f,
                     colorSlot = 2,
                     hueShiftDeg = -hueDrift2 * 0.8f + 6f,
