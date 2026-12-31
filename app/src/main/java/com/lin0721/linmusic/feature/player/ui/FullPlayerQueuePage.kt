@@ -543,8 +543,9 @@ internal fun FullPlayerQueuePage(
         ImmersiveTheme(base = colors.base) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // 背景：渐变底 + 两枚径向光斑，随 presence 交叉淡入/淡出；只在播放且可见时推进。
-                // 3.5.31：dockT 过渡期整层绘制冻结为 GraphicsLayer 快照（playerBackdropTransitionFreeze），
-                // 拖动/惯性/过渡期光斑相位定格（queueBackdropPhaseHold），静止/播放态与 3.5.30 逐相位一致
+                // 3.5.32：过渡期 GraphicsLayer 快照冻结降级为默认关闭（BACKDROP_TRANSITION_FREEZE_ENABLED），
+                // 过渡全程走实时绘制路径；拖动/惯性期光斑相位定格（shelfBackdropHold）保留。
+                // 静止/播放/过渡态绘制路径与 3.5.30 一致
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

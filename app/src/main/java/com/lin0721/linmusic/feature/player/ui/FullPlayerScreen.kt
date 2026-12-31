@@ -1303,11 +1303,8 @@ private fun FullPlayerScreenContent(
     ) {
         val canvasScript = pluginFullLayout?.canvasScript
         val coverBackdrop = pluginFullLayout?.frame?.backdrop
-        // 3.5.31 车机滑动优化：停靠面板 dockT 展开/收起过渡期，整棵子树逐帧重排重绘，
-        // 背景层（封面模糊/插件画布/渐变底+噪声）随之逐帧完整重算。三个背景分支各自挂
-        // GraphicsLayer 快照冻结：过渡首帧录一次，整段过渡只做单纹理合成，结束恢复实时。
-        // 进度只在绘制期读取（fullscreenProgress → panelFullscreen.value），过渡全程零新增重组；
-        // 手机全屏播放器（sidebarFullscreenProgress == null）恒走原路径
+        // 3.5.32：过渡期背景 GraphicsLayer 快照冻结降级为默认关闭（BACKDROP_TRANSITION_FREEZE_ENABLED），
+        // 三个背景分支的挂载点保留但直接走 3.5.30 实时绘制路径；手机全屏播放器（sidebarFullscreenProgress == null）本就恒走原路径
         if (coverBackdrop != null) {
             CoverBlurBackdrop(
                 coverUrl = coverUrl,
