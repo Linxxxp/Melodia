@@ -416,6 +416,8 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
 
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
+// 3.5.38：流光层轻模糊半径（px）。只够抹平暗部色阶环，不足以让画面糊掉
+private const val FLOW_LAYER_BLUR_PX = 18f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
 // 暂停时动态背景平滑压暗：独立暗度系数 0→0.35，约 500ms 缓动，不改图层/色板，与切歌 alpha 过渡互不干扰
@@ -555,7 +557,15 @@ fun FlowCoverBackdrop(
     }
 
     Box(modifier) {
-        Canvas(Modifier.matchParentSize()) {
+        Canvas(
+            Modifier
+                .matchParentSize()
+                // 3.5.38：流光层本身不带模糊，暗部大面积渐变在 8-bit 下会出同心色阶环（观感即「波纹」）。
+                // 轻模糊把台阶抹开；半径小、频率低（66ms tick），8295 上每帧一次 GPU 模糊可接受。
+                .graphicsLayer {
+                    renderEffect = BlurEffect(FLOW_LAYER_BLUR_PX, FLOW_LAYER_BLUR_PX, TileMode.Clamp)
+                }
+        ) {
             val widthPx = size.width.roundToInt().coerceAtLeast(1)
             val heightPx = size.height.roundToInt().coerceAtLeast(1)
             val crossfade = when {
