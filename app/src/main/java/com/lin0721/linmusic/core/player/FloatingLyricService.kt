@@ -69,6 +69,8 @@ private const val LOCKED_WINDOW_ALPHA = 0.8f
 class FloatingLyricService : Service() {
 
     private val playerManager: PlaybackController by inject()
+    // 3.5.33 改动 6：悬浮歌词是后台进度轮询的远端消费者，服务存续期间登记/注销
+    private val localPlayerManager: PlayerManager by inject()
     private val settingsPreferences: SettingsPreferences by inject()
     private val lyricsResolver: LyricsResolver by inject()
     private val fontRepository: FontRepository by inject()
@@ -95,6 +97,8 @@ class FloatingLyricService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // 3.5.33 改动 6：悬浮歌词在后台也需要进度推进，登记为远端进度消费者
+        localPlayerManager.notifyRemoteProgressConsumer(true)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         viewOwner.create()
         session.start(serviceScope)
@@ -337,6 +341,8 @@ class FloatingLyricService : Service() {
     }
 
     override fun onDestroy() {
+        // 3.5.33 改动 6：注销远端进度消费者登记
+        localPlayerManager.notifyRemoteProgressConsumer(false)
         viewOwner.destroy()
         serviceScope.cancel()
         composeView?.let { view ->

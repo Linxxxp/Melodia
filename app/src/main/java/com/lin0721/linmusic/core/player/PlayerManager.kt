@@ -37,6 +37,9 @@ import com.lin0721.linmusic.core.download.yearFromEpochMillis
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.localmusic.LocalMusicApi
 import com.lin0721.linmusic.core.log.AppLogger
+import com.lin0721.linmusic.core.widget.isWidgetPlaced
+import com.lin0721.linmusic.core.widget.LyricWidgetReceiver
+import com.lin0721.linmusic.core.widget.PlaybackWidgetReceiver
 import com.lin0721.linmusic.core.model.OutputAudioInfo
 import com.lin0721.linmusic.core.model.PlaybackQuality
 import com.lin0721.linmusic.core.model.PlaybackSourceInfo
@@ -224,6 +227,10 @@ class PlayerManager(
     private val controllerHolder = MediaControllerHolder(context)
     private val playbackQueue = PlaybackQueue()
     private val progress = PlaybackProgressTracker(scope, controllerHolder)
+    // 3.5.33 改动 6：后台进度轮询的远端消费者计数（悬浮歌词服务、局域网联动远端经此登记；
+    // DLNA 投放由 isDlnaCasting 直接判定，不走计数）
+    @Volatile
+    private var externalRemoteProgressConsumers = 0
     private val stateStore = PlaybackStateStore(scope, playbackPreferences)
     private val coverPreloader = TrackCoverPreloader(context)
     // elapsedRealtime 含深度睡眠时间
@@ -447,6 +454,8 @@ class PlayerManager(
                         }
                     }
                     prevTarget = target
+                    // 3.5.33 改动 6：投放目标增减改变远端消费者判定，唤醒一次重判轮询门
+                    progress.requestImmediateTick()
                 }
             }
             launch {
@@ -611,10 +620,39 @@ class PlayerManager(
                 }
             }
         )
+
+        // 3.5.33 改动 6：后台轮询门——桌面小组件（播放/歌词）已放置或存在远端消费者
+        // （DLNA 投放/局域网联动远端/悬浮歌词服务）时保持 1s 轮询，否则挂起等事件唤醒
+        progress.setWidgetPlacedProvider {
+            isWidgetPlaced(context, PlaybackWidgetReceiver::class.java) ||
+                isWidgetPlaced(context, LyricWidgetReceiver::class.java)
+        }
+        progress.setRemoteConsumerProvider { isDlnaCasting || externalRemoteProgressConsumers > 0 }
     }
 
     override fun setPositionUpdateInterval(intervalMs: Long) {
         progress.setUpdateInterval(intervalMs)
+    }
+
+    // 3.5.33 改动 6：前后台切换（Application ON_START/ON_STOP），回到前台立即拉一拍
+    fun onAppForeground() {
+        progress.setForeground(true)
+    }
+
+    fun onAppBackground() {
+        progress.setForeground(false)
+    }
+
+    // 远端进度消费者登记（悬浮歌词服务 onCreate/onDestroy、局域网联动远端接管/交还）
+    fun notifyRemoteProgressConsumer(active: Boolean) {
+        externalRemoteProgressConsumers =
+            (externalRemoteProgressConsumers + if (active) 1 else -1).coerceAtLeast(0)
+        progress.requestImmediateTick()
+    }
+
+    // 消费者结构变化（小组件放置/移除等）：唤醒一次重判轮询门
+    fun notifyProgressConsumersChanged() {
+        progress.requestImmediateTick()
     }
 
     override fun setSleepTimer(minutes: Int) {
@@ -2496,6 +2534,8 @@ class PlayerManager(
     private fun setCurrentTrack(item: MediaItem?) {
         val normalized = item?.let(::restoreCanonicalTrackMetadata)
         _currentTrack.value = normalized
+        // 3.5.33 改动 6：切歌立即拉一拍，不等下一次轮询
+        progress.requestImmediateTick()
         pendingTrack.onRealTrack(normalized)
         publishDisplayTrack()
     }
@@ -2828,6 +2868,10 @@ class PlayerManager(
     private fun updatePlaybackStateAndSyncClock(isPlaying: Boolean) {
         currentPositionNow()
         _isPlaying.value = isPlaying
+        if (isPlaying) {
+            // 3.5.33 改动 6：恢复播放立即拉一拍，不等下一次轮询
+            progress.requestImmediateTick()
+        }
         currentPositionNow()
     }
 

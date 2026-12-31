@@ -333,8 +333,15 @@ fun MelodiaApp() {
     DisposableEffect(appLifecycleOwner, privateUnreadMonitor) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> privateUnreadMonitor.setForeground(true)
-                Lifecycle.Event.ON_STOP -> privateUnreadMonitor.setForeground(false)
+                // 3.5.33 改动 6：前后台切换同步给进度轮询门控，回到前台立即拉一拍
+                Lifecycle.Event.ON_START -> {
+                    privateUnreadMonitor.setForeground(true)
+                    viewModel.playerManager.onAppForeground()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    privateUnreadMonitor.setForeground(false)
+                    viewModel.playerManager.onAppBackground()
+                }
                 else -> Unit
             }
         }

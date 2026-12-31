@@ -82,6 +82,8 @@ class WidgetUpdateCoordinator(
 
     fun onWidgetsChanged() {
         widgetChanges.update { it + 1 }
+        // 3.5.33 改动 6：小组件放置变化影响后台进度轮询门，唤醒重判一次
+        playerManager.notifyProgressConsumersChanged()
     }
 
     // 新会话先按当前状态补齐，服务未运行时回落到上次播放记录

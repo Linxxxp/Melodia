@@ -184,17 +184,6 @@ class MelodiaApplication : Application() {
             pluginRepository.warmUp()
         }
 
-        // 初始化 WorkManager 并注入自定义 WorkerFactory
-        WorkManager.initialize(
-            this,
-            WorkConfiguration.Builder()
-                .setWorkerFactory(downloadWorkerFactory)
-                .build()
-        )
-
-        // 依赖 WorkManager，须在其初始化之后
-        widgetAvailabilityController.start()
-
         // 零跑车机方向盘：仅零跑车机或车机模式开启时注册动态广播；蓝牙自动恢复接收器同源启停
         val mediaClaim = LeapmotorMediaClaim(this, localPlayerManager, settingsPreferences)
         mediaClaim.start()
@@ -227,6 +216,15 @@ class MelodiaApplication : Application() {
         // DLNA 投放提示收集独立于局域网联动，保留原有产品行为
         CoroutineScope(Dispatchers.IO).launch {
             dlnaCastManager.messages.collect(ToastManager::showToast)
+        }
+        // 3.5.33 改动 6：局域网联动远端接管播放期间是后台进度轮询的远端消费者，
+        // 接管/交还时登记/注销，保证后台歌词与远端显示不冻结
+        appScope.launch {
+            remoteCoordinator.activeTarget.collect { target ->
+                localPlayerManager.notifyRemoteProgressConsumer(
+                    target is com.lin0721.linmusic.core.lanlink.PlaybackTarget.Remote
+                )
+            }
         }
         // 局域网联动默认关闭：只有用户开启后才启动客户端、Wi-Fi 监听、遥控/路由协调器与音量监听，
         // 关闭时彻底停止运行时任务与系统路由提供者组件，避免默认状态下常驻回调与协程
