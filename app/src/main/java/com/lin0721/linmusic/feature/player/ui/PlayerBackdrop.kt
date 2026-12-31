@@ -79,9 +79,11 @@ private const val NOISE_SEED = 20261005
 // 不逐帧重算；粒度 2px（2–4px 区间），单像素 alpha 0..10（上限 10/255 ≈ 3.9%、均匀分布
 // 均值 ≈ 2%，即 2–4% 强度区间）。Immersive 光斑层与本文件外部的流光层共用同一张噪点图。
 // ---------------------------------------------------------------------------
+// 3.5.36：2px 粒度 + alpha≤10（均值约 2%）在车上会被直接看成颗粒。收到 1px 粒度、
+// alpha≤4（均值约 0.8%），只够打散台阶、看不出噪点本身。
 private const val DITHER_TILE_PX = 128
-private const val DITHER_GRAIN_PX = 2
-private const val DITHER_MAX_ALPHA = 10
+private const val DITHER_GRAIN_PX = 1
+private const val DITHER_MAX_ALPHA = 4
 private const val DITHER_SEED = 20261231
 
 // 纯函数：生成噪点像素（白噪 alpha，颜色恒白），便于单测断言强度/粒度/确定性

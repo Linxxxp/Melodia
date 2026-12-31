@@ -765,8 +765,8 @@ internal fun beginNextFlowCrossfade(
 // ---------------------------------------------------------------------------
 
 // 色相呼吸量化步长：底图/薄层 1°、光斑位图 2°（缓慢漂移的色相量化误差不可分辨）
-internal const val FLOW_HUE_QUANTUM_DEG = 1f
-internal const val FLOW_SPOT_HUE_QUANTUM_DEG = 2f
+internal const val FLOW_HUE_QUANTUM_DEG = 0.5f
+internal const val FLOW_SPOT_HUE_QUANTUM_DEG = 0.5f
 
 // 纯函数：把缓慢漂移的色相角吸附到固定网格，缓存键因此离散化
 internal fun quantizeHueShift(deg: Float, stepDeg: Float): Float =
@@ -851,10 +851,7 @@ internal fun flowLayerColorModel(
     return FlowLayerColorModel(baseStops, sheenStops, spotCores, spotMids)
 }
 
-// 光斑位图边长（渐变半径 = 边长一半）；位图与屏幕分辨率无关，绘制期缩放
-private const val FLOW_SPOT_BITMAP_PX = 256
-
-// 每套调色板色一个渲染器：颜色模型/原生渐变/光斑位图按量化 key 缓存，几何绘制期处理，
+// 每套调色板色一个渲染器：颜色模型/原生渐变/光斑渐变按量化 key 缓存，几何绘制期处理，
 // 66ms tick 常态零分配。纯缓存部分（modelFor）可在 JVM 单测中直接断言。
 internal class FlowLayerRenderer(private val colors: List<Color>) {
 
@@ -864,13 +861,7 @@ internal class FlowLayerRenderer(private val colors: List<Color>) {
     }
     // 颜色模型 → 原生绘制件（底图 + 薄层共用一个 Paint，绘制期切换 shader/alpha）
     private val paintCache = HashMap<FlowLayerColorModel, FlowLayerPaints>(8)
-    // (spotIndex, spotHueQ) → 预渲染位图，LRU 上限 24
-    private val spotBitmapCache = object : LinkedHashMap<Long, ImageBitmap>(24, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ImageBitmap>): Boolean = size > 24
-    }
     private val matrix = android.graphics.Matrix()
-    private val rect = android.graphics.RectF()
-    private val spotPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 
     // 每个颜色模型一份原生绘制件；底图/薄层渐变按 overscan 尺寸懒建，尺寸变化才重建
     private class FlowLayerPaints(val model: FlowLayerColorModel) {
@@ -906,38 +897,33 @@ internal class FlowLayerRenderer(private val colors: List<Color>) {
         }
     }
 
-    private fun spotBitmapFor(index: Int, spot: FlowSpotFrame, model: FlowLayerColorModel): ImageBitmap {
-        val hueQ = quantizeHueShift(spot.hueShiftDeg, FLOW_SPOT_HUE_QUANTUM_DEG)
-        val key = ((index.toLong() and 0x3L) shl 58) or ((hueQ.roundToInt() + 512).coerceIn(0, 1023)).toLong()
-        return spotBitmapCache.getOrPut(key) {
-            renderSpotBitmap(
-                core = model.spotCores[index],
-                mid = model.spotMids[index],
-                coreStop = spot.coreStop,
-                baseAlpha = spot.alpha
-            )
-        }
+    // 3.5.36：光斑改回全分辨率径向渐变。3.5.35 的 256px 预渲染位图被放大到全屏直径时，
+    // 8-bit 渐变台阶会跟着放大成可见波纹；配合 2° 色相量化，暗部就是一圈圈色环。
+    // 现在按「精确颜色」缓存 Paint（RadialGradient 单位圆 + 绘制期本地矩阵定位），
+    // 逐帧零位图、零放大，量化步长收到 0.5°。
+    private val spotPaintCache = object : LinkedHashMap<Long, android.graphics.Paint>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, android.graphics.Paint>): Boolean = size > 32
     }
+    private val spotMatrix = android.graphics.Matrix()
+    private val spotTransparentArgb = Color.Transparent.toArgb()
 
-    // 一次性预渲染光斑渐变（core@baseAlpha → coreStop@baseAlpha*0.64 → 边缘透明），
-    // 与旧 Brush.radialGradient(0f to core…, coreStop to mid…, 1f to transparent) 的停靠点一致
-    private fun renderSpotBitmap(core: Color, mid: Color, coreStop: Float, baseAlpha: Float): ImageBitmap {
-        val size = FLOW_SPOT_BITMAP_PX
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        paint.shader = android.graphics.RadialGradient(
-            size / 2f, size / 2f, size / 2f,
-            intArrayOf(
-                core.copy(alpha = baseAlpha).toArgb(),
-                mid.copy(alpha = baseAlpha * 0.64f).toArgb(),
-                Color.Transparent.toArgb()
-            ),
-            floatArrayOf(0f, coreStop, 1f),
-            android.graphics.Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
-        return bitmap.asImageBitmap()
+    private fun spotPaintFor(core: Color, mid: Color, coreStop: Float, baseAlpha: Float): android.graphics.Paint {
+        val coreArgb = core.copy(alpha = baseAlpha).toArgb()
+        val midArgb = mid.copy(alpha = baseAlpha * 0.64f).toArgb()
+        val stopQ = (coreStop * 1000f).roundToInt().coerceIn(0, 1000)
+        // 键：两个 argb 各 32bit + coreStop 量化后混入低位，避免逐帧字符串/装箱
+        val key = (coreArgb.toLong() shl 32) or (midArgb.toLong() and 0xFFFFFFFFL) xor
+            (stopQ.toLong() * 0x9E3779B97F4A7C15uL.toLong())
+        return spotPaintCache.getOrPut(key) {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.RadialGradient(
+                    0f, 0f, 1f,
+                    intArrayOf(coreArgb, midArgb, spotTransparentArgb),
+                    floatArrayOf(0f, coreStop, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+        }
     }
 
     fun drawLayer(
@@ -1000,14 +986,21 @@ internal class FlowLayerRenderer(private val colors: List<Color>) {
         )
         scope.drawIntoCanvas { canvas ->
             val nativeCanvas = canvas.nativeCanvas
-            // 三枚光斑：位图已预渲染，逐帧只做平移/缩放/透明度（圆界与旧 drawCircle 一致）
+            // 三枚光斑：全分辨率径向渐变，绘制期只设本地矩阵与透明度（圆界与旧 drawCircle 一致）
             for (index in 0..2) {
                 val spot = buffer.spots[index]
                 val placement = spot.placement(canvasWidth, canvasHeight, longEdge, layerAlpha)
-                val bitmap = spotBitmapFor(index, spot, model)
-                spotPaint.alpha = (placement.alpha * 255f).roundToInt().coerceIn(0, 255)
-                rect.set(placement.left, placement.top, placement.left + placement.diameter, placement.top + placement.diameter)
-                nativeCanvas.drawBitmap(bitmap.asAndroidBitmap(), null, rect, spotPaint)
+                val radius = placement.diameter / 2f
+                if (radius <= 0.5f) continue
+                val centerX = placement.left + radius
+                val centerY = placement.top + radius
+                val paint = spotPaintFor(model.spotCores[index], model.spotMids[index], spot.coreStop, spot.alpha)
+                spotMatrix.reset()
+                spotMatrix.postScale(radius, radius)
+                spotMatrix.postTranslate(centerX, centerY)
+                paint.shader?.setLocalMatrix(spotMatrix)
+                paint.alpha = (placement.alpha * 255f).roundToInt().coerceIn(0, 255)
+                nativeCanvas.drawCircle(centerX, centerY, radius, paint)
             }
         }
     }
