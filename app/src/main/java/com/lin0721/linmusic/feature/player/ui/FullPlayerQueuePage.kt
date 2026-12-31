@@ -1435,7 +1435,9 @@ internal fun FullPlayerQueuePage(
                                                 ) {
                                                     this@drawWithContent.drawContent()
                                                     drawRect(
-                                                        brush = coverFlowReflectionBrush(metrics.gradientStrength),
+                                                        brush = CoverFlowReflectionFade,
+                                                        // 3.5.31：强度经 alpha 传入，绘制期零 Brush 分配
+                                                        alpha = metrics.gradientStrength.coerceIn(0f, 1f),
                                                         blendMode = BlendMode.DstIn
                                                     )
                                                 }

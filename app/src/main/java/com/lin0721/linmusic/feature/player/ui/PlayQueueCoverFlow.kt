@@ -248,8 +248,10 @@ private val QueueReplaceSpreadEasing = CubicBezierEasing(0.45f, 0.05f, 0.25f, 1f
 internal val CoverFlowCorner = 14.dp
 // 卡片圆角形状复用同一实例：跨半格/按下等父级重组时不为每张卡重复创建
 private val CoverFlowCardShape = RoundedCornerShape(CoverFlowCorner)
-// 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块
-private val CoverFlowReflectionFade = coverFlowReflectionBrush(1f)
+// 倒影淡出用的透明蒙版：顶部只留约三成可见，很快淡到几乎看不见，避免出现实心镜像块。
+// 3.5.31 起单例共享：过渡强度改经 drawRect 的 alpha 传入（DstIn 合成下源 alpha × 绘制 alpha
+// 与把强度烘焙进各 stop 完全等效），绘制期不再每次 new Brush + 4 个 stop
+internal val CoverFlowReflectionFade = coverFlowReflectionBrush(1f)
 
 // 过渡期倒影的三项指标（透明度 / 高度 / 渐变强度）由同一个进度连续插值，
 // 进入时从 0 淡入到满尺寸，退出时反向；共享封面与唱片架中心卡共用同一组终点参数。
