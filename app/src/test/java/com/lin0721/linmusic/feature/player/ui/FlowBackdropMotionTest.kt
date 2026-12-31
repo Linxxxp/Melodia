@@ -395,43 +395,4 @@ class FlowBackdropMotionTest {
             assertTrue(kotlin.math.abs(frame.baseOffsetX) <= FlowBackdropMotion.BASE_AMPLITUDE_X + 1e-6f)
         }
     }
-
-    // 3.5.35 D：绘制路径改走可复用帧缓冲（fillFrameBuffer 原地写参），帧参数必须与
-    // frame() 逐位一致——66ms tick 零分配的同时观感不变
-    @Test
-    fun `reusable frame buffer matches frame exactly`() {
-        val buffer = FlowFrameBuffer()
-        val crossfades = listOf(1f, 0.35f, 0f)
-        var phase = 0L
-        repeat(120) {
-            for (crossfade in crossfades) {
-                buffer.reset()
-                FlowBackdropMotion.fillFrameBuffer(phase, crossfade, buffer)
-                val frame = FlowBackdropMotion.frame(phase, crossfade)
-                assertEquals(frame.baseOffsetX, buffer.baseOffsetX)
-                assertEquals(frame.baseOffsetY, buffer.baseOffsetY)
-                assertEquals(frame.crossfade, buffer.crossfade)
-                assertEquals(frame.baseWarmShiftDeg, buffer.baseWarmShiftDeg)
-                assertEquals(frame.baseCoolShiftDeg, buffer.baseCoolShiftDeg)
-                assertEquals(frame.sheenHueShiftDeg, buffer.sheenHueShiftDeg)
-                assertEquals(frame.sheenAlpha, buffer.sheenAlpha)
-                assertEquals(3, buffer.spots.size)
-                for (index in 0..2) {
-                    assertEquals(frame.spots[index], buffer.spots[index])
-                }
-            }
-            phase += FlowBackdropMotion.TICK_MS
-        }
-    }
-
-    // 3.5.35 D：缓冲复用同一组 Spot 实例（原地写参，不逐 tick 新建 Frame + 3 Spot + List）
-    @Test
-    fun `frame buffer reuses the same spot instances across ticks`() {
-        val buffer = FlowFrameBuffer()
-        val identityBefore = buffer.spots.map { System.identityHashCode(it) }
-        repeat(50) {
-            FlowBackdropMotion.fillFrameBuffer(it * FlowBackdropMotion.TICK_MS, 1f, buffer)
-        }
-        assertEquals(identityBefore, buffer.spots.map { System.identityHashCode(it) })
-    }
 }

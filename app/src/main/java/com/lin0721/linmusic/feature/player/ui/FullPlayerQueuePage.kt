@@ -536,7 +536,8 @@ internal fun FullPlayerQueuePage(
     // 与过渡冻结共用一条通道，只在 15fps 相位循环里读取，不挂组合期观察
     var shelfBackdropHold by remember { mutableStateOf(false) }
     val queueBackdropPhaseHold: () -> Boolean = {
-        playerBackdropTransitionFrozen(queueBackdropDockT()) || shelfBackdropHold
+        // 3.5.37：去掉拖动/惯性期的相位定格，触摸时流光照常走（恢复成之前的手感）
+        playerBackdropTransitionFrozen(queueBackdropDockT())
     }
 
     if (pageRendered) {
