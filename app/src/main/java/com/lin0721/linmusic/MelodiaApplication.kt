@@ -2,13 +2,13 @@ package com.lin0721.linmusic
 
 import android.app.Activity
 import android.app.Application
-import android.app.ActivityLifecycleCallbacks
+import android.app.Application.ActivityLifecycleCallbacks
 import android.app.NotificationManager
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Choreographer
+import android.view.Choreographer
 import android.service.quicksettings.TileService
 import androidx.glance.appwidget.updateAll
 import androidx.work.Configuration as WorkConfiguration
@@ -251,7 +251,7 @@ class MelodiaApplication : Application() {
         // 接管/交还时登记/注销，保证后台歌词与远端显示不冻结
         appScope.launch {
             remoteCoordinator.activeTarget.collect { target ->
-                localPlayerManager.notifyRemoteProgressConsumer(
+                localPlayerManager.value.notifyRemoteProgressConsumer(
                     target is com.lin0721.linmusic.core.lanlink.PlaybackTarget.Remote
                 )
             }

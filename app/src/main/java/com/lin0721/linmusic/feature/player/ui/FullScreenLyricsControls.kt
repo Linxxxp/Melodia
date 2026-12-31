@@ -777,6 +777,9 @@ fun FullScreenControls(
 
         // 2. 进度条
         var trackWidthPx by remember { mutableFloatStateOf(0f) }
+        // 绘制期不能读 @Composable 颜色，先在组合期取好
+        val progressTrackColor = MelodiaColors.Overlay.copy(alpha = 0.2f)
+        val progressFillColor = MelodiaColors.TextPrimary
 
         Box(
             modifier = Modifier
@@ -822,7 +825,7 @@ fun FullScreenControls(
                     val radius = CornerRadius(corner)
                     // 背景底轨
                     drawRoundRect(
-                        color = MelodiaColors.Overlay.copy(alpha = 0.2f),
+                        color = progressTrackColor,
                         topLeft = Offset(0f, trackTop),
                         size = Size(size.width, trackHeight),
                         cornerRadius = radius
@@ -830,7 +833,7 @@ fun FullScreenControls(
                     // 播放高亮条
                     if (p > 0f) {
                         drawRoundRect(
-                            color = MelodiaColors.TextPrimary,
+                            color = progressFillColor,
                             topLeft = Offset(0f, trackTop),
                             size = Size(size.width * p, trackHeight),
                             cornerRadius = radius
@@ -842,13 +845,13 @@ fun FullScreenControls(
                     val thumbOffsetPx = (p * size.width - thumbPx / 2f)
                         .coerceIn(0f, (size.width - thumbPx).coerceAtLeast(0f))
                     drawCircle(
-                        color = MelodiaColors.TextPrimary,
+                        color = progressFillColor,
                         radius = thumbPx / 2f,
                         center = Offset(thumbOffsetPx + thumbPx / 2f, size.height / 2f)
                     )
                 },
             contentAlignment = Alignment.CenterStart
-        )
+        ) { }
 
         // 3. 当前播放时间与总时长（两端完全对齐进度条轨道与工具栏两端）
         Row(

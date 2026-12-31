@@ -104,6 +104,12 @@ fun ProgressSection(
             if (commit) currentOnSeek((seekPosition * duration).toLong())
         }
 
+        // 绘制期不能读 @Composable 颜色与 progressScaled（CompositionLocal），先在组合期取好
+        val trackColor = MelodiaColors.SurfaceLight
+        val progressColor = MelodiaColors.TextPrimary
+        val trackHeightDp = progressScaled(4.dp)
+        val trackCornerDp = progressScaled(2.dp)
+
         // 自定义全宽进度条（两端 0 缩进，精准对齐外边缘与时间）
         Box(
             modifier = Modifier
@@ -142,13 +148,13 @@ fun ProgressSection(
                 // progressState 只在此读取，进度更新仅触发重绘不触发重组
                 .drawBehind {
                     val p = progressState.value
-                    val trackHeight = progressScaled(4.dp).toPx()
-                    val corner = progressScaled(2.dp).toPx()
+                    val trackHeight = trackHeightDp.toPx()
+                    val corner = trackCornerDp.toPx()
                     val trackTop = (size.height - trackHeight) / 2f
                     val radius = CornerRadius(corner)
                     // 背景轨道（满宽 4dp）
                     drawRoundRect(
-                        color = MelodiaColors.SurfaceLight,
+                        color = trackColor,
                         topLeft = Offset(0f, trackTop),
                         size = Size(size.width, trackHeight),
                         cornerRadius = radius
@@ -156,7 +162,7 @@ fun ProgressSection(
                     // 已播放进度轨道（满宽比例）
                     if (p > 0f) {
                         drawRoundRect(
-                            color = MelodiaColors.TextPrimary,
+                            color = progressColor,
                             topLeft = Offset(0f, trackTop),
                             size = Size(size.width * p.coerceIn(0f, 1f), trackHeight),
                             cornerRadius = radius
@@ -168,25 +174,25 @@ fun ProgressSection(
                         val dotOffsetPx = (chorusFraction * size.width - dotPx / 2f)
                             .coerceIn(0f, (size.width - dotPx).coerceAtLeast(0f))
                         drawCircle(
-                            color = MelodiaColors.TextPrimary,
+                            color = progressColor,
                             radius = dotPx / 2f,
                             center = Offset(dotOffsetPx + dotPx / 2f, size.height / 2f)
                         )
                     }
                     // 滑块圆点（居中跟随当前进度）
                     if (size.width > 0f) {
-                        val thumbPx = thumbSize.value.toPx()
+                        val thumbPx = thumbSize.toPx()
                         val thumbOffsetPx = (p * size.width - thumbPx / 2f)
                             .coerceIn(0f, (size.width - thumbPx).coerceAtLeast(0f))
                         drawCircle(
-                            color = MelodiaColors.TextPrimary,
+                            color = progressColor,
                             radius = thumbPx / 2f,
                             center = Offset(thumbOffsetPx + thumbPx / 2f, size.height / 2f)
                         )
                     }
                 },
             contentAlignment = Alignment.CenterStart
-        )
+        ) { }
 
         if (showTime) {
             Row(
