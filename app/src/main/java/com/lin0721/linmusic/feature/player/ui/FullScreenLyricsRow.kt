@@ -24,9 +24,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
+import android.util.SparseArray
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -176,6 +179,11 @@ fun FullScreenLyricsRow(
         label = "fs_lyric_blur_$index"
     )
     val blurDensity = LocalDensity.current.density
+    // 3.5.33 改动 5：BlurEffect 按 0.5dp 档记忆化（参照 CoverBlurBackdrop 3.5.31 六项之 3 同型修复）。
+    // 原实现在 graphicsLayer 块内逐帧 new BlurEffect——行 scale/alpha/blur 动画期间每帧每行分配一个
+    // RenderEffect（inactiveBlur 开启时最多 7 行 × 60fps）；改为按档位缓存复用实例，
+    // 动画帧只查缓存不分配。半径量化到 0.5dp 档，非当前行模糊观感不可分辨
+    val blurEffectCache = remember { SparseArray<RenderEffect>() }
 
     val widthFraction = if (effectiveAlignment == "center") 0.9f else 0.85f
     val paddingStart = when (effectiveAlignment) {
@@ -203,10 +211,23 @@ fun FullScreenLyricsRow(
                     scaleY = animatedScale
                     alpha = animatedAlpha
                     transformOrigin = targetTransformOrigin
-                    val blurPx = animatedBlurDp * blurDensity
-                    renderEffect = if (blurPx > 0.5f && blurSupported) BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+                    // 3.5.33 改动 5：模糊半径量化到 0.5dp 档并按档记忆化 BlurEffect 实例
+                    val quantizedDp = (animatedBlurDp / 0.5f).roundToInt() * 0.5f
+                    val blurPx = quantizedDp * blurDensity
+                    val blurEffect = if (blurPx > 0.5f && blurSupported) {
+                        val key = (quantizedDp * 2f).roundToInt()
+                        var cached = blurEffectCache.get(key)
+                        if (cached == null) {
+                            cached = BlurEffect(blurPx, blurPx, TileMode.Decal)
+                            blurEffectCache.put(key, cached)
+                        }
+                        cached
+                    } else {
+                        null
+                    }
+                    renderEffect = blurEffect
                     // 非当前行各子项纵向堆叠不重叠，直接调制画笔透明度避免触发 saveLayer
-                    compositingStrategy = if (!isCurrent && animatedAlpha < 0.999f && renderEffect == null) {
+                    compositingStrategy = if (!isCurrent && animatedAlpha < 0.999f && blurEffect == null) {
                         CompositingStrategy.ModulateAlpha
                     } else {
                         CompositingStrategy.Auto
