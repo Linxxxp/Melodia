@@ -1,10 +1,14 @@
 package com.lin0721.linmusic
 
+import android.app.Activity
 import android.app.Application
+import android.app.ActivityLifecycleCallbacks
 import android.app.NotificationManager
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.res.Configuration
+import android.os.Bundle
+import android.os.Choreographer
 import android.service.quicksettings.TileService
 import androidx.glance.appwidget.updateAll
 import androidx.work.Configuration as WorkConfiguration
@@ -73,6 +77,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toOkioPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -182,6 +187,31 @@ class MelodiaApplication : Application() {
         val pluginRepository: PluginRepository by inject()
         CoroutineScope(Dispatchers.IO).launch {
             pluginRepository.warmUp()
+        }
+
+        // 3.5.33 改动 7：WorkManager 初始化与小组件可用性检查只有下载/小组件依赖、无首帧依赖，
+        // 推迟到首个 Activity 首帧之后在主线程执行，冷启动关键路径不再承担这两项
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                if (deferredBootstrapDone) return
+                // 首帧渲染完成后执行：等一帧 vsync 回调，再 post 到主线程队列尾，确保在首帧之后
+                val decorView = activity.window?.decorView ?: return
+                Choreographer.getInstance().postFrameCallback {
+                    decorView.post { runDeferredBootstrap() }
+                }
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+        // 兜底：不经 Activity 归宿的进程（如服务自启）也要保证 WorkManager 被初始化
+        appScope.launch {
+            delay(5000)
+            withContext(Dispatchers.Main.immediate) { runDeferredBootstrap() }
         }
 
         // 零跑车机方向盘：仅零跑车机或车机模式开启时注册动态广播；蓝牙自动恢复接收器同源启停
@@ -336,6 +366,24 @@ class MelodiaApplication : Application() {
             runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
             runCatching { lxPluginEngine.trimIdleSandboxes() }
         }
+    }
+
+    // 3.5.33 改动 7：首帧后执行的一次性引导（幂等）
+    @Volatile
+    private var deferredBootstrapDone = false
+
+    private fun runDeferredBootstrap() {
+        if (deferredBootstrapDone) return
+        deferredBootstrapDone = true
+        // 初始化 WorkManager 并注入自定义 WorkerFactory
+        WorkManager.initialize(
+            this,
+            WorkConfiguration.Builder()
+                .setWorkerFactory(downloadWorkerFactory)
+                .build()
+        )
+        // 依赖 WorkManager，须在其初始化之后
+        widgetAvailabilityController.start()
     }
 
     private companion object {
