@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -315,10 +316,10 @@ internal data class FlowBackdropFrame(
 )
 
 internal object FlowBackdropMotion {
-    // 3.5.39：整层已统一加轻模糊，10fps 的相位推进在模糊下看不出逐帧，开销比 15fps 再省三分之一
-    const val TICK_MS = 100L
+    // 3.5.40：回 15fps——10fps 在低频位移下会看出「一格格跳」，比多出来的这点开销更伤观感
+    const val TICK_MS = 66L
     // 单帧步进上限：进程被挂起/回到前台时不会一下子跳过一大段相位
-    const val MAX_STEP_MS = 200L
+    const val MAX_STEP_MS = 150L
     // 切歌封面主色交叉淡入时长
     const val CROSSFADE_MS = 900L
 
@@ -327,8 +328,8 @@ internal object FlowBackdropMotion {
     private const val BASE_PERIOD_Y_MS = 9_400L
     private const val LIGHT_PERIOD_X_MS = 10_800L
     private const val LIGHT_PERIOD_Y_MS = 9_700L
-    private const val LIGHT2_PERIOD_X_MS = 12_200L
-    private const val LIGHT2_PERIOD_Y_MS = 10_400L
+    private const val LIGHT2_PERIOD_X_MS = 16_800L
+    private const val LIGHT2_PERIOD_Y_MS = 8_200L
     private const val LIGHT3_PERIOD_X_MS = 13_600L
     private const val LIGHT3_PERIOD_Y_MS = 11_800L
     // 色相漂移周期更慢，避免颜色快速变化造成视觉噪点
@@ -381,12 +382,12 @@ internal object FlowBackdropMotion {
                     hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
                 ),
-                // 次色亮斑：反向错相、半径略小，使用调色板中与主色差异明显的第二色
+                // 次色亮斑：竖向为主、周期与主斑明显拉开，避免和主斑走成两条几乎重合的横线
                 FlowSpotFrame(
-                    centerX = 0.5f - 0.40f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
-                    centerY = 0.58f - 0.28f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
+                    centerX = 0.48f + 0.20f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
+                    centerY = 0.48f + 0.40f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
                     radiusFraction = 0.33f,
-                    alpha = 0.30f,
+                    alpha = 0.32f,
                     colorSlot = 1,
                     hueShiftDeg = hueDrift2,
                     coreStop = 0.42f
@@ -417,6 +418,8 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
 // 3.5.38：流光层轻模糊半径（px）。只够抹平暗部色阶环，不足以让画面糊掉
+// 3.5.40：流光层绘制分辨率系数（0.5 = 半分辨率，绘制完放大回满屏）
+private const val FLOW_LAYER_DOWNSCALE = 0.5f
 private const val FLOW_LAYER_BLUR_PX = 10f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
@@ -559,11 +562,18 @@ fun FlowCoverBackdrop(
     Box(modifier) {
         Canvas(
             Modifier
-                .matchParentSize()
-                // 3.5.38：流光层本身不带模糊，暗部大面积渐变在 8-bit 下会出同心色阶环（观感即「波纹」）。
-                // 轻模糊把台阶抹开；半径小、频率低（66ms tick），8295 上每帧一次 GPU 模糊可接受。
+                // 3.5.40：半分辨率绘制再放大回满屏。渐变/光斑全是低频内容，放大看不出损失，
+                // 像素填充降到 1/4，模糊半径按 1/2 换算保持屏幕上的视觉强度不变。
+                .fillMaxSize(FLOW_LAYER_DOWNSCALE)
                 .graphicsLayer {
-                    renderEffect = BlurEffect(FLOW_LAYER_BLUR_PX, FLOW_LAYER_BLUR_PX, TileMode.Clamp)
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = 1f / FLOW_LAYER_DOWNSCALE
+                    scaleY = 1f / FLOW_LAYER_DOWNSCALE
+                    renderEffect = BlurEffect(
+                        FLOW_LAYER_BLUR_PX * FLOW_LAYER_DOWNSCALE,
+                        FLOW_LAYER_BLUR_PX * FLOW_LAYER_DOWNSCALE,
+                        TileMode.Clamp
+                    )
                 }
         ) {
             val widthPx = size.width.roundToInt().coerceAtLeast(1)
