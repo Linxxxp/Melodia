@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -363,39 +364,64 @@ internal object FlowBackdropMotion {
         return (elapsed.toFloat() / CROSSFADE_MS.toFloat()).coerceIn(0f, 1f)
     }
 
+    // 3.5.51：平滑值噪声（hash + smoothstep 插值），无固定周期，光斑路径因此不会绕回原路
+    private fun hash01(index: Int, seed: Int): Float {
+        var h = index * 374761393 + seed * 668265263
+        h = (h xor (h shr 13)) * 1274126177
+        return ((h xor (h shr 16)) and 0x7FFFFFFF) / 2147483647f
+    }
+
+    internal fun noiseBipolar(phaseMs: Long, periodMs: Long, seed: Int): Float {
+        val x = phaseMs.toFloat() / periodMs.toFloat()
+        val i = kotlin.math.floor(x).toInt()
+        val f = x - i
+        val s = f * f * (3f - 2f * f)
+        val a = hash01(i, seed)
+        val b = hash01(i + 1, seed)
+        val coarse = (a + (b - a) * s) * 2f - 1f
+        val p2 = (periodMs * 0.37f).toLong().coerceAtLeast(600L)
+        val x2 = phaseMs.toFloat() / p2.toFloat()
+        val i2 = kotlin.math.floor(x2).toInt()
+        val f2 = x2 - i2
+        val s2 = f2 * f2 * (3f - 2f * f2)
+        val c = hash01(i2, seed + 97)
+        val d = hash01(i2 + 1, seed + 97)
+        val fine = (c + (d - c) * s2) * 2f - 1f
+        return (coarse * 0.76f + fine * 0.24f).coerceIn(-1f, 1f)
+    }
+
     fun frame(phaseMs: Long, crossfade: Float): FlowBackdropFrame {
         val progress = crossfade.coerceIn(0f, 1f)
         val hueDrift = 12f * sineWave(phaseMs, HUE_PERIOD_MS)
         val hueDrift2 = 10f * sineWave(phaseMs + 2_900L, HUE_SECONDARY_PERIOD_MS)
         return FlowBackdropFrame(
-            baseOffsetX = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS),
-            baseOffsetY = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS),
+            baseOffsetX = BASE_AMPLITUDE_X * noiseBipolar(phaseMs, 17_000L, 11),
+            baseOffsetY = BASE_AMPLITUDE_Y * noiseBipolar(phaseMs, 23_000L, 21),
             spots = listOf(
-                // 主色亮斑：从左上游走到右下，色相小幅暖向呼吸
+                // 3.5.51：三枚光斑的位置/半径都改由互不相关的平滑值噪声驱动，
+                // 没有固定周期，路径不会绕回原路；半径叠一条慢噪声做呼吸。
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.42f * sineWave(phaseMs + 3_300L, LIGHT_PERIOD_X_MS),
-                    centerY = 0.42f + 0.30f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS),
-                    radiusFraction = 0.40f,
+                    centerX = 0.5f + 0.42f * noiseBipolar(phaseMs, 19_000L, 31),
+                    centerY = 0.5f + 0.36f * noiseBipolar(phaseMs, 23_000L, 33),
+                    radiusFraction = 0.40f + 0.10f * noiseBipolar(phaseMs, 29_000L, 35),
                     alpha = 0.34f,
                     colorSlot = 0,
                     hueShiftDeg = 12f + hueDrift,
                     coreStop = 0.46f
                 ),
-                // 次色亮斑：反向错相、半径略小，使用调色板中与主色差异明显的第二色
                 FlowSpotFrame(
-                    centerX = 0.5f - 0.40f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
-                    centerY = 0.58f - 0.28f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
-                    radiusFraction = 0.33f,
+                    centerX = 0.5f + 0.40f * noiseBipolar(phaseMs, 21_000L, 41),
+                    centerY = 0.5f + 0.34f * noiseBipolar(phaseMs, 27_000L, 43),
+                    radiusFraction = 0.33f + 0.09f * noiseBipolar(phaseMs, 31_000L, 45),
                     alpha = 0.30f,
                     colorSlot = 1,
                     hueShiftDeg = hueDrift2,
                     coreStop = 0.42f
                 ),
-                // 互补 / 第三色亮斑：更慢的独立周期穿过画面中部，形成第三层可辨认的色彩流动
                 FlowSpotFrame(
-                    centerX = 0.46f + 0.34f * sineWave(phaseMs + 5_900L, LIGHT3_PERIOD_X_MS),
-                    centerY = 0.54f - 0.32f * sineWave(phaseMs + 1_700L, LIGHT3_PERIOD_Y_MS),
-                    radiusFraction = 0.25f,
+                    centerX = 0.5f + 0.36f * noiseBipolar(phaseMs, 25_000L, 51),
+                    centerY = 0.5f + 0.32f * noiseBipolar(phaseMs, 33_000L, 53),
+                    radiusFraction = 0.25f + 0.08f * noiseBipolar(phaseMs, 37_000L, 55),
                     alpha = 0.26f,
                     colorSlot = 2,
                     hueShiftDeg = -hueDrift2 * 0.8f + 6f,
@@ -426,6 +452,8 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
 
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
+// 3.5.51：流光层绘制分辨率系数（0.52 = 略小于半分辨率，绘制完按 1/0.52 放大覆盖 104% 屏面）
+private const val FLOW_LAYER_DOWNSCALE = 0.52f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
 
 // 暂停时动态背景平滑压暗：独立暗度系数 0→0.35，约 500ms 缓动，不改图层/色板，与切歌 alpha 过渡互不干扰
@@ -565,7 +593,17 @@ fun FlowCoverBackdrop(
     }
 
     Box(modifier) {
-        Canvas(Modifier.matchParentSize()) {
+        Canvas(
+            Modifier
+                // 3.5.51：半分辨率绘制再放大回满屏。流光全是低频渐变，放大看不出损失，
+                // 这层每帧的像素填充降到 1/4；覆盖 104% 是为了避开奇数像素在底边留下的暗缝。
+                .fillMaxSize(FLOW_LAYER_DOWNSCALE)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = 1f / FLOW_LAYER_DOWNSCALE
+                    scaleY = 1f / FLOW_LAYER_DOWNSCALE
+                }
+        ) {
             val widthPx = size.width.roundToInt().coerceAtLeast(1)
             val heightPx = size.height.roundToInt().coerceAtLeast(1)
             val crossfade = when {
