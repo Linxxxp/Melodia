@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -99,6 +100,13 @@ private const val MAX_DRIFT_ROTATION = 0.07f
 
 private class CoverFrame(val image: ImageBitmap)
 
+// 3.5.31 六项之 2：模糊层半分辨率渲染。模糊位图先按 1/2 解码（480→240 档），RenderEffect 模糊
+// 在半尺寸图层上以减半半径执行，再由外层 graphicsLayer 放大回屏：局部半径 r/2 × 层放大 2 =
+// 屏幕模糊半径 r，视觉半径与 3.5.30 完全一致；GPU 模糊像素量（填充+带宽）降为 1/4，
+// 半分辨率纹理上传带宽同步降为 1/4。观感代价：模糊底图的源细节减少（240px 源 vs 480px），
+// 被大半径模糊后不可分辨，静止态/过渡态均无可见差异。
+private const val BLUR_DOWNSCALE = 2
+
 // 原生模糊封面背景：封面铺满放大，可选漂移，切歌时新旧封面交叉淡入淡出
 @Composable
 fun CoverBlurBackdrop(
@@ -109,8 +117,14 @@ fun CoverBlurBackdrop(
 ) {
     val context = LocalContext.current
     val motion = LocalUiMotion.current
-    val canonical = remember(coverUrl) { coverUrlForSize(coverUrl, BACKDROP_DECODE_EDGE) }
     val softBlur = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && style.blur > 0f
+    val density = LocalDensity.current.density
+    val blurPx = style.blur * density
+    // 3.5.31 六项之 2+3：启用 RenderEffect 模糊时走半分辨率链路；位图请求档位、模糊半径
+    // 都在下面的 remember/LaunchedEffect key 中随该值变化
+    val blurActive = !softBlur && blurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val decodeEdge = if (blurActive) BACKDROP_DECODE_EDGE / BLUR_DOWNSCALE else BACKDROP_DECODE_EDGE
+    val canonical = remember(coverUrl, decodeEdge) { coverUrlForSize(coverUrl, decodeEdge) }
     var shown by remember { mutableStateOf<CoverFrame?>(null) }
     var outgoing by remember { mutableStateOf<CoverFrame?>(null) }
     val progress = remember { Animatable(1f) }
@@ -118,7 +132,7 @@ fun CoverBlurBackdrop(
     LaunchedEffect(canonical, softBlur) {
         val next = withContext(Dispatchers.Default) {
             if (canonical.isBlank()) return@withContext null
-            loadCoverBitmap(context, canonical, BACKDROP_DECODE_EDGE)?.let { bitmap ->
+            loadCoverBitmap(context, canonical, decodeEdge)?.let { bitmap ->
                 if (softBlur) scaledToEdge(bitmap, SOFT_BLUR_EDGE) else bitmap
             }?.asImageBitmap()
         }
@@ -135,8 +149,21 @@ fun CoverBlurBackdrop(
     val drift = style.drift && playing && motion.enabled
     val phaseMs = rememberMeshPhaseMs(drift)
     val dim = if (MelodiaColors.IsDark) style.dimDark else style.dimLight
-    val density = LocalDensity.current.density
-    val blurPx = style.blur * density
+    // 3.5.31 六项之 3：BlurEffect 实例记忆化。旧实现每次 graphicsLayer 块执行都 new 一个
+    // BlurEffect（播放中漂移时逐帧分配 + 逐帧属性失效）；同一模糊半径复用同一实例后，
+    // 漂移期间的层属性更新不再伴随 RenderEffect 对象分配
+    val blurEffect = remember(blurPx, blurActive) {
+        if (blurActive) {
+            // 半分辨率图层上执行模糊：半径等比减半，外层放大回屏后视觉半径不变（六项之 2）
+            val halfRadius = blurPx / BLUR_DOWNSCALE
+            BlurEffect(halfRadius, halfRadius, TileMode.Clamp)
+        } else {
+            null
+        }
+    }
+    // 外层放大倍数：半分辨率链路把半尺寸图层放大 2 倍再叠 style.scale 越界余量；
+    // 非模糊链路与 3.5.30 完全一致（仅 style.scale）
+    val layerScale = if (blurActive) style.scale * BLUR_DOWNSCALE else style.scale
     val saturationFilter = remember(style.saturation) {
         if (style.saturation == 1f) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(style.saturation) })
     }
@@ -144,13 +171,56 @@ fun CoverBlurBackdrop(
     val previous = outgoing
 
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        previous?.let { frame ->
-            CoverLayer(frame, style, blurPx, softBlur, saturationFilter, { phaseMs.longValue }) {
-                if (current == null) 1f - progress.value else 1f
+        // 3.5.31 六项之 4：单一模糊容器。旧结构是「旧封面层 + 新封面层各自带 RenderEffect
+        // 各自模糊再按 alpha 叠加」，切歌 800ms 淡化期间每帧执行 2 次全屏模糊；新结构把新旧
+        // 封面放进同一图层内先按 alpha 合成、再整体模糊一次——模糊是线性滤波，
+        // blur(αa+(1−α)b) ≡ α·blur(a)+(1−α)·blur(b)，交叉淡化视觉等效，全屏模糊带宽 2×→1×；
+        // 漂移旋转/平移的逐帧层属性更新也从两份合并为一份
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = layerScale
+                    scaleY = layerScale
+                    // 放大倍数留出的余量一半给旋转、一半给平移，保证漂移时边缘不露底
+                    val margin = (style.scale - 1f).coerceAtLeast(0f)
+                    val translationFraction = margin / 4f
+                    if (drift && margin > 0f) {
+                        val phase = phaseMs.longValue
+                        val longEdge = maxOf(size.width, size.height)
+                        val shortEdge = minOf(size.width, size.height).coerceAtLeast(1f)
+                        val maxRotation = (margin / 2f / (longEdge / shortEdge)).coerceAtMost(MAX_DRIFT_ROTATION)
+                        rotationZ = Math.toDegrees(meshPingPong(phase, 24000L, -maxRotation, maxRotation).toDouble()).toFloat()
+                        translationX = meshPingPong(phase, 31000L, -translationFraction, translationFraction) * size.width
+                        translationY = meshPingPong(phase, 27000L, -translationFraction, translationFraction) * size.height
+                    }
+                    renderEffect = blurEffect
+                }
+        ) {
+            // 半分辨率链路：内容 Box 只占容器一半（居中），模糊在该半尺寸图层上执行后由外层放大；
+            // 非模糊链路占满（与 3.5.30 同构）
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxSize(if (blurActive) 1f / BLUR_DOWNSCALE else 1f)
+            ) {
+                previous?.let { frame ->
+                    BackdropCoverImage(
+                        frame = frame,
+                        saturationFilter = saturationFilter,
+                        filterQuality = if (softBlur) FilterQuality.Low else FilterQuality.Medium,
+                        alpha = if (current == null) 1f else 1f - progress.value
+                    )
+                }
+                current?.let { frame ->
+                    BackdropCoverImage(
+                        frame = frame,
+                        saturationFilter = saturationFilter,
+                        filterQuality = if (softBlur) FilterQuality.Low else FilterQuality.Medium,
+                        alpha = progress.value
+                    )
+                }
             }
-        }
-        current?.let { frame ->
-            CoverLayer(frame, style, blurPx, softBlur, saturationFilter, { phaseMs.longValue }) { progress.value }
         }
         if (dim > 0f) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = dim)))
@@ -158,44 +228,24 @@ fun CoverBlurBackdrop(
     }
 }
 
+// 单张封面图：alpha 经 graphicsLayer 在绘制期更新（交叉淡化逐帧变化不触发重组），
+// 饱和度滤镜沿用 3.5.30 的 Image colorFilter 口径；放大/漂移/模糊已上提到共享容器层
 @Composable
-private fun CoverLayer(
+private fun BackdropCoverImage(
     frame: CoverFrame,
-    style: LayoutBackdrop,
-    blurPx: Float,
-    softBlur: Boolean,
     saturationFilter: ColorFilter?,
-    phaseMs: () -> Long,
-    alphaProvider: () -> Float
+    filterQuality: FilterQuality,
+    alpha: Float
 ) {
-    // 放大倍数留出的余量一半给旋转、一半给平移，保证漂移时边缘不露底
-    val margin = (style.scale - 1f).coerceAtLeast(0f)
-    val translationFraction = margin / 4f
     Image(
         bitmap = frame.image,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        filterQuality = if (softBlur) FilterQuality.Low else FilterQuality.Medium,
+        filterQuality = filterQuality,
         colorFilter = saturationFilter,
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                alpha = alphaProvider().coerceIn(0f, 1f)
-                scaleX = style.scale
-                scaleY = style.scale
-                if (style.drift && margin > 0f) {
-                    val phase = phaseMs()
-                    val longEdge = maxOf(size.width, size.height)
-                    val shortEdge = minOf(size.width, size.height).coerceAtLeast(1f)
-                    val maxRotation = (margin / 2f / (longEdge / shortEdge)).coerceAtMost(MAX_DRIFT_ROTATION)
-                    rotationZ = Math.toDegrees(meshPingPong(phase, 24000L, -maxRotation, maxRotation).toDouble()).toFloat()
-                    translationX = meshPingPong(phase, 31000L, -translationFraction, translationFraction) * size.width
-                    translationY = meshPingPong(phase, 27000L, -translationFraction, translationFraction) * size.height
-                }
-                if (!softBlur && blurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
-                }
-            }
+            .graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
     )
 }
 
@@ -368,6 +418,12 @@ internal object FlowBackdropMotion {
     }
 }
 
+// 3.5.31 车机滑动优化（纯函数，便于单测）：光斑相位单步推进。
+// hold = true（唱片架拖动/惯性滑行、dockT 展开/收起过渡）期间相位定格但本地时钟照常推进，
+// 恢复后从定格相位零跳变续跑；hold = false 与原 nextPhase 逐位一致（静止/播放态不变）。
+internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long =
+    if (hold) phaseMs else FlowBackdropMotion.nextPhase(phaseMs, deltaMs)
+
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
 private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
 private const val FLOW_BACKDROP_OVERSCAN = 1.36f
@@ -387,7 +443,13 @@ fun FlowCoverBackdrop(
     content: @Composable BoxScope.() -> Unit = {},
     // 切歌 key 与「当前 baseColor/paletteColors 所属曲目」key：异步取色未就绪时冻结可见层
     trackKey: Any? = null,
-    paletteTrackKey: Any? = null
+    paletteTrackKey: Any? = null,
+    // 3.5.31 车机滑动优化：相位定格门。返回 true 时光斑相位不推进（本地时钟照常走，
+    // 松开/过渡结束后从定格相位零跳变续跑）；null = 恒不定格（与 3.5.30 行为一致）。
+    // 使用方：dockT 展开/收起过渡（配合背景 GraphicsLayer 快照）+ 唱片架拖动/惯性滑行
+    // （六项之 5：拖动期间暂停光斑推进，松手落位后恢复）。门只在 15fps 相位循环里读取，
+    // 不挂组合期观察，切换不新增任何重组
+    advanceGate: (() -> Boolean)? = null
 ) {
     val motion = LocalUiMotion.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -485,7 +547,13 @@ fun FlowCoverBackdrop(
             val now = SystemClock.elapsedRealtime()
             val delta = now - last
             last = now
-            phaseMs.longValue = FlowBackdropMotion.nextPhase(phaseMs.longValue, delta)
+            // 3.5.31：定格门生效期间只推进本地时钟（last 已更新）、不推进相位，
+            // 恢复后从定格相位零跳变续跑，不出现「过渡/拖动期间累积 delta 一次性跳走」
+            phaseMs.longValue = flowPhaseAdvance(
+                hold = advanceGate?.invoke() == true,
+                phaseMs = phaseMs.longValue,
+                deltaMs = delta
+            )
             // 过渡完成后把已完全不透明的新层落成底层，交换帧绘制结果与完成前完全一致
             if (fromColors != toColors &&
                 FlowBackdropMotion.crossfadeProgress(crossfadeStart, phaseMs.longValue) >= 1f

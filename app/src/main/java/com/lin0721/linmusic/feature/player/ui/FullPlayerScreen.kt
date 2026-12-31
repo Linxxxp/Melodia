@@ -1303,12 +1303,18 @@ private fun FullPlayerScreenContent(
     ) {
         val canvasScript = pluginFullLayout?.canvasScript
         val coverBackdrop = pluginFullLayout?.frame?.backdrop
+        // 3.5.31 车机滑动优化：停靠面板 dockT 展开/收起过渡期，整棵子树逐帧重排重绘，
+        // 背景层（封面模糊/插件画布/渐变底+噪声）随之逐帧完整重算。三个背景分支各自挂
+        // GraphicsLayer 快照冻结：过渡首帧录一次，整段过渡只做单纹理合成，结束恢复实时。
+        // 进度只在绘制期读取（fullscreenProgress → panelFullscreen.value），过渡全程零新增重组；
+        // 手机全屏播放器（sidebarFullscreenProgress == null）恒走原路径
         if (coverBackdrop != null) {
             CoverBlurBackdrop(
                 coverUrl = coverUrl,
                 style = coverBackdrop,
                 playing = visualPlaying && !isLyricsFullScreen,
                 modifier = Modifier.matchParentSize()
+                    .playerBackdropTransitionFreeze(fullscreenProgress)
             )
         }
         if (canvasScript != null) {
@@ -1325,7 +1331,8 @@ private fun FullPlayerScreenContent(
                     script = canvasScript,
                     base = if (pluginFullLayout.frame.canvasColors.isEmpty()) colors.base else colorPalette.base,
                     playing = visualPlaying && !isLyricsFullScreen,
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize()
+                        .playerBackdropTransitionFreeze(fullscreenProgress),
                     colors = pluginFullLayout.frame.canvasColors,
                     extended = pluginFullLayout.extendedApi,
                     wantsCover = pluginFullLayout.frame.canvasCover,
@@ -1336,7 +1343,8 @@ private fun FullPlayerScreenContent(
             base = colors.base,
             mode = BackdropMode.Collapsed,
             translationYProvider = { if (showColumnLayout) scrollMetrics.backgroundTranslationY else 0f },
-            lightToDarkFractionProvider = if (outerIsDark || isCoverBackdrop(CoverGroup.PLAYER)) null else ({ dynamicCoverProgress.value })
+            lightToDarkFractionProvider = if (outerIsDark || isCoverBackdrop(CoverGroup.PLAYER)) null else ({ dynamicCoverProgress.value }),
+            modifier = Modifier.playerBackdropTransitionFreeze(fullscreenProgress)
         )
 
         if (allowMvBackground && (mvBackgroundEnabled || keepMvBackground)) {

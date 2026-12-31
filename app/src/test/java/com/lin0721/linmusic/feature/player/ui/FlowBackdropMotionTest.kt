@@ -34,6 +34,42 @@ class FlowBackdropMotionTest {
         assertEquals(1_000L, FlowBackdropMotion.nextPhase(1_000L, -50L))
     }
 
+    // 3.5.31 车机滑动优化（六项之 5 + 过渡冻结）：定格门生效期间相位保持不变，
+    // 解除后与原 nextPhase 逐位一致——拖动/惯性/展开收起过渡期间背景定格，
+    // 恢复后从定格相位零跳变续跑，静止/播放态推进行为与 3.5.30 完全一致
+    @Test
+    fun `phase hold keeps phase and resumes exactly like legacy path`() {
+        // hold 期间无论 delta 多大，相位都定格
+        assertEquals(4_200L, flowPhaseAdvance(hold = true, phaseMs = 4_200L, deltaMs = 66L))
+        assertEquals(4_200L, flowPhaseAdvance(hold = true, phaseMs = 4_200L, deltaMs = 30_000L))
+        assertEquals(4_200L, flowPhaseAdvance(hold = true, phaseMs = 4_200L, deltaMs = 0L))
+        // 解除后与原路径逐位一致（含步进上限与倒退保护）
+        assertEquals(FlowBackdropMotion.nextPhase(4_200L, 66L), flowPhaseAdvance(false, 4_200L, 66L))
+        assertEquals(
+            FlowBackdropMotion.nextPhase(0L, 30_000L),
+            flowPhaseAdvance(hold = false, phaseMs = 0L, deltaMs = 30_000L)
+        )
+        assertEquals(1_000L, flowPhaseAdvance(hold = false, phaseMs = 1_000L, deltaMs = -50L))
+        // 连续场景：定格若干个 tick 后恢复推进，相位恰好等于定格值 + 恢复后的步进
+        var phase = 10_000L
+        repeat(5) { phase = flowPhaseAdvance(hold = true, phaseMs = phase, deltaMs = 66L) }
+        assertEquals(10_000L, phase)
+        phase = flowPhaseAdvance(hold = false, phaseMs = phase, deltaMs = 66L)
+        assertEquals(10_066L, phase)
+    }
+
+    // 3.5.31 过渡期背景冻结：dockT 稳定端（侧边 0 / 全屏 1）不冻结，过渡区间内冻结
+    @Test
+    fun `backdrop transition freeze only inside dock transition band`() {
+        assertFalse(playerBackdropTransitionFrozen(0f))
+        assertFalse(playerBackdropTransitionFrozen(0.001f))
+        assertTrue(playerBackdropTransitionFrozen(0.0011f))
+        assertTrue(playerBackdropTransitionFrozen(0.5f))
+        assertTrue(playerBackdropTransitionFrozen(0.9989f))
+        assertFalse(playerBackdropTransitionFrozen(0.999f))
+        assertFalse(playerBackdropTransitionFrozen(1f))
+    }
+
     @Test
     fun `draw parameters stay bounded over a full period`() {
         var phase = 0L

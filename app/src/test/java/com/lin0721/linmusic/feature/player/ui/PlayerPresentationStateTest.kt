@@ -258,13 +258,10 @@ class PlayerPresentationStateTest {
         // 侧边停靠层直接居中
         assertEquals(60.dp, floatingControlBarCenteredOffset(maxOffset = 120.dp))
         assertEquals(0.dp, floatingControlBarCenteredOffset(maxOffset = (-8).dp))
-        // 左、右、底边距同一来源：宽屏 68dp / 窄屏 52dp
-        assertEquals(68.dp, queueControlBarMargin(wide = true))
-        assertEquals(52.dp, queueControlBarMargin(wide = false))
-        // 宽度过渡时连续插值，不瞬间跳 16dp
-        assertEquals(52.dp, queueControlBarMargin(wideProgress = 0f))
-        assertEquals(60.dp, queueControlBarMargin(wideProgress = 0.5f))
-        assertEquals(68.dp, queueControlBarMargin(wideProgress = 1f))
+        // 3.5.31：底边距统一为全屏口径常量 68dp——侧边（停靠面板宽 < 560dp，旧 wideProgress=0
+        // 时为 52dp）不再单独算，普通/唱片架/沉浸三形态的侧边与全屏、竖屏横屏共用同一来源
+        assertEquals(68.dp, queueControlBarMargin())
+        assertEquals(68f, QueueControlBarBottomMarginDp)
     }
 
     @Test

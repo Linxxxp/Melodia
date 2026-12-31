@@ -394,23 +394,35 @@ class MelodiaPlaybackService : MediaSessionService() {
             // 车机熄屏/长时间后台时保持 CPU 唤醒，避免网络缓冲被系统冻结导致断流
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
-        val secondaryPlayer = ExoPlayer.Builder(this, MelodiaRenderersFactory(this, usbAudio, secondaryGainState))
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(buildMelodiaLoadControl())
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
         val audioManager = getSystemService(AudioManager::class.java)
         val sessionId = audioManager?.generateAudioSessionId() ?: AudioManager.ERROR
         sharedAudioSessionId = sessionId
         SystemAudioEffectHelper.currentAudioSessionId = sessionId
         if (sessionId != AudioManager.ERROR) {
             primaryPlayer.audioSessionId = sessionId
-            secondaryPlayer.audioSessionId = sessionId
+        }
+        // 3.5.31 六项之 6：第二台 ExoPlayer 懒创建/空闲释放。交叉淡化首次请求时才构建，
+        // 10 分钟无交叉淡化活动后释放（CrossfadePlayer 内部调度）；交叉淡化关闭的会话
+        // （车机默认路径）不再常驻第二台播放器的渲染器工厂、音频汇与加载线程。
+        // 重建发生在缓冲期（旧歌持续出声、新歌音量从 0 起），切换无爆音无卡顿；
+        // 重建实例补齐共享音频会话 ID 与最新音频 offload 开关，系统音效链路与常驻实例一致
+        var latestAudioOffloadEnabled = false
+        fun buildSecondaryPlayer(): ExoPlayer {
+            val secondaryPlayer = ExoPlayer.Builder(this, MelodiaRenderersFactory(this, usbAudio, secondaryGainState))
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(buildMelodiaLoadControl())
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_LOCAL)
+                .build()
+            if (sessionId != AudioManager.ERROR) {
+                secondaryPlayer.audioSessionId = sessionId
+            }
+            secondaryPlayer.setAudioOffloadEnabled(latestAudioOffloadEnabled)
+            return secondaryPlayer
         }
         val sessionPlayer = CrossfadePlayer(
             primary = primaryPlayer,
-            secondary = secondaryPlayer,
+            secondaryFactory = { buildSecondaryPlayer() },
             audioAttributes = audioAttributes,
             primaryGainState = primaryGainState,
             secondaryGainState = secondaryGainState,
@@ -474,7 +486,9 @@ class MelodiaPlaybackService : MediaSessionService() {
                 baseAllowed && !podcastSpeedActive
             }.distinctUntilChanged().collect { enabled ->
                 primaryPlayer.setAudioOffloadEnabled(enabled)
-                secondaryPlayer.setAudioOffloadEnabled(enabled)
+                // 第二台懒创建：已存在则同步最新开关，重建实例在 buildSecondaryPlayer 里补齐
+                latestAudioOffloadEnabled = enabled
+                crossfadePlayer?.withSecondary { it.setAudioOffloadEnabled(enabled) }
             }
         }
         val refreshActiveDevice = {

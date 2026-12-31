@@ -520,14 +520,36 @@ internal fun FullPlayerQueuePage(
         }
     }
 
+    // 3.5.31 车机滑动优化：背景层过渡冻结与拖动定格的统一通道。
+    // dockT 口径与下方 BoxWithConstraints 内的 dockT 推导同源同值（layerFullscreenProgress →
+    // 停靠侧 → 全屏），但只在绘制期与相位循环里调用，不在组合期读取 panelFullscreen——
+    // dockT 展开/收起过渡全程不新增任何重组
+    val queueBackdropDockT: () -> Float = {
+        val progress = layerFullscreenProgress?.invoke()
+        when {
+            progress != null -> progress.coerceIn(0f, 1f)
+            panelSideDocked -> 0f
+            else -> 1f
+        }
+    }
+    // 唱片架拖动/惯性滑行期间光斑相位定格（六项之 5：拖动降背景刷新，松手落位后自动恢复）；
+    // 与过渡冻结共用一条通道，只在 15fps 相位循环里读取，不挂组合期观察
+    var shelfBackdropHold by remember { mutableStateOf(false) }
+    val queueBackdropPhaseHold: () -> Boolean = {
+        playerBackdropTransitionFrozen(queueBackdropDockT()) || shelfBackdropHold
+    }
+
     if (pageRendered) {
         ImmersiveTheme(base = colors.base) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // 背景：渐变底 + 两枚径向光斑，随 presence 交叉淡入/淡出；只在播放且可见时推进
+                // 背景：渐变底 + 两枚径向光斑，随 presence 交叉淡入/淡出；只在播放且可见时推进。
+                // 3.5.31：dockT 过渡期整层绘制冻结为 GraphicsLayer 快照（playerBackdropTransitionFreeze），
+                // 拖动/惯性/过渡期光斑相位定格（queueBackdropPhaseHold），静止/播放态与 3.5.30 逐相位一致
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = presence.value.coerceIn(0f, 1f) }
+                        .playerBackdropTransitionFreeze(queueBackdropDockT)
                 ) {
                     FlowCoverBackdrop(
                         baseColor = backdropBaseColor,
@@ -535,6 +557,7 @@ internal fun FullPlayerQueuePage(
                         playing = isPlaying && visible,
                         trackKey = trackKey,
                         paletteTrackKey = paletteTrackKey,
+                        advanceGate = queueBackdropPhaseHold,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1245,6 +1268,9 @@ internal fun FullPlayerQueuePage(
                                     centerReflectionVisible = centerReflectionVisible,
                                     // 仅唱片架可见时启用队列整体替换动效，沉浸/退场保持即时刷新
                                     animateQueueReplace = visible && !lyricsMode,
+                                    // 3.5.31 六项之 5：拖动/落位动画期间光斑相位定格（背景刷新让位给翻页），
+                                    // 松手落位结束自动恢复；离开组合时复位，避免定格通道卡死
+                                    onBackdropHoldChange = { shelfBackdropHold = it },
                                     // 布局几何仍按布局列宽（layoutW）计算，手势层随列铺满面板宽（maxW）：
                                     // 侧边/横屏两者相等行为不变，竖屏全屏 62% 列的左右两缘由此归入唱片架手势层
                                     geometryWidth = layoutW,
@@ -1436,7 +1462,9 @@ internal fun FullPlayerQueuePage(
                         // 唱片架与沉浸共用同一套水平规则：跟随触摸左右，左侧基准边距 L 由封面中心推导：
                         // L = 封面中心到面板侧边距离 - 控制栏宽度/2；靠左时左边距 = L（中心对齐封面中心），
                         // 靠右时右边距 = 同一 L，左右数值一致对称。侧边停靠封面居中，等价于居中（仍走 centered 分支）。
-                        val barMargin = queueControlBarMargin(wideProgress)
+                        // 3.5.31：底边距统一为全屏口径常量 68dp（侧边不再按 wideProgress 单独取 52dp），
+                        // 普通/唱片架/沉浸三形态的侧边与全屏、竖屏横屏共用同一来源
+                        val barMargin = queueControlBarMargin()
                         val barFullTargetOnRight = controlsOnRight
                         val controlBarWidth = floatingControlBarWidth(layoutW)
                         val coverCenterRel = coverTargetLeft - layoutLeft + coverSize / 2

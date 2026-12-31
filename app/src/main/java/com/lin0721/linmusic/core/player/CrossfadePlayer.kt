@@ -24,14 +24,23 @@ import com.lin0721.linmusic.core.player.usb.ExclusiveVolumeControl
 private const val TAG = "CrossfadePlayer"
 private const val FADE_STEP_MS = 16L
 
+// 3.5.31 六项之 6：第二台播放器空闲释放窗口。交叉淡化收尾后计时，窗口内没有任何交叉淡化
+// 活动（包括交叉淡化关闭、长时间暂停/停止）即释放第二台；下次 startCrossfade 前由
+// ensureSecondary 重建（重建发生在缓冲期，旧歌持续出声、新歌音量从 0 起，无爆音无卡顿）
+private const val SECONDARY_IDLE_RELEASE_MS = 10 * 60_000L
+
 // 会话播放器：内部两台 ExoPlayer 轮换，对外始终是同一个 Player。
 // 带 crossfadeMs 的切歌先在空闲播放器里静音缓冲，就绪后才接管并等功率交叉淡化；
 // 缓冲期间 setMediaItems 的 future 保持未完成，SimpleBasePlayer 用占位状态对外只报一次切歌。
-// 曲目增益由输出层 TrackGainState 施加，player.volume 只管淡化包络
+// 曲目增益由输出层 TrackGainState 施加，player.volume 只管淡化包络。
+// 3.5.31 起第二台播放器懒创建（secondaryFactory）：首次交叉淡化请求才构建，
+// 空闲超时自动释放——不做交叉淡化的会话（车机默认路径）不再常驻第二台 ExoPlayer
+// （渲染器工厂、音频汇、加载线程全部不建），交叉淡化请求到来时工厂重建并补齐
+// 音频属性/偏好输出设备/监听器，恢复路径与常驻实例完全一致
 @OptIn(UnstableApi::class)
 class CrossfadePlayer(
     private val primary: ExoPlayer,
-    private val secondary: ExoPlayer,
+    private val secondaryFactory: (() -> ExoPlayer)?,
     private val audioAttributes: AudioAttributes,
     private val primaryGainState: TrackGainState? = null,
     private val secondaryGainState: TrackGainState? = null,
@@ -42,6 +51,13 @@ class CrossfadePlayer(
     private val handler = Handler(primary.applicationLooper)
 
     private var handleAudioFocus = true
+
+    private val internalListener = InternalListener()
+
+    // 懒创建的第二台播放器；与全部 Player API 一样只能在 applicationLooper 上访问
+    private var secondary: ExoPlayer? = null
+    // 最近一次设置的偏好输出设备：第二台重建时补齐，避免重建后走默认输出
+    private var preferredAudioDevice: AudioDeviceInfo? = null
 
     // 静音前的独占音量，取消静音时恢复
     private var levelBeforeMute = 0
@@ -71,10 +87,40 @@ class CrossfadePlayer(
     private var trackGain = 1f
 
     private val active: ExoPlayer
-        get() = if (player === secondary) secondary else primary
+        get() = secondary?.takeIf { player === it } ?: primary
 
     private fun gainStateFor(exo: ExoPlayer): TrackGainState? =
         if (exo === secondary) secondaryGainState else primaryGainState
+
+    // 取第二台：不存在则经工厂重建（补齐音频属性/偏好设备/监听器），恢复路径与常驻实例一致
+    private fun ensureSecondary(): ExoPlayer {
+        secondary?.let { return it }
+        val created = requireNotNull(secondaryFactory) { "交叉淡化需要第二台播放器工厂" }()
+        created.setAudioAttributes(audioAttributes, false)
+        preferredAudioDevice?.let { created.setPreferredAudioDevice(it) }
+        created.addListener(internalListener)
+        secondary = created
+        return created
+    }
+
+    // 空闲释放：不在活跃/缓冲/淡出角色且未在播放时释放第二台；下次交叉淡化前由 ensureSecondary 重建
+    private fun releaseIdleSecondary() {
+        val idle = secondary ?: return
+        if (idle === active || idle === pendingIncoming || idle === outgoing || idle.isPlaying) return
+        AppLogger.d(TAG, "交叉淡化长时间无活动，空闲释放第二台播放器")
+        idle.stop()
+        idle.clearMediaItems()
+        idle.release()
+        secondary = null
+    }
+
+    private val secondaryIdleReleaseRunnable = Runnable { releaseIdleSecondary() }
+
+    private fun scheduleSecondaryIdleRelease() {
+        if (secondaryFactory == null || secondary == null) return
+        handler.removeCallbacks(secondaryIdleReleaseRunnable)
+        handler.postDelayed(secondaryIdleReleaseRunnable, SECONDARY_IDLE_RELEASE_MS)
+    }
 
     // 逐字歌词读取当前接管播放的 ExoPlayer，切换两台播放器时自动跟随。
     // 与其余 Player API 一样，只能从 applicationLooper 所在线程调用。
@@ -111,10 +157,7 @@ class CrossfadePlayer(
 
     init {
         primary.setAudioAttributes(audioAttributes, handleAudioFocus)
-        secondary.setAudioAttributes(audioAttributes, false)
-        val internalListener = InternalListener()
-        primary.addListener(internalListener)
-        secondary.addListener(internalListener)
+        // 第二台改为懒创建：首次交叉淡化请求时由 ensureSecondary 构建（六项之 6）
         exclusiveVolume?.addVolumeListener(exclusiveVolumeListener)
     }
 
@@ -124,8 +167,15 @@ class CrossfadePlayer(
     }
 
     fun setPreferredAudioDevice(device: AudioDeviceInfo?) {
+        preferredAudioDevice = device
         primary.setPreferredAudioDevice(device)
-        secondary.setPreferredAudioDevice(device)
+        secondary?.setPreferredAudioDevice(device)
+    }
+
+    // 3.5.31：对已存在的第二台执行同步操作（如音频 offload 开关跟随主播放器）；
+    // 不存在时无操作，懒创建实例的补齐由服务端工厂完成
+    fun withSecondary(block: (ExoPlayer) -> Unit) {
+        secondary?.let(block)
     }
 
     // Player.setVolume 不能超过 1，曲目增益单独下发
@@ -201,7 +251,8 @@ class CrossfadePlayer(
         pendingFuture = null
         val abandoned = pendingIncoming
         pendingIncoming = null
-        if (fadeMs <= 0L || !active.isPlaying) {
+        // 3.5.31：第二台工厂缺失时交叉淡化不可用，降级为直切（与 fadeMs<=0 同路径）
+        if (fadeMs <= 0L || !active.isPlaying || secondaryFactory == null) {
             abandoned?.run {
                 stop()
                 clearMediaItems()
@@ -210,6 +261,7 @@ class CrossfadePlayer(
             releaseOutgoing()
             applyGainImmediately(gain, initialVolume = if (startupFadeInMs > 0L) 0f else 1f)
             pendingFadeInMs = startupFadeInMs.coerceAtLeast(0L)
+            scheduleSecondaryIdleRelease()
             return super.handleSetMediaItems(mediaItems, startIndex, startPositionMs)
         }
         cancelStartupFadeIn(restoreVolume = false)
@@ -285,12 +337,13 @@ class CrossfadePlayer(
     }
 
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
-        other(active).repeatMode = repeatMode
+        // 只同步已存在的第二台；懒创建的实例在 startCrossfade 时从 active 补齐
+        secondary?.repeatMode = repeatMode
         return super.handleSetRepeatMode(repeatMode)
     }
 
     override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> {
-        other(active).playbackParameters = playbackParameters
+        secondary?.playbackParameters = playbackParameters
         return super.handleSetPlaybackParameters(playbackParameters)
     }
 
@@ -303,7 +356,8 @@ class CrossfadePlayer(
         pendingIncoming = null
         outgoing = null
         primary.release()
-        secondary.release()
+        secondary?.release()
+        secondary = null
         return Futures.immediateVoidFuture()
     }
 
@@ -316,6 +370,8 @@ class CrossfadePlayer(
     ): ListenableFuture<*> {
         // 上一轮淡出还没结束时先停掉它；正在淡入的当前播放器保持现有音量，成为新一轮的淡出方
         stopOutgoing()
+        // 交叉淡化启动：取消空闲释放计时（若第二台已被释放，这里同步重建）
+        handler.removeCallbacks(secondaryIdleReleaseRunnable)
         val incoming = other(active)
         incoming.stop()
         incoming.volume = 0f
@@ -375,12 +431,14 @@ class CrossfadePlayer(
         val future = pendingFuture
         pendingFuture = null
         future?.set(Unit)
+        scheduleSecondaryIdleRelease()
     }
 
     private fun releaseOutgoing() {
         val hadOutgoing = outgoing != null
         stopOutgoing()
         if (hadOutgoing) active.volume = 1f
+        scheduleSecondaryIdleRelease()
     }
 
     private fun applyGainImmediately(gain: Float, initialVolume: Float = 1f) {
@@ -436,7 +494,7 @@ class CrossfadePlayer(
         out.volume = 1f
     }
 
-    private fun other(player: ExoPlayer): ExoPlayer = if (player === primary) secondary else primary
+    private fun other(player: ExoPlayer): ExoPlayer = if (player === primary) ensureSecondary() else primary
 
     private inner class InternalListener : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {

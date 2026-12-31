@@ -90,13 +90,17 @@ internal fun queueControlBarSideMargin(
     return (coverCenterFromEdge - barWidth / 2).coerceIn(0.dp, maxMargin)
 }
 
-// 三种状态共用同一套底栏边距：左 = 右 = 底 = 封面外侧安全边距（宽屏 68dp / 窄屏 52dp）
-internal fun queueControlBarMargin(wide: Boolean): Dp =
-    queueControlBarMargin(if (wide) 1f else 0f)
+// 3.5.31：控制栏底边距统一为全屏口径常量 68dp。改动前底边距 = queueControlBarMargin(wideProgress)
+// = 52dp + 16dp × wideProgress，其中 wideProgress = ((layoutW − 560dp) / 80dp).coerceIn(0f, 1f)——
+// 侧边停靠时容器宽 = 停靠面板宽（< 560dp）→ wideProgress = 0 → 底边距 52dp，
+// 全屏（横屏容器宽 ≥ 640dp）→ wideProgress = 1 → 68dp，两侧来源不同值不同；
+// 竖屏全屏（宽 < 560dp）同为 52dp。用户要求侧边按全屏高度对齐：底边距改为同一来源
+// （全屏态取值 68dp）的常量表达式，普通/唱片架/沉浸三形态的侧边与全屏、竖屏横屏共用同一条；
+// 侧边↔全屏过渡中该值恒定，不随 wideProgress 插值（52→68dp 的过渡插值随本改动退役）。
+// 左右边距不受影响：仍由 queueControlBarSideMargin 按封面中心推导。
+internal const val QueueControlBarBottomMarginDp = 68f
 
-// 连续宽度进度版本：侧边↔全屏过渡经过宽度阈值时边距平滑插值，不瞬间跳 16dp
-internal fun queueControlBarMargin(wideProgress: Float): Dp =
-    (52f + 16f * wideProgress.coerceIn(0f, 1f)).dp
+internal fun queueControlBarMargin(): Dp = QueueControlBarBottomMarginDp.dp
 
 // 全屏两种形态（唱片架/沉浸）控制栏无操作静置 5 秒后自动隐藏
 internal const val QueueControlBarIdleHideMs = 5_000L

@@ -427,6 +427,9 @@ internal fun PlayQueueCoverFlow(
     // 布局几何列宽（封面尺寸/边缘淡出的计算基准）：手势层铺满容器宽后几何仍按布局列宽算，
     // 卡片尺寸与边缘淡出与 3.5.22 完全一致；不传（侧边/横屏布局列与容器等宽）时用容器约束宽
     geometryWidth: Dp? = null,
+    // 3.5.31 六项之 5：拖动或落位动画进行中（browsing=true）通知宿主把背景光斑相位定格，
+    // 让每帧 GPU 预算让位给翻页与惯性；落位结束自动恢复，离开组合时复位防止定格卡死
+    onBackdropHoldChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (queue.isEmpty()) return
@@ -453,16 +456,23 @@ internal fun PlayQueueCoverFlow(
     var replaceGeneration by remember { mutableIntStateOf(0) }
     val latestQueue by rememberUpdatedState(queue)
     val latestIndex by rememberUpdatedState(currentIndex)
-    DisposableEffect(Unit) {
-        onDispose {
-            replaceJob?.cancel()
-            preCollapseJob?.cancel()
-        }
-    }
 
     // 浏览中（拖动或落位动画未结束）：每张可见唱片下方显示自己的歌名/歌手；
     // 落位后整体淡出，只留居中项的信息。开关只在拖动开始/落位结束时各切一次，不逐帧改
     var browsing by remember { mutableStateOf(false) }
+    // 3.5.31 六项之 5：browsing 开关同步给宿主背景定格通道（只在开关翻转时各执行一次，
+    // 不逐帧回调）；离开组合时复位并收尾动画协程，防止拖动中途退出把定格通道留在 true
+    val latestOnBackdropHoldChange by rememberUpdatedState(onBackdropHoldChange)
+    LaunchedEffect(browsing) {
+        latestOnBackdropHoldChange(browsing)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            replaceJob?.cancel()
+            preCollapseJob?.cancel()
+            latestOnBackdropHoldChange(false)
+        }
+    }
     // 按下中的卡片槽位：整张唱片（含信息条）都在同一块命中区域里，按下时给对应卡片一点缩放反馈
     var pressedSlot by remember { mutableStateOf<Int?>(null) }
     val labelAlpha = remember { Animatable(0f) }
