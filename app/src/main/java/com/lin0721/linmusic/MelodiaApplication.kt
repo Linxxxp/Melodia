@@ -189,30 +189,16 @@ class MelodiaApplication : Application() {
             pluginRepository.warmUp()
         }
 
-        // 3.5.33 改动 7：WorkManager 初始化与小组件可用性检查只有下载/小组件依赖、无首帧依赖，
-        // 推迟到首个 Activity 首帧之后在主线程执行，冷启动关键路径不再承担这两项
-        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity: Activity) {
-                if (deferredBootstrapDone) return
-                // 首帧渲染完成后执行：等一帧 vsync 回调，再 post 到主线程队列尾，确保在首帧之后
-                val decorView = activity.window?.decorView ?: return
-                Choreographer.getInstance().postFrameCallback {
-                    decorView.post { runDeferredBootstrap() }
-                }
-            }
-
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
-        })
-        // 兜底：不经 Activity 归宿的进程（如服务自启）也要保证 WorkManager 被初始化
-        appScope.launch {
-            delay(5000)
-            withContext(Dispatchers.Main.immediate) { runDeferredBootstrap() }
-        }
+        // 3.5.34 验证：改动 7 的「延后初始化」疑似导致启动闪退，这里改回 onCreate 同步初始化，
+        // 其余六项优化保持不变，用于二分定位
+        WorkManager.initialize(
+            this,
+            WorkConfiguration.Builder()
+                .setWorkerFactory(downloadWorkerFactory)
+                .build()
+        )
+        // 依赖 WorkManager，须在其初始化之后
+        widgetAvailabilityController.start()
 
         // 零跑车机方向盘：仅零跑车机或车机模式开启时注册动态广播；蓝牙自动恢复接收器同源启停
         val mediaClaim = LeapmotorMediaClaim(this, localPlayerManager, settingsPreferences)
@@ -366,24 +352,6 @@ class MelodiaApplication : Application() {
             runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
             runCatching { lxPluginEngine.trimIdleSandboxes() }
         }
-    }
-
-    // 3.5.33 改动 7：首帧后执行的一次性引导（幂等）
-    @Volatile
-    private var deferredBootstrapDone = false
-
-    private fun runDeferredBootstrap() {
-        if (deferredBootstrapDone) return
-        deferredBootstrapDone = true
-        // 初始化 WorkManager 并注入自定义 WorkerFactory
-        WorkManager.initialize(
-            this,
-            WorkConfiguration.Builder()
-                .setWorkerFactory(downloadWorkerFactory)
-                .build()
-        )
-        // 依赖 WorkManager，须在其初始化之后
-        widgetAvailabilityController.start()
     }
 
     private companion object {
