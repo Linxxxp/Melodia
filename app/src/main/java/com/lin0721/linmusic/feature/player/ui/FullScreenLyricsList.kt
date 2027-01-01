@@ -716,6 +716,26 @@ private suspend fun LazyListState.springScrollToCentreClassic(
 // 默认歌词视口边缘羽化高度
 private val EdgeFadeHeight = 32.dp
 
+// 4.4.2：羽化蒙版 Brush 按（顶/底羽化比例）缓存。停靠点只随视口尺寸与羽化高度变化，
+// 滚动/逐帧重绘期间复用同一 Brush，尺寸变了才重建；缓存挂在文件级（UI 线程独占访问），
+// 组合重建不丢缓存。容量覆盖同屏几种典型视口高度绰绰有余
+internal const val EDGE_FADE_BRUSH_CACHE_ENTRIES = 16
+private val edgeFadeBrushCache = LruKeyedCache<Brush>(EDGE_FADE_BRUSH_CACHE_ENTRIES)
+
+// 4.4.2：羽化蒙版渐变停靠点（与 4.4.1 之前的行为逐条一致）。纯函数便于单测断言改前改后等价
+internal fun edgeFadeStops(topFraction: Float, bottomFraction: Float): Array<Pair<Float, Color>> {
+    val stops = buildList {
+        add(0f to if (topFraction > 0f) Color.Transparent else Color.Black)
+        if (topFraction > 0f) add(topFraction to Color.Black)
+        add(1f - bottomFraction to Color.Black)
+        add(1f to if (bottomFraction > 0f) Color.Transparent else Color.Black)
+    }
+    return stops.toTypedArray()
+}
+
+internal fun edgeFadeBrushCacheKey(topFraction: Float, bottomFraction: Float): String =
+    "$topFraction:$bottomFraction"
+
 // 视口上下边缘渐隐：用 DstIn 把内容按渐变蒙版擦淡
 internal fun Modifier.verticalEdgeFade(top: Dp = EdgeFadeHeight, bottom: Dp = EdgeFadeHeight): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
@@ -724,11 +744,9 @@ internal fun Modifier.verticalEdgeFade(top: Dp = EdgeFadeHeight, bottom: Dp = Ed
         if (height <= 0f) return@drawWithContent
         val topFraction = (top.toPx() / height).coerceIn(0f, 0.5f)
         val bottomFraction = (bottom.toPx() / height).coerceIn(0f, 0.5f)
-        val stops = buildList {
-            add(0f to if (topFraction > 0f) Color.Transparent else Color.Black)
-            if (topFraction > 0f) add(topFraction to Color.Black)
-            add(1f - bottomFraction to Color.Black)
-            add(1f to if (bottomFraction > 0f) Color.Transparent else Color.Black)
+        // 4.4.2：按尺寸缓存 Brush，尺寸/羽化高度不变时逐帧复用，不再每帧 buildList + toTypedArray
+        val brush = edgeFadeBrushCache.obtain(edgeFadeBrushCacheKey(topFraction, bottomFraction)) {
+            Brush.verticalGradient(colorStops = edgeFadeStops(topFraction, bottomFraction))
         }
-        drawRect(Brush.verticalGradient(colorStops = stops.toTypedArray()), blendMode = BlendMode.DstIn)
+        drawRect(brush, blendMode = BlendMode.DstIn)
     }

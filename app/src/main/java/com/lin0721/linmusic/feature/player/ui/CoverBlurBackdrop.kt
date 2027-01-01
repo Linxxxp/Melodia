@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -396,18 +397,39 @@ internal object FlowBackdropMotion {
         return (coarse * 0.76f + fine * 0.24f).coerceIn(-1f, 1f)
     }
 
+    // 3.5.53：两枚光斑的半径回到 2.9.0 口径，frame() 与门控标量共用同一常量
+    internal const val SPOT0_RADIUS_FRACTION = 0.64f
+    internal const val SPOT1_RADIUS_FRACTION = 0.50f
+
+    // 4.4.2：运动量标量采样。与 frame() 完全同一套正弦/常量（frame 内部也由本函数派生），
+    // out 长度必须为 FLOW_MOTION_SCALAR_COUNT，槽位顺序见该常量注释。
+    // 亚像素门控直接比较标量，不再每 tick 构造 Frame + List + 2×Spot
+    internal fun motionScalars(phaseMs: Long, out: FloatArray) {
+        out[0] = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS)
+        out[1] = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS)
+        out[2] = 0.5f + 0.42f * sineWave(phaseMs + 3_300L, LIGHT_PERIOD_X_MS)
+        out[3] = 0.42f + 0.28f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS)
+        out[4] = SPOT0_RADIUS_FRACTION
+        out[5] = 0.5f - 0.40f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS)
+        out[6] = 0.58f - 0.26f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS)
+        out[7] = SPOT1_RADIUS_FRACTION
+    }
+
     fun frame(phaseMs: Long, crossfade: Float): FlowBackdropFrame {
         val progress = crossfade.coerceIn(0f, 1f)
+        // 4.4.2：运动量统一由 motionScalars 派生，绘制帧与门控标量共享同一套数学
+        val s = FloatArray(FLOW_MOTION_SCALAR_COUNT)
+        motionScalars(phaseMs, s)
         // 3.5.53：流光观感回到 2.9.0——两枚光斑、正弦错相路径、同样的半径与透明度
         return FlowBackdropFrame(
-            baseOffsetX = BASE_AMPLITUDE_X * sineWave(phaseMs, BASE_PERIOD_X_MS),
-            baseOffsetY = BASE_AMPLITUDE_Y * sineWave(phaseMs + 2_100L, BASE_PERIOD_Y_MS),
+            baseOffsetX = s[0],
+            baseOffsetY = s[1],
             spots = listOf(
                 // 暖色亮斑：从左上游走到右下
                 FlowSpotFrame(
-                    centerX = 0.5f + 0.42f * sineWave(phaseMs + 3_300L, LIGHT_PERIOD_X_MS),
-                    centerY = 0.42f + 0.28f * sineWave(phaseMs, LIGHT_PERIOD_Y_MS),
-                    radiusFraction = 0.64f,
+                    centerX = s[2],
+                    centerY = s[3],
+                    radiusFraction = s[4],
                     alpha = 0.30f,
                     colorSlot = 0,
                     hueShiftDeg = 0f,
@@ -415,9 +437,9 @@ internal object FlowBackdropMotion {
                 ),
                 // 第二枚亮斑反向错相，颜色更亮一档，避免整屏只剩一种颜色
                 FlowSpotFrame(
-                    centerX = 0.5f - 0.40f * sineWave(phaseMs, LIGHT2_PERIOD_X_MS),
-                    centerY = 0.58f - 0.26f * sineWave(phaseMs + 4_700L, LIGHT2_PERIOD_Y_MS),
-                    radiusFraction = 0.50f,
+                    centerX = s[5],
+                    centerY = s[6],
+                    radiusFraction = s[7],
                     alpha = 0.24f,
                     colorSlot = 0,
                     hueShiftDeg = 0f,
@@ -496,6 +518,9 @@ fun FlowCoverBackdrop(
     )
     // 相位：低频循环里累加，只在绘制块读取（只触发重绘，不触发重组）
     val phaseMs = remember { mutableLongStateOf(0L) }
+    // 逻辑相位与显示相位分离：逻辑相位始终推进，只有画面元素移动 >= 0.6px 时才写显示相位触发重绘
+    // （声明提前到交叉淡化状态之前：4.4.2 起交叉淡化起点改按逻辑相位计）
+    val logicalPhase = remember { longArrayOf(0L) }
     // 暂停压暗是独立于相位推进的动画：暂停时相位停住，压暗仍完整跑到目标暗度；恢复播放反向淡回
     val pauseDim = remember { Animatable(if (playing) 0f else 1f) }
     LaunchedEffect(playing, motion.enabled) {
@@ -522,13 +547,17 @@ fun FlowCoverBackdrop(
     // 快速连切时先把当前可见合成色冻结为新的底层，再叠新层，避免任何一帧跳回旧色/直接插队新色。
     var fromColors by remember { mutableStateOf(targetColors) }
     var toColors by remember { mutableStateOf(targetColors) }
-    var crossfadeStart by remember { mutableLongStateOf(phaseMs.longValue) }
+    // 4.4.2：交叉淡化起点改按逻辑相位计。旧实现取 phaseMs.longValue（显示相位）——慢速流动时
+    // 亚像素门控会把显示相位冻结在落后逻辑相位 100–200ms 的位置，phaseMs 又在推进循环里按逻辑
+    // 相位累加，导致新层第一帧就带 (落后量/900ms) ≈ 10–20% 的不透明度；两边统一用逻辑相位后，
+    // 首帧进度回到 0，之后逐 tick 从 0 平滑起淡
+    var crossfadeStart by remember { mutableLongStateOf(logicalPhase[0]) }
     var handledTrackKey by remember { mutableStateOf(trackKey) }
     LaunchedEffect(trackKey, targetColors, paletteReady) {
         val currentProgress = if (!motion.enabled) {
             1f
         } else {
-            FlowBackdropMotion.crossfadeProgress(crossfadeStart, phaseMs.longValue)
+            FlowBackdropMotion.crossfadeProgress(crossfadeStart, logicalPhase[0])
         }
         val trackChanged = trackKey != handledTrackKey
         when {
@@ -537,7 +566,7 @@ fun FlowCoverBackdrop(
                 val snapshot = snapshotVisibleFlowColors(fromColors, toColors, currentProgress)
                 fromColors = snapshot
                 toColors = snapshot
-                crossfadeStart = phaseMs.longValue
+                crossfadeStart = logicalPhase[0]
             }
             paletteReady && (targetColors != toColors || trackChanged) -> {
                 // 新色板就绪：从当前可见合成色起步，只更新上层目标，alpha 从 0 开始淡入
@@ -555,7 +584,7 @@ fun FlowCoverBackdrop(
                     fromColors = snapshot
                     toColors = nextTarget
                 }
-                crossfadeStart = phaseMs.longValue
+                crossfadeStart = logicalPhase[0]
                 handledTrackKey = trackKey
             }
             paletteReady -> handledTrackKey = trackKey
@@ -564,13 +593,16 @@ fun FlowCoverBackdrop(
     // 暂停/不可见/取色等待就退出循环：相位原地冻结，恢复后从当前相位续跑
     // 4.4.1：绘制位图缓存与视口尺寸（视口只在 Canvas 尺寸回调里写，不参与组合）
     val baseCache = remember { FlowBaseBitmapCache() }
+    // 4.4.2：两枚光斑的径向渐变按（色调, 半径档）缓存，交叉淡化期不再每帧新建 4 个渐变
+    val spotBrushCache = remember { LruKeyedCache<Brush>(FLOW_SPOT_BRUSH_CACHE_ENTRIES) }
     val viewport = remember { IntArray(2) }
-    // 逻辑相位与显示相位分离：逻辑相位始终推进，只有画面元素移动 >= 0.6px 时才写显示相位触发重绘
-    val logicalPhase = remember { longArrayOf(0L) }
 
     LaunchedEffect(animate) {
         if (!animate) return@LaunchedEffect
         logicalPhase[0] = phaseMs.longValue
+        // 4.4.2：亚像素门控复用的标量缓冲（每 tick 只写不分配）
+        val motionBefore = FloatArray(FLOW_MOTION_SCALAR_COUNT)
+        val motionAfter = FloatArray(FLOW_MOTION_SCALAR_COUNT)
         var last = SystemClock.elapsedRealtime()
         while (true) {
             delay(FlowBackdropMotion.TICK_MS)
@@ -586,16 +618,22 @@ fun FlowCoverBackdrop(
             )
             logicalPhase[0] = next
             // 4.4.1：亚像素抑制——慢速流动时大量 tick 的位移不足半个像素，跳过重绘
+            // 4.4.2：门控改纯标量比较（与 frame() 同一套正弦，见 motionScalars），
+            // 不再每 tick 构造 2 组 Frame + List + 2×Spot
             val crossfadeNow = FlowBackdropMotion.crossfadeProgress(crossfadeStart, next)
             val crossfadeActive = fromColors != toColors && crossfadeNow < 1f
             if (crossfadeActive ||
-                flowFrameMovesAtLeast(
-                    before = FlowBackdropMotion.frame(phaseMs.longValue, crossfadeNow),
-                    after = FlowBackdropMotion.frame(next, crossfadeNow),
-                    widthPx = viewport[0],
-                    heightPx = viewport[1],
-                    minPx = 0.6f
-                )
+                run {
+                    FlowBackdropMotion.motionScalars(phaseMs.longValue, motionBefore)
+                    FlowBackdropMotion.motionScalars(next, motionAfter)
+                    flowMotionScalarsMoveAtLeast(
+                        before = motionBefore,
+                        after = motionAfter,
+                        widthPx = viewport[0],
+                        heightPx = viewport[1],
+                        minPx = 0.6f
+                    )
+                }
             ) {
                 phaseMs.longValue = next
             }
@@ -641,7 +679,8 @@ fun FlowCoverBackdrop(
                 toColors = toColors,
                 phaseMs = phaseMs.longValue,
                 crossfade = crossfade,
-                baseCache = baseCache
+                baseCache = baseCache,
+                spotBrushCache = spotBrushCache
             )
             val dimAlpha = flowPauseDimAlpha(pauseDim.value)
             if (dimAlpha > 0.001f) {
@@ -762,52 +801,104 @@ internal fun beginNextFlowCrossfade(
     return snapshot to nextTarget
 }
 
-// 渐变底 + 三枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大。
-// 交叉淡入采用「双图层 + alpha 叠加」：底层 fromColors 始终 alpha=1 不透明铺满，上层 toColors
-// 整层（底图 + 薄层 + 三枚光斑）按 crossfade 作为层 alpha 从 0 叠加到 1，不做单层颜色插值重绘。
-// 4.4.1：底色层（竖向渐变 + 斜向提亮薄层）只随尺寸与色值变化，按 key 烘成一张位图复用。
-// 每 tick 只做一次 1:1 贴图，省掉两次全屏渐变光栅化；色值/尺寸变了才重建一次。
-private class FlowBaseBitmapCache {
-    private var key: String? = null
-    private var bitmap: ImageBitmap? = null
+// 4.4.2：容量受限的按 key LRU 缓存（访问序淘汰，超出容量踢掉最久未访问项）。
+// 供流光底图位图 / 光斑渐变 / 浅色播放页渐变复用；只在 UI 线程（组合与绘制）访问，不做同步。
+internal class LruKeyedCache<V : Any>(private val maxEntries: Int) {
+    init {
+        require(maxEntries >= 1) { "maxEntries must be >= 1" }
+    }
 
-    fun obtain(color: Color, widthPx: Int, heightPx: Int, draw: DrawScope.() -> Unit): ImageBitmap {
-        val k = "${color.value}:$widthPx:$heightPx"
-        if (k == key) bitmap?.let { return it }
-        val w = widthPx.coerceAtLeast(1)
-        val h = heightPx.coerceAtLeast(1)
-        val image = ImageBitmap(w, h)
-        CanvasDrawScope().draw(
-            density = Density(1f),
-            layoutDirection = LayoutDirection.Ltr,
-            canvas = Canvas(image),
-            size = Size(w.toFloat(), h.toFloat())
-        ) { draw() }
-        key = k
-        bitmap = image
-        return image
+    private val map = object : LinkedHashMap<String, V>(0, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>): Boolean =
+            size > maxEntries
+    }
+
+    fun obtain(key: String, create: () -> V): V {
+        map[key]?.let { return it }
+        val value = create()
+        map[key] = value
+        return value
     }
 }
 
-// 4.4.1：亚像素抑制。相位推进后若三枚元素在屏幕上移动都不足 minPx，就不写状态、不重绘
-internal fun flowFrameMovesAtLeast(
-    before: FlowBackdropFrame,
-    after: FlowBackdropFrame,
+// 4.4.2：流光底图位图缓存容量。交叉淡化 900ms 内 drawLayer 每帧以 from/to 两个不同色值各取一次，
+// 两条容量恰好覆盖整个淡化期的两种色；第 3 种色到达（下一次切歌）才淘汰最旧一条。
+internal const val FLOW_BASE_CACHE_ENTRIES = 2
+
+// 4.4.2：底图位图缓存键：色值打包值 + 尺寸。同一 Color 值得到同一 key，色变/尺寸变才换 key
+internal fun flowBaseBitmapCacheKey(color: Color, widthPx: Int, heightPx: Int): String =
+    "${color.value}:$widthPx:$heightPx"
+
+// 4.4.2：光斑径向渐变缓存容量：两枚光斑 × 淡化期两种色调 = 4 条在用，留余量给换歌/换尺寸过渡
+internal const val FLOW_SPOT_BRUSH_CACHE_ENTRIES = 8
+
+// 4.4.2：光斑渐变缓存键：色调打包值 + 像素级半径档。层 alpha 逐帧变化不进键（改经 drawCircle
+// 的 alpha 参数调制），交叉淡化期键保持不变，渐变逐帧命中
+internal fun flowSpotBrushCacheKey(spotTint: Color, radiusPx: Int): String =
+    "${spotTint.value}:$radiusPx"
+
+// 4.4.2：光斑半径档：按像素取整（档内差异 < 0.5px，在软边径向渐变上不可分辨），
+// 避免视口尺寸连续微变时缓存键无限漂移
+internal fun flowSpotRadiusBucket(radiusPx: Float): Int = radiusPx.roundToInt().coerceAtLeast(1)
+
+// 4.4.2：光斑径向渐变停靠色。首停靠点烘焙光斑自身 alpha（不乘层 alpha），层透明度在绘制期经
+// drawCircle 的 alpha 参数调制——shader alpha × paint alpha 与旧实现「每帧把层 alpha 乘进首停靠点」
+// 的合成结果一致
+internal fun flowSpotGradientStops(spotTint: Color, spotAlpha: Float): List<Color> =
+    listOf(spotTint.copy(alpha = spotAlpha), Color.Transparent)
+
+// 渐变底 + 两枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大。
+// 交叉淡入采用「双图层 + alpha 叠加」：底层 fromColors 始终 alpha=1 不透明铺满，上层 toColors
+// 整层（底图 + 薄层 + 两枚光斑）按 crossfade 作为层 alpha 从 0 叠加到 1，不做单层颜色插值重绘。
+// 4.4.1：底色层（竖向渐变 + 斜向提亮薄层）只随尺寸与色值变化，按 key 烘成一张位图复用。
+// 每 tick 只做一次 1:1 贴图，省掉两次全屏渐变光栅化；色值/尺寸变了才重建一次。
+// 4.4.2：单槽改最近 2 条 LRU——淡化期两个色值互为不同 key，单槽会每帧互相踢键、
+// 每帧重建两张全屏位图；LRU-2 让两种色各在首帧重建一次，其后全部命中。
+private class FlowBaseBitmapCache {
+    private val cache = LruKeyedCache<ImageBitmap>(FLOW_BASE_CACHE_ENTRIES)
+
+    fun obtain(color: Color, widthPx: Int, heightPx: Int, draw: DrawScope.() -> Unit): ImageBitmap {
+        val key = flowBaseBitmapCacheKey(color, widthPx, heightPx)
+        return cache.obtain(key) {
+            val w = widthPx.coerceAtLeast(1)
+            val h = heightPx.coerceAtLeast(1)
+            val image = ImageBitmap(w, h)
+            CanvasDrawScope().draw(
+                density = Density(1f),
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = Canvas(image),
+                size = Size(w.toFloat(), h.toFloat())
+            ) { draw() }
+            image
+        }
+    }
+}
+
+// 4.4.2：亚像素门控标量数组长度与槽位顺序：
+// [0] baseOffsetX、[1] baseOffsetY、[2] spot0.x、[3] spot0.y、[4] spot0.radius、
+// [5] spot1.x、[6] spot1.y、[7] spot1.radius（与 frame() 的运动量一一对应）
+internal const val FLOW_MOTION_SCALAR_COUNT = 8
+
+// 4.4.2：亚像素抑制的标量比较（阈值与语义与 4.4.1 的 frame 版逐条一致）：
+// base 位移 × 宽/高、光斑中心 × 宽/高、半径 × 长边，任一移动 ≥ minPx 即需重绘。
+// before/after 由 FlowBackdropMotion.motionScalars 填充（长度 FLOW_MOTION_SCALAR_COUNT）
+internal fun flowMotionScalarsMoveAtLeast(
+    before: FloatArray,
+    after: FloatArray,
     widthPx: Int,
     heightPx: Int,
     minPx: Float
 ): Boolean {
     if (widthPx <= 0 || heightPx <= 0) return true
-    if (kotlin.math.abs((after.baseOffsetX - before.baseOffsetX) * widthPx) >= minPx) return true
-    if (kotlin.math.abs((after.baseOffsetY - before.baseOffsetY) * heightPx) >= minPx) return true
+    if (kotlin.math.abs((after[0] - before[0]) * widthPx) >= minPx) return true
+    if (kotlin.math.abs((after[1] - before[1]) * heightPx) >= minPx) return true
     val longEdge = maxOf(widthPx, heightPx).toFloat()
-    val count = minOf(before.spots.size, after.spots.size)
-    for (index in 0 until count) {
-        val a = before.spots[index]
-        val b = after.spots[index]
-        if (kotlin.math.abs((b.centerX - a.centerX) * widthPx) >= minPx) return true
-        if (kotlin.math.abs((b.centerY - a.centerY) * heightPx) >= minPx) return true
-        if (kotlin.math.abs((b.radiusFraction - a.radiusFraction) * longEdge) >= minPx) return true
+    var index = 2
+    while (index + 2 < after.size) {
+        if (kotlin.math.abs((after[index] - before[index]) * widthPx) >= minPx) return true
+        if (kotlin.math.abs((after[index + 1] - before[index + 1]) * heightPx) >= minPx) return true
+        if (kotlin.math.abs((after[index + 2] - before[index + 2]) * longEdge) >= minPx) return true
+        index += 3
     }
     return false
 }
@@ -819,7 +910,8 @@ private fun DrawScope.drawFlowBackdrop(
     toColors: List<Color>,
     phaseMs: Long,
     crossfade: Float,
-    baseCache: FlowBaseBitmapCache
+    baseCache: FlowBaseBitmapCache,
+    spotBrushCache: LruKeyedCache<Brush>
 ) {
     val frame = FlowBackdropMotion.frame(phaseMs, crossfade)
     val baseWidth = widthPx * FLOW_BACKDROP_OVERSCAN
@@ -883,20 +975,31 @@ private fun DrawScope.drawFlowBackdrop(
             } else {
                 lerp(color, Color.White, 0.52f)
             }
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(spotTint.copy(alpha = spot.alpha * layerA), Color.Transparent),
-                    center = center,
-                    radius = radius
-                ),
-                radius = radius,
-                center = center
-            )
+            // 4.4.2：径向渐变按（色调, 半径档）缓存、中心固定 (0,0)，绘制前平移画布到光斑中心
+            // （Skia 里 shader 跟随画布矩阵，渐变圆心/半径的屏幕结果与逐帧新建时逐位一致）；
+            // 层透明度改经 drawCircle 的 alpha 参数调制，键不随淡化进度漂移——交叉淡化期从
+            // 每帧 4 个新 Brush+List+Shader 降为 0 个新建
+            val radiusPx = flowSpotRadiusBucket(radius)
+            val brush = spotBrushCache.obtain(flowSpotBrushCacheKey(spotTint, radiusPx)) {
+                Brush.radialGradient(
+                    colors = flowSpotGradientStops(spotTint, spot.alpha),
+                    center = Offset.Zero,
+                    radius = radiusPx.toFloat()
+                )
+            }
+            translate(center.x, center.y) {
+                drawCircle(
+                    brush = brush,
+                    radius = radiusPx.toFloat(),
+                    center = Offset.Zero,
+                    alpha = layerA
+                )
+            }
         }
     }
 
     val progress = crossfade.coerceIn(0f, 1f)
-    val blending = progress < 0.9999f && fromColors != toColors
+    val blending = flowCrossfadeBlending(fromColors, toColors, progress)
     if (blending) {
         // 旧色层绝不透明底层；新色层整层按 alpha 0→1 覆盖，任何一帧底色都在
         drawLayer(fromColors, 1f)
@@ -906,6 +1009,11 @@ private fun DrawScope.drawFlowBackdrop(
         drawLayer(toColors, 1f)
     }
 }
+
+// 4.4.2：双图层交叉淡化是否处于激活期（激活 = 两层都画；完成/静止 = 只画单层，避免常态双倍填充）。
+// 纯函数便于单测断言，表达式与 4.4.1 之前 drawFlowBackdrop 内联逻辑逐位一致
+internal fun flowCrossfadeBlending(fromColors: List<Color>, toColors: List<Color>, progress: Float): Boolean =
+    progress.coerceIn(0f, 1f) < 0.9999f && fromColors != toColors
 
 // 提高饱和度（保持明度），让主色析出更清楚的色彩层次
 private fun Color.vivid(amount: Float): Color {

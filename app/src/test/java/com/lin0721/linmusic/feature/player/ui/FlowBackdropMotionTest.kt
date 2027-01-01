@@ -93,51 +93,52 @@ class FlowBackdropMotionTest {
             val frame = FlowBackdropMotion.frame(phaseMs = phase, crossfade = 1f)
             assertTrue(kotlin.math.abs(frame.baseOffsetX) <= FlowBackdropMotion.BASE_AMPLITUDE_X + 1e-6f)
             assertTrue(kotlin.math.abs(frame.baseOffsetY) <= FlowBackdropMotion.BASE_AMPLITUDE_Y + 1e-6f)
-            assertEquals(3, frame.spots.size)
+            // 3.5.53 起回到 2.9.0 观感：两枚光斑（旧断言的 3 光斑模型已废弃）
+            assertEquals(2, frame.spots.size)
             for (spot in frame.spots) {
                 assertTrue(spot.centerX in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
                 assertTrue(spot.centerY in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
-                assertTrue(
-                    spot.radiusFraction in FlowBackdropMotion.SPOT_RADIUS_MIN..FlowBackdropMotion.SPOT_RADIUS_MAX
-                )
                 assertTrue(spot.alpha in 0f..FlowBackdropMotion.SPOT_ALPHA_MAX)
                 assertTrue(spot.colorSlot in 0..2)
                 assertTrue(kotlin.math.abs(spot.hueShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
                 assertTrue(spot.coreStop in 0.35f..0.55f)
             }
-            assertTrue(kotlin.math.abs(frame.baseWarmShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
-            assertTrue(kotlin.math.abs(frame.baseCoolShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
-            assertTrue(kotlin.math.abs(frame.sheenHueShiftDeg) <= FlowBackdropMotion.HUE_SHIFT_MAX_DEG)
-            assertTrue(frame.sheenAlpha in 0.14f..0.26f)
+            assertEquals(0f, frame.baseWarmShiftDeg, 0f)
+            assertEquals(0f, frame.baseCoolShiftDeg, 0f)
+            assertEquals(0f, frame.sheenHueShiftDeg, 0f)
+            assertEquals(0f, frame.sheenAlpha, 0f)
             assertTrue(frame.crossfade in 0f..1f)
             phase += FlowBackdropMotion.TICK_MS
         }
     }
 
     @Test
-    fun `three spots use distinct palette slots with bounded fill`() {
+    fun `two spots share base hue slot with distinct bounded paths`() {
         val frame = FlowBackdropMotion.frame(phaseMs = 0L, crossfade = 1f)
-        // 三枚光斑分别取主色/次色/互补色槽，不再对同一色做明暗变化
-        assertEquals(listOf(0, 1, 2), frame.spots.map { it.colorSlot })
-        assertEquals(3, frame.spots.map { it.colorSlot }.distinct().size)
+        // 两枚光斑都取主色槽（3.5.53 起不再混入次色/互补槽位）
+        assertEquals(listOf(0, 0), frame.spots.map { it.colorSlot })
+        assertEquals(2, frame.spots.size)
+        // 半径与透明度回到 2.9.0 口径：0.64/0.50、0.30/0.24
+        assertEquals(FlowBackdropMotion.SPOT0_RADIUS_FRACTION, frame.spots[0].radiusFraction, 0f)
+        assertEquals(FlowBackdropMotion.SPOT1_RADIUS_FRACTION, frame.spots[1].radiusFraction, 0f)
+        assertEquals(0.30f, frame.spots[0].alpha, 0f)
+        assertEquals(0.24f, frame.spots[1].alpha, 0f)
         // 位置/周期各自错开，画面有流动感而非同步呼吸
-        assertEquals(3, frame.spots.map { it.centerX }.distinct().size)
-        assertEquals(3, frame.spots.map { it.centerY }.distinct().size)
-        // 轻量预算：三枚光斑半径总和受控，填充量仍低于旧双大光斑实现
-        val area = frame.spots.sumOf { (it.radiusFraction * it.radiusFraction).toDouble() }
-        assertTrue(area < 0.36)
-        // 渐变底冷暖漂移方向相反，让画面有明确层次
-        assertTrue(frame.baseCoolShiftDeg < 0f)
-        assertTrue(frame.sheenAlpha > 0f)
-        // 色相随时间缓慢漂移，但单帧变化很小（不闪烁）
-        val later = FlowBackdropMotion.frame(
-            phaseMs = FlowBackdropMotion.TICK_MS * 2,
-            crossfade = 1f
-        )
-        assertTrue(later.spots[0].hueShiftDeg != frame.spots[0].hueShiftDeg)
-        assertTrue(
-            kotlin.math.abs(later.spots[0].hueShiftDeg - frame.spots[0].hueShiftDeg) < 2f
-        )
+        assertNotEquals(frame.spots[0].centerX, frame.spots[1].centerX)
+        assertNotEquals(frame.spots[0].centerY, frame.spots[1].centerY)
+        // 位置持续有界且随相位变化
+        var phase = 0L
+        var moved = false
+        repeat(200) {
+            val f = FlowBackdropMotion.frame(phase, 1f)
+            for (spot in f.spots) {
+                assertTrue(spot.centerX in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
+                assertTrue(spot.centerY in FlowBackdropMotion.SPOT_MIN..FlowBackdropMotion.SPOT_MAX)
+            }
+            if (f.spots[0].centerX != frame.spots[0].centerX) moved = true
+            phase += FlowBackdropMotion.TICK_MS
+        }
+        assertTrue(moved)
     }
 
     @Test
@@ -164,18 +165,36 @@ class FlowBackdropMotionTest {
     }
 
     @Test
-    fun `new layered backdrop stays below previous fill budget`() {
+    fun `settled backdrop draws single layer and crossfade draws two`() {
+        val a = listOf(
+            androidx.compose.ui.graphics.Color(0xFF884422),
+            androidx.compose.ui.graphics.Color(0xFF225588),
+            androidx.compose.ui.graphics.Color(0xFF448822)
+        )
+        val b = listOf(
+            androidx.compose.ui.graphics.Color(0xFF2266AA),
+            androidx.compose.ui.graphics.Color(0xFFAA3355),
+            androidx.compose.ui.graphics.Color(0xFF55AA88)
+        )
+        // 淡化激活期（from != to 且进度未完成）：两层都画
+        assertTrue(flowCrossfadeBlending(a, b, 0f))
+        assertTrue(flowCrossfadeBlending(a, b, 0.5f))
+        assertTrue(flowCrossfadeBlending(a, b, 0.9998f))
+        // 过渡完成（进度 ≥ 0.9999）或静止（from == to）：只画单层，避免常态双倍填充
+        assertFalse(flowCrossfadeBlending(a, b, 0.9999f))
+        assertFalse(flowCrossfadeBlending(a, b, 1f))
+        assertFalse(flowCrossfadeBlending(a, a, 0f))
+        assertFalse(flowCrossfadeBlending(a, a, 0.5f))
+        // 淡化期光斑半径为 2.9.0 口径的 0.64/0.50（整层 overscan 1.4 见常量定义处注释）
         val frame = FlowBackdropMotion.frame(phaseMs = 0L, crossfade = 1f)
-        val pi = kotlin.math.PI.toFloat()
-        // 旧实现：2 层 1.4x overscan 渐变底 + 半径 0.64/0.50 两枚光斑
-        val oldFill = 2f * 1.4f * 1.4f + pi * (0.64f * 0.64f + 0.50f * 0.50f)
-        // 新实现：2 层 1.36x 渐变底 + 半径 0.40/0.33/0.25 三枚光斑
+        assertEquals(2, frame.spots.size)
         val spotArea = frame.spots.sumOf { (it.radiusFraction * it.radiusFraction).toDouble() }
-            .toFloat()
-        val newFill = 2f * 1.36f * 1.36f + pi * spotArea
-        assertTrue(newFill < oldFill)
-        // 实测模型填充量仍显著下降；多层色彩靠调色板色相与三光斑而非堆面积
-        assertTrue(newFill <= oldFill * 0.90f)
+        assertEquals(
+            (FlowBackdropMotion.SPOT0_RADIUS_FRACTION * FlowBackdropMotion.SPOT0_RADIUS_FRACTION +
+                FlowBackdropMotion.SPOT1_RADIUS_FRACTION * FlowBackdropMotion.SPOT1_RADIUS_FRACTION).toDouble(),
+            spotArea,
+            1e-6
+        )
     }
 
     @Test
@@ -393,6 +412,116 @@ class FlowBackdropMotionTest {
             // 过渡期间照样在推进，只是幅度同样有界
             val frame = FlowBackdropMotion.frame(phase, progress)
             assertTrue(kotlin.math.abs(frame.baseOffsetX) <= FlowBackdropMotion.BASE_AMPLITUDE_X + 1e-6f)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 4.4.2 A 组等价性断言
+    // ------------------------------------------------------------------
+
+    // 门控标量（motionScalars）与绘制帧（frame()）必须是同一套运动量：逐相位逐槽位精确相等，
+    // 保证「标量门控」看到的运动与「绘制帧」完全一致
+    @Test
+    fun `motion scalars match frame extraction exactly`() {
+        val scalars = FloatArray(FLOW_MOTION_SCALAR_COUNT)
+        var phase = 0L
+        repeat(400) {
+            FlowBackdropMotion.motionScalars(phase, scalars)
+            val frame = FlowBackdropMotion.frame(phase, 1f)
+            assertEquals(frame.baseOffsetX, scalars[0], 0f)
+            assertEquals(frame.baseOffsetY, scalars[1], 0f)
+            assertEquals(frame.spots[0].centerX, scalars[2], 0f)
+            assertEquals(frame.spots[0].centerY, scalars[3], 0f)
+            assertEquals(frame.spots[0].radiusFraction, scalars[4], 0f)
+            assertEquals(frame.spots[1].centerX, scalars[5], 0f)
+            assertEquals(frame.spots[1].centerY, scalars[6], 0f)
+            assertEquals(frame.spots[1].radiusFraction, scalars[7], 0f)
+            phase += FlowBackdropMotion.TICK_MS
+        }
+    }
+
+    // 4.4.1 的旧门控（frame 对象比较）作为参照实现：新标量门控在任意相位对/视口下
+    // 必须给出逐位一致的判定（阈值与语义不变）
+    @Test
+    fun `scalar gate matches frame based gate semantics`() {
+        val legacy: (FlowBackdropFrame, FlowBackdropFrame, Int, Int, Float) -> Boolean =
+            { before, after, widthPx, heightPx, minPx ->
+                if (widthPx <= 0 || heightPx <= 0) {
+                    true
+                } else {
+                    val longEdge = maxOf(widthPx, heightPx).toFloat()
+                    var moved = kotlin.math.abs((after.baseOffsetX - before.baseOffsetX) * widthPx) >= minPx
+                    if (!moved) moved = kotlin.math.abs((after.baseOffsetY - before.baseOffsetY) * heightPx) >= minPx
+                    if (!moved) {
+                        val count = minOf(before.spots.size, after.spots.size)
+                        for (index in 0 until count) {
+                            val a = before.spots[index]
+                            val b = after.spots[index]
+                            if (kotlin.math.abs((b.centerX - a.centerX) * widthPx) >= minPx) { moved = true; break }
+                            if (kotlin.math.abs((b.centerY - a.centerY) * heightPx) >= minPx) { moved = true; break }
+                            if (kotlin.math.abs((b.radiusFraction - a.radiusFraction) * longEdge) >= minPx) { moved = true; break }
+                        }
+                    }
+                    moved
+                }
+            }
+        val before = FloatArray(FLOW_MOTION_SCALAR_COUNT)
+        val after = FloatArray(FLOW_MOTION_SCALAR_COUNT)
+        val viewports = listOf(0 to 0, 1 to 1, 720 to 1280, 1080 to 2400, 768 to 1024, 2000 to 860)
+        var phase = 0L
+        repeat(240) {
+            val step = if (it % 3 == 0) 0L else FlowBackdropMotion.TICK_MS
+            FlowBackdropMotion.motionScalars(phase, before)
+            FlowBackdropMotion.motionScalars(phase + step, after)
+            val legacyBefore = FlowBackdropMotion.frame(phase, 1f)
+            val legacyAfter = FlowBackdropMotion.frame(phase + step, 1f)
+            for ((w, h) in viewports) {
+                val scalarResult = flowMotionScalarsMoveAtLeast(before, after, w, h, 0.6f)
+                val legacyResult = legacy(legacyBefore, legacyAfter, w, h, 0.6f)
+                assertEquals("phase=$phase step=$step viewport=${w}x$h", legacyResult, scalarResult)
+            }
+            phase += FlowBackdropMotion.TICK_MS
+        }
+        // 边界语义：视口未知（0 尺寸）一律重绘；半径是常量，永不触发半径档判定
+        val stationary = FloatArray(FLOW_MOTION_SCALAR_COUNT).also {
+            FlowBackdropMotion.motionScalars(12_345L, it)
+        }
+        assertFalse(flowMotionScalarsMoveAtLeast(stationary, stationary, 1080, 2400, 0.6f))
+        assertTrue(flowMotionScalarsMoveAtLeast(stationary, stationary, 0, 0, 0.6f))
+        assertTrue(flowMotionScalarsMoveAtLeast(stationary, stationary, 0, 2400, 0.6f))
+        assertTrue(flowMotionScalarsMoveAtLeast(stationary, stationary, 1080, 0, 0.6f))
+    }
+
+    // A.3：交叉淡化起点必须按逻辑相位计。慢速流动时显示相位被亚像素门控冻结、落后逻辑相位
+    // 100–200ms；旧实现取显示相位起步，第一 tick 就带 (落后量/900ms) ≈ 10–20% 不透明度；
+    // 新实现取逻辑相位起步，首 tick 进度回到 ~0，首帧绘制（显示相位尚未追上）也为 0
+    @Test
+    fun `crossfade started from logical phase keeps first tick opacity near zero`() {
+        val displayPhase = 10_000L
+        val logicalPhase = displayPhase + 180L // 亚像素门控导致的 180ms 落后
+        val firstTickPhase = logicalPhase + FlowBackdropMotion.TICK_MS
+
+        val legacyFirstTick = FlowBackdropMotion.crossfadeProgress(displayPhase, firstTickPhase)
+        val fixedFirstTick = FlowBackdropMotion.crossfadeProgress(logicalPhase, firstTickPhase)
+        // 旧实现第一 tick 就有明显不透明度（bug）；新实现接近 0
+        assertTrue("旧实现首 tick 进度应为正：$legacyFirstTick", legacyFirstTick > 0.15f)
+        assertTrue(fixedFirstTick < legacyFirstTick)
+        assertTrue(
+            fixedFirstTick <= FlowBackdropMotion.TICK_MS / FlowBackdropMotion.CROSSFADE_MS.toFloat() + 1e-6f
+        )
+        // 起点相位处进度恒为 0：首帧绘制（新层 alpha=0）与旧视觉一致
+        assertEquals(0f, FlowBackdropMotion.crossfadeProgress(logicalPhase, logicalPhase), 0f)
+        assertEquals(0f, FlowBackdropMotion.crossfadeProgress(logicalPhase, displayPhase), 0f)
+        // 全淡化期推进单调有界（起点改逻辑相位后语义不变）
+        var previous = 0f
+        for (step in 0..15) {
+            val progress = FlowBackdropMotion.crossfadeProgress(
+                logicalPhase,
+                logicalPhase + FlowBackdropMotion.CROSSFADE_MS * step / 15L
+            )
+            assertTrue(progress in 0f..1f)
+            assertTrue(progress >= previous)
+            previous = progress
         }
     }
 }
