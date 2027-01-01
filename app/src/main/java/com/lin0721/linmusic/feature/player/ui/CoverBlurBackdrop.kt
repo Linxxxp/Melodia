@@ -348,11 +348,10 @@ internal object FlowBackdropMotion {
     const val BASE_AMPLITUDE_X = 0.16f
     const val BASE_AMPLITUDE_Y = 0.10f
 
-    // 三枚光斑的游走范围、半径与透明度上限，便于单测断言「幅度有界、不过曝」
+    // 光斑的游走范围与透明度上限，便于单测断言「幅度有界、不过曝」（半径为固定常量
+    // SPOT0/SPOT1_RADIUS_FRACTION，不再有游走档位）
     const val SPOT_MIN = -0.10f
     const val SPOT_MAX = 1.10f
-    const val SPOT_RADIUS_MIN = 0.22f
-    const val SPOT_RADIUS_MAX = 0.42f
     const val SPOT_ALPHA_MAX = 0.36f
     const val HUE_SHIFT_MAX_DEG = 55f
 
