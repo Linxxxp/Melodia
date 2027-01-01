@@ -467,7 +467,10 @@ internal fun flowPhaseAdvance(hold: Boolean, phaseMs: Long, deltaMs: Long): Long
     if (hold) phaseMs else FlowBackdropMotion.nextPhase(phaseMs, deltaMs)
 
 // 暗色 scrim 轻压一层保对比度；渐变底按 1.36 倍 overscan 渲染，位移不会露出边缘
-private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.14f
+// 4.4.4：整体暗层压薄一档（0.14 → 0.10），画面更透，颜色更能透出来
+private const val FLOW_BACKDROP_SCRIM_ALPHA = 0.10f
+// 4.4.4：流光主色饱和度小幅提升（保明度绕亮度轴提饱和，+8%）；只作用一次，避免连切时层层叠加
+private const val FLOW_PALETTE_SATURATION_BOOST = 1.08f
 // 3.5.51：流光层绘制分辨率系数（0.52 = 略小于半分辨率，绘制完按 1/0.52 放大覆盖 104% 屏面）
 private const val FLOW_LAYER_DOWNSCALE = 0.52f
 private const val FLOW_BACKDROP_OVERSCAN = 1.4f
@@ -694,7 +697,8 @@ fun FlowCoverBackdrop(
 // 从封面主色 + 调色板解析 3 个色相差异明显的颜色：优先取调色板里与已选色相差最大的次色，
 // 不足时用主色的互补/三分色补齐。纯函数，便于单测断言多色相来源。
 internal fun resolveFlowPalette(baseColor: Color, paletteColors: List<Color>): List<Color> {
-    val base = baseColor.copy(alpha = 1f)
+    // 4.4.4：主色小幅提饱和（只在这里作用一次，快照色不会反复叠加）
+    val base = baseColor.copy(alpha = 1f).vivid(FLOW_PALETTE_SATURATION_BOOST)
     val chosen = mutableListOf(base)
     val paletteCandidates = paletteColors
         .filter { it.alpha > 0f && it.flowSaturation() >= 0.10f }
@@ -934,12 +938,13 @@ private fun DrawScope.drawFlowBackdrop(
             widthPx = baseWidth.roundToInt().coerceAtLeast(1),
             heightPx = baseHeight.roundToInt().coerceAtLeast(1)
         ) {
-            val darkTail = lerp(color, Color.Black, 0.30f)
+            // 4.4.4：末段压暗收一档，配合 scrim 变淡，整体暗层更薄
+            val darkTail = lerp(color, Color.Black, 0.24f)
             val gradient = Brush.verticalGradient(
                 0f to lerp(color, Color.White, 0.16f),
                 0.22f to lerp(color, Color.White, 0.05f),
                 0.48f to color,
-                0.70f to lerp(color, Color.Black, 0.12f),
+                0.70f to lerp(color, Color.Black, 0.08f),
                 0.86f to darkTail,
                 1f to darkTail,
                 startY = 0f,
@@ -969,10 +974,11 @@ private fun DrawScope.drawFlowBackdrop(
             val spot = frame.spots[index]
             val center = Offset(spot.centerX * size.width, spot.centerY * size.height)
             val radius = longEdge * spot.radiusFraction
+            // 4.4.4：光斑往白色混的比例收一点（0.32/0.52 → 0.28/0.46），光斑更带色、不发灰
             val spotTint = if (index == 0) {
-                lerp(color, Color.White, 0.32f)
+                lerp(color, Color.White, 0.28f)
             } else {
-                lerp(color, Color.White, 0.52f)
+                lerp(color, Color.White, 0.46f)
             }
             // 4.4.2：径向渐变按（色调, 半径档）缓存、中心固定 (0,0)，绘制前平移画布到光斑中心
             // （Skia 里 shader 跟随画布矩阵，渐变圆心/半径的屏幕结果与逐帧新建时逐位一致）；
