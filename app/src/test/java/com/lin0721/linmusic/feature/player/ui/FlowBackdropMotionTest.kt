@@ -492,36 +492,21 @@ class FlowBackdropMotionTest {
         assertTrue(flowMotionScalarsMoveAtLeast(stationary, stationary, 1080, 0, 0.6f))
     }
 
-    // A.3：交叉淡化起点必须按逻辑相位计。慢速流动时显示相位被亚像素门控冻结、落后逻辑相位
-    // 100–200ms；旧实现取显示相位起步，第一 tick 就带 (落后量/900ms) ≈ 10–20% 不透明度；
-    // 新实现取逻辑相位起步，首 tick 进度回到 ~0，首帧绘制（显示相位尚未追上）也为 0
+    // 4.4.3：4.4.2 的「交叉淡化起点改按逻辑相位」在真机上表现为起淡节奏与 4.4.1 不一致，
+    // 已撤回按显示相位起步；这里只保留 crossfadeProgress 自身的单调有界语义
     @Test
-    fun `crossfade started from logical phase keeps first tick opacity near zero`() {
-        val displayPhase = 10_000L
-        val logicalPhase = displayPhase + 180L // 亚像素门控导致的 180ms 落后
-        val firstTickPhase = logicalPhase + FlowBackdropMotion.TICK_MS
-
-        val legacyFirstTick = FlowBackdropMotion.crossfadeProgress(displayPhase, firstTickPhase)
-        val fixedFirstTick = FlowBackdropMotion.crossfadeProgress(logicalPhase, firstTickPhase)
-        // 旧实现第一 tick 就有明显不透明度（bug）；新实现接近 0
-        assertTrue("旧实现首 tick 进度应为正：$legacyFirstTick", legacyFirstTick > 0.15f)
-        assertTrue(fixedFirstTick < legacyFirstTick)
-        assertTrue(
-            fixedFirstTick <= FlowBackdropMotion.TICK_MS / FlowBackdropMotion.CROSSFADE_MS.toFloat() + 1e-6f
-        )
-        // 起点相位处进度恒为 0：首帧绘制（新层 alpha=0）与旧视觉一致
-        assertEquals(0f, FlowBackdropMotion.crossfadeProgress(logicalPhase, logicalPhase), 0f)
-        assertEquals(0f, FlowBackdropMotion.crossfadeProgress(logicalPhase, displayPhase), 0f)
-        // 全淡化期推进单调有界（起点改逻辑相位后语义不变）
+    fun `crossfade progress stays monotonic and bounded from display phase`() {
+        val startPhase = 10_000L
         var previous = 0f
         for (step in 0..15) {
             val progress = FlowBackdropMotion.crossfadeProgress(
-                logicalPhase,
-                logicalPhase + FlowBackdropMotion.CROSSFADE_MS * step / 15L
+                startPhase,
+                startPhase + FlowBackdropMotion.CROSSFADE_MS * step / 15L
             )
             assertTrue(progress in 0f..1f)
             assertTrue(progress >= previous)
             previous = progress
         }
+        assertEquals(0f, FlowBackdropMotion.crossfadeProgress(startPhase, startPhase), 0f)
     }
 }

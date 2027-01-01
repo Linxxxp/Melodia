@@ -44,7 +44,6 @@ import com.lin0721.linmusic.core.ui.theme.rememberImmersiveColors
 import com.lin0721.linmusic.core.ui.theme.smoothVerticalGradient
 import com.lin0721.linmusic.core.ui.theme.themedCoverBase
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class BackdropMode { Collapsed, Immersive }
@@ -64,28 +63,6 @@ private const val IMMERSIVE_BLUR_DOWNSCALE = 2
 private const val COLLAPSED_GRADIENT_END_DP = 1100f
 private const val COLLAPSED_GRADIENT_STEPS = 64
 private const val COLLAPSED_FADE_END_FRACTION = 0.8f
-
-// 4.4.2：浅色播放页渐隐进度量化档数（1/64）。渐变按档位缓存复用：进度读取下移到绘制期后，
-// 每次档位变化才建一条 65 段渐变；档内色差 ≤ 半档（≤ 2/255 每通道），观感与逐帧精确插值不可分辨
-internal const val COLLAPSED_LIGHT_FADE_STEPS = 64
-// 渐变缓存容量：0..64 共 65 档全覆盖
-private const val COLLAPSED_GRADIENT_CACHE_ENTRIES = COLLAPSED_LIGHT_FADE_STEPS + 1
-
-// 4.4.2：渐隐进度量化到 1/64 档（四舍五入，档内偏差 ≤ 半档；0/1 两端严格取端点色）
-internal fun quantizedLightFadeFraction(fraction: Float): Float =
-    ((fraction.coerceIn(0f, 1f) * COLLAPSED_LIGHT_FADE_STEPS).roundToInt() / COLLAPSED_LIGHT_FADE_STEPS.toFloat())
-        .coerceIn(0f, 1f)
-
-// 4.4.2：浅色播放页铺底色。进度 0 = 同色相浅调头部色，1 = 封面主色，中间按量化档位插值。
-// 端点色由调用方在组合期解析；本函数纯计算，便于单测断言与逐帧精确插值的通道偏差上界
-internal fun collapsedLightFadeFillColor(headerTint: Color, base: Color, fraction: Float): Color {
-    val t = quantizedLightFadeFraction(fraction)
-    return when {
-        t <= 0f -> headerTint
-        t >= 1f -> base
-        else -> lerp(headerTint, base, t)
-    }
-}
 
 // 抖动噪声：白色随机 alpha 平铺，叠在渐变上打散相邻色阶的边界；强度恒定，仅在渐隐终点处蒙版淡出
 private const val NOISE_TILE_PX = 128
@@ -209,25 +186,27 @@ fun PlayerBackdrop(
             val density = LocalDensity.current
             val gradientEndY = with(density) { COLLAPSED_GRADIENT_END_DP.dp.toPx() }
 
-            // base 本身已偏深且明度有上限，深色下直接铺底；浅色下取同色相浅调，两者都渐隐到页面底。
-            // 4.4.2：浅色渐隐进度（dynamicCoverProgress 逐帧驱动）不再在组合期读取——旧实现每帧
-            // 重组本分支并重建一次 65 段渐变；现在端点色仍在组合期解析（themedCoverBase/coverHeaderTint
-            // 是组合期取色），进度下移到绘制期读取，按 1/64 量化档位取缓存渐变，滚动/过渡期
-            // 不再逐帧重组、不再逐帧建 Brush
-            val progressProvider = lightToDarkFractionProvider
-            // 端点色在组合期解析；进度读取留在绘制期的 lambda 里
-            val fillResolver: () -> Color
-            if (progressProvider == null) {
-                val staticFill = themedCoverBase(base)
-                fillResolver = { staticFill }
+            // base 本身已偏深且明度有上限，深色下直接铺底；浅色下取同色相浅调，两者都渐隐到页面底
+            val fillColor = if (lightToDarkFractionProvider == null) {
+                themedCoverBase(base)
             } else {
-                val headerTint = coverHeaderTint(base)
-                fillResolver = { collapsedLightFadeFillColor(headerTint, base, progressProvider()) }
+                val t = lightToDarkFractionProvider().coerceIn(0f, 1f)
+                when {
+                    t <= 0f -> coverHeaderTint(base)
+                    t >= 1f -> base
+                    else -> lerp(coverHeaderTint(base), base, t)
+                }
             }
             val endColor = Color.Transparent
-            // 4.4.2：渐变按量化档位缓存复用（endY 随密度变化时整体重建）
-            val gradientBrushCache = remember(gradientEndY) {
-                LruKeyedCache<Brush>(COLLAPSED_GRADIENT_CACHE_ENTRIES)
+            val gradientBrush = remember(fillColor, endColor, gradientEndY) {
+                Brush.smoothVerticalGradient(
+                    from = fillColor,
+                    to = endColor,
+                    startY = 0f,
+                    endY = gradientEndY,
+                    fadeEndFraction = COLLAPSED_FADE_END_FRACTION,
+                    steps = COLLAPSED_GRADIENT_STEPS
+                )
             }
             // 开启抖动打散 8-bit 色阶，消除大面积暗色渐变的条纹
             val ditherPaint = remember { Paint().apply { asFrameworkPaint().isDither = true } }
@@ -254,18 +233,6 @@ fun PlayerBackdrop(
                         // 独立离屏层，渐变与噪声的合成结果缓存，不逐帧重绘
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawBehind {
-                            // 4.4.2：进度只在绘制期读取——动画逐帧只触发本层重绘，不触发重组
-                            val fillColor = fillResolver()
-                            val gradientBrush = gradientBrushCache.obtain("${fillColor.value}") {
-                                Brush.smoothVerticalGradient(
-                                    from = fillColor,
-                                    to = endColor,
-                                    startY = 0f,
-                                    endY = gradientEndY,
-                                    fadeEndFraction = COLLAPSED_FADE_END_FRACTION,
-                                    steps = COLLAPSED_GRADIENT_STEPS
-                                )
-                            }
                             drawIntoCanvas { canvas ->
                                 gradientBrush.applyTo(size, ditherPaint, 1f)
                                 canvas.drawRect(0f, 0f, size.width, size.height, ditherPaint)

@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -546,17 +545,15 @@ fun FlowCoverBackdrop(
     // 快速连切时先把当前可见合成色冻结为新的底层，再叠新层，避免任何一帧跳回旧色/直接插队新色。
     var fromColors by remember { mutableStateOf(targetColors) }
     var toColors by remember { mutableStateOf(targetColors) }
-    // 4.4.2：交叉淡化起点改按逻辑相位计。旧实现取 phaseMs.longValue（显示相位）——慢速流动时
-    // 亚像素门控会把显示相位冻结在落后逻辑相位 100–200ms 的位置，phaseMs 又在推进循环里按逻辑
-    // 相位累加，导致新层第一帧就带 (落后量/900ms) ≈ 10–20% 的不透明度；两边统一用逻辑相位后，
-    // 首帧进度回到 0，之后逐 tick 从 0 平滑起淡
-    var crossfadeStart by remember { mutableLongStateOf(logicalPhase[0]) }
+    // 4.4.3：交叉淡化起点回到显示相位（4.4.2 改成逻辑相位后，淡化进度与绘制期读的 phaseMs
+    // 不同空间，起淡节奏与 4.4.1 不一致，观感回归；这里按 4.4.1 原样取 phaseMs）
+    var crossfadeStart by remember { mutableLongStateOf(phaseMs.longValue) }
     var handledTrackKey by remember { mutableStateOf(trackKey) }
     LaunchedEffect(trackKey, targetColors, paletteReady) {
         val currentProgress = if (!motion.enabled) {
             1f
         } else {
-            FlowBackdropMotion.crossfadeProgress(crossfadeStart, logicalPhase[0])
+            FlowBackdropMotion.crossfadeProgress(crossfadeStart, phaseMs.longValue)
         }
         val trackChanged = trackKey != handledTrackKey
         when {
@@ -565,7 +562,7 @@ fun FlowCoverBackdrop(
                 val snapshot = snapshotVisibleFlowColors(fromColors, toColors, currentProgress)
                 fromColors = snapshot
                 toColors = snapshot
-                crossfadeStart = logicalPhase[0]
+                crossfadeStart = phaseMs.longValue
             }
             paletteReady && (targetColors != toColors || trackChanged) -> {
                 // 新色板就绪：从当前可见合成色起步，只更新上层目标，alpha 从 0 开始淡入
@@ -583,7 +580,7 @@ fun FlowCoverBackdrop(
                     fromColors = snapshot
                     toColors = nextTarget
                 }
-                crossfadeStart = logicalPhase[0]
+                crossfadeStart = phaseMs.longValue
                 handledTrackKey = trackKey
             }
             paletteReady -> handledTrackKey = trackKey
@@ -592,8 +589,6 @@ fun FlowCoverBackdrop(
     // 暂停/不可见/取色等待就退出循环：相位原地冻结，恢复后从当前相位续跑
     // 4.4.1：绘制位图缓存与视口尺寸（视口只在 Canvas 尺寸回调里写，不参与组合）
     val baseCache = remember { FlowBaseBitmapCache() }
-    // 4.4.2：两枚光斑的径向渐变按（色调, 半径档）缓存，交叉淡化期不再每帧新建 4 个渐变
-    val spotBrushCache = remember { LruKeyedCache<Brush>(FLOW_SPOT_BRUSH_CACHE_ENTRIES) }
     val viewport = remember { IntArray(2) }
 
     LaunchedEffect(animate) {
@@ -678,8 +673,7 @@ fun FlowCoverBackdrop(
                 toColors = toColors,
                 phaseMs = phaseMs.longValue,
                 crossfade = crossfade,
-                baseCache = baseCache,
-                spotBrushCache = spotBrushCache
+                baseCache = baseCache
             )
             val dimAlpha = flowPauseDimAlpha(pauseDim.value)
             if (dimAlpha > 0.001f) {
@@ -828,23 +822,8 @@ internal const val FLOW_BASE_CACHE_ENTRIES = 2
 internal fun flowBaseBitmapCacheKey(color: Color, widthPx: Int, heightPx: Int): String =
     "${color.value}:$widthPx:$heightPx"
 
-// 4.4.2：光斑径向渐变缓存容量：两枚光斑 × 淡化期两种色调 = 4 条在用，留余量给换歌/换尺寸过渡
-internal const val FLOW_SPOT_BRUSH_CACHE_ENTRIES = 8
-
-// 4.4.2：光斑渐变缓存键：色调打包值 + 像素级半径档。层 alpha 逐帧变化不进键（改经 drawCircle
-// 的 alpha 参数调制），交叉淡化期键保持不变，渐变逐帧命中
-internal fun flowSpotBrushCacheKey(spotTint: Color, radiusPx: Int): String =
-    "${spotTint.value}:$radiusPx"
-
-// 4.4.2：光斑半径档：按像素取整（档内差异 < 0.5px，在软边径向渐变上不可分辨），
-// 避免视口尺寸连续微变时缓存键无限漂移
-internal fun flowSpotRadiusBucket(radiusPx: Float): Int = radiusPx.roundToInt().coerceAtLeast(1)
-
-// 4.4.2：光斑径向渐变停靠色。首停靠点烘焙光斑自身 alpha（不乘层 alpha），层透明度在绘制期经
-// drawCircle 的 alpha 参数调制——shader alpha × paint alpha 与旧实现「每帧把层 alpha 乘进首停靠点」
-// 的合成结果一致
-internal fun flowSpotGradientStops(spotTint: Color, spotAlpha: Float): List<Color> =
-    listOf(spotTint.copy(alpha = spotAlpha), Color.Transparent)
+// 4.4.3：光斑渐变的缓存键/半径档/停靠色辅助函数随「缓存 Brush + translate」路径一并移除，
+// 光斑恢复为逐帧以光斑中心为 shader 圆心现建 radialGradient（与 4.4.1 一致）
 
 // 渐变底 + 两枚径向光斑：全程 Canvas 矢量绘制，无逐帧 RenderEffect、无 AGSL、无离屏位图放大。
 // 交叉淡入采用「双图层 + alpha 叠加」：底层 fromColors 始终 alpha=1 不透明铺满，上层 toColors
@@ -909,8 +888,7 @@ private fun DrawScope.drawFlowBackdrop(
     toColors: List<Color>,
     phaseMs: Long,
     crossfade: Float,
-    baseCache: FlowBaseBitmapCache,
-    spotBrushCache: LruKeyedCache<Brush>
+    baseCache: FlowBaseBitmapCache
 ) {
     val frame = FlowBackdropMotion.frame(phaseMs, crossfade)
     val baseWidth = widthPx * FLOW_BACKDROP_OVERSCAN
@@ -974,26 +952,17 @@ private fun DrawScope.drawFlowBackdrop(
             } else {
                 lerp(color, Color.White, 0.52f)
             }
-            // 4.4.2：径向渐变按（色调, 半径档）缓存、中心固定 (0,0)，绘制前平移画布到光斑中心
-            // （Skia 里 shader 跟随画布矩阵，渐变圆心/半径的屏幕结果与逐帧新建时逐位一致）；
-            // 层透明度改经 drawCircle 的 alpha 参数调制，键不随淡化进度漂移——交叉淡化期从
-            // 每帧 4 个新 Brush+List+Shader 降为 0 个新建
-            val radiusPx = flowSpotRadiusBucket(radius)
-            val brush = spotBrushCache.obtain(flowSpotBrushCacheKey(spotTint, radiusPx)) {
-                Brush.radialGradient(
-                    colors = flowSpotGradientStops(spotTint, spot.alpha),
-                    center = Offset.Zero,
-                    radius = radiusPx.toFloat()
-                )
-            }
-            translate(center.x, center.y) {
-                drawCircle(
-                    brush = brush,
-                    radius = radiusPx.toFloat(),
-                    center = Offset.Zero,
-                    alpha = layerA
-                )
-            }
+            // 4.4.3：光斑渐变回到逐帧新建（4.4.2 的「缓存 Brush + translate」路径观感回归，
+            // 实测偏灰、流动性变差；这里按 4.4.1 原样以光斑中心为 shader 圆心现建渐变）
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(spotTint.copy(alpha = spot.alpha * layerA), Color.Transparent),
+                    center = center,
+                    radius = radius
+                ),
+                radius = radius,
+                center = center
+            )
         }
     }
 
