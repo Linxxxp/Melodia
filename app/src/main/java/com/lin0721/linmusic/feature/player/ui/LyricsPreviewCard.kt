@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,6 +66,8 @@ fun LyricsCard(
     onOpenFullScreen: () -> Unit
 ) {
     val meshPhaseMs = rememberMeshPhaseMs(animateMesh)
+    // 4.5.0 性能项：光斑渐变 Brush 按（色调, 半径档）缓存，绘制期零新建 Brush/Shader（观感不变）
+    val blobBrushCache = remember { LruKeyedCache<Brush>(MESH_BLOB_BRUSH_CACHE_ENTRIES) }
 
     // 铺底与未唱到的歌词颜色跟全屏歌词页同一套配方，随主题深浅变化
     val immersive = rememberImmersiveColors(base)
@@ -106,7 +109,8 @@ fun LyricsCard(
                         fill = fillColor,
                         darkBlob = darkBlob,
                         darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
-                        darkRadius = baseSize * darkRadiusScale
+                        darkRadius = baseSize * darkRadiusScale,
+                        brushCache = blobBrushCache
                     )
                 }
         )

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
@@ -96,6 +97,16 @@ private const val NOISE_SEED = 20261005
 // 光斑游走周期十几秒、位移很小，约 10fps 推进肉眼无差别，避免整块模糊层满帧重绘
 private const val MESH_TICK_MS = 100L
 
+// 4.5.0 性能项：光斑径向渐变按（色调, 半径档）缓存复用，绘制期不再逐 tick 新建 Brush/Shader。
+// 半径按 12px 一档量化：径向渐变的软边带横跨整个半径（数百 px）且出口有 60dp 视觉模糊，
+// 12px 的半径台阶不可分辨（与流光层 FLUID 同一档化口径）；游走/呼吸中每 tick 的半径几乎都命中缓存
+internal const val MESH_RADIUS_BUCKET_PX = 12f
+// 缓存容量：一套色调 × 呼吸全程的半径档（0.42..0.78×minDimension 约 10–30 档）+ 淡化期旧色若干
+internal const val MESH_BLOB_BRUSH_CACHE_ENTRIES = 64
+
+// 光斑渐变缓存键：色调打包值 + 像素半径档
+internal fun meshBlobBrushCacheKey(blob: Color, radiusBucket: Int): String = "${blob.value}:$radiusBucket"
+
 private fun createNoiseBrush(): ShaderBrush {
     val random = Random(NOISE_SEED)
     val pixels = IntArray(NOISE_TILE_PX * NOISE_TILE_PX) {
@@ -108,6 +119,10 @@ private fun createNoiseBrush(): ShaderBrush {
 // 单一色相的模糊光斑：深色底 + lighten/darken 变体，Immersive 背景与歌词预览卡共用
 // fill 必须是明显压暗过的变体，不能直接传未处理的 base——base 现在取自 Vibrant
 // lightBlob 为 null 时只画 darkBlob 这一枚
+// darkAlpha：亮度呼吸（1f = 原亮度），经 drawCircle alpha 调制，等价于整枚光斑 copy(alpha×)，
+// 不进 Brush 缓存键，呼吸不重建渐变
+// brushCache：组合期 remember 的（色调, 半径档）Brush 缓存；传入即走零分配路径
+//（渐变以 (0,0) 为圆心构建一次，绘制期只 translate 到光斑中心）；缺省 null 保持旧路径
 internal fun DrawScope.drawSingleHueMesh(
     fill: Color,
     lightBlob: Color? = null,
@@ -115,29 +130,61 @@ internal fun DrawScope.drawSingleHueMesh(
     lightRadius: Float = 0f,
     darkBlob: Color,
     darkCenter: Offset,
-    darkRadius: Float
+    darkRadius: Float,
+    darkAlpha: Float = 1f,
+    brushCache: LruKeyedCache<Brush>? = null
 ) {
     drawRect(color = fill)
-    if (lightBlob != null) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(lightBlob.copy(alpha = 0.5f), Color.Transparent),
+    if (brushCache == null) {
+        if (lightBlob != null) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(lightBlob.copy(alpha = 0.5f), Color.Transparent),
+                    center = lightCenter,
+                    radius = lightRadius
+                ),
                 center = lightCenter,
                 radius = lightRadius
+            )
+        }
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(darkBlob.copy(alpha = 0.6f), Color.Transparent),
+                center = darkCenter,
+                radius = darkRadius
             ),
-            center = lightCenter,
-            radius = lightRadius
+            center = darkCenter,
+            radius = darkRadius,
+            alpha = darkAlpha
+        )
+        return
+    }
+    if (lightBlob != null) {
+        val lightBucket = (lightRadius / MESH_RADIUS_BUCKET_PX).roundToInt().coerceAtLeast(1)
+        val lightDrawRadius = lightBucket * MESH_RADIUS_BUCKET_PX
+        val lightBrush = brushCache.obtain(meshBlobBrushCacheKey(lightBlob, lightBucket)) {
+            Brush.radialGradient(
+                colors = listOf(lightBlob.copy(alpha = 0.5f), Color.Transparent),
+                center = Offset.Zero,
+                radius = lightDrawRadius
+            )
+        }
+        translate(lightCenter.x, lightCenter.y) {
+            drawCircle(brush = lightBrush, radius = lightDrawRadius, center = Offset.Zero)
+        }
+    }
+    val darkBucket = (darkRadius / MESH_RADIUS_BUCKET_PX).roundToInt().coerceAtLeast(1)
+    val darkDrawRadius = darkBucket * MESH_RADIUS_BUCKET_PX
+    val darkBrush = brushCache.obtain(meshBlobBrushCacheKey(darkBlob, darkBucket)) {
+        Brush.radialGradient(
+            colors = listOf(darkBlob.copy(alpha = 0.6f), Color.Transparent),
+            center = Offset.Zero,
+            radius = darkDrawRadius
         )
     }
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(darkBlob.copy(alpha = 0.6f), Color.Transparent),
-            center = darkCenter,
-            radius = darkRadius
-        ),
-        center = darkCenter,
-        radius = darkRadius
-    )
+    translate(darkCenter.x, darkCenter.y) {
+        drawCircle(brush = darkBrush, radius = darkDrawRadius, center = Offset.Zero, alpha = darkAlpha)
+    }
 }
 
 // 光斑游走相位（毫秒）：仅 animate 为真时推进，停下即定格；只应在绘制阶段读取，避免触发重组
@@ -287,6 +334,11 @@ fun PlayerBackdrop(
             val immersive = rememberImmersiveColors(base)
             val fillColor = immersive.fill
             val darkBlob = immersive.blob
+            // 4.5.0：光斑呼吸幅度加大（周期不变：半径/亮度共用 12s，中心游走仍 20s/16s）——
+            // 半径呼吸 0.42..0.78×minDimension（原 0.50..0.70，幅度 0.20 → 0.36，约 ×1.8）；
+            // 新增同步的亮度呼吸 alpha 0.42..0.75（原恒定 0.6，即从无亮度呼吸到 ±0.165 摆动）。
+            // meshPingPong 位置连续无跳变，渐变软边 + 出口模糊保证呼吸边缘不出现硬边
+            val blobBrushCache = remember { LruKeyedCache<Brush>(MESH_BLOB_BRUSH_CACHE_ENTRIES) }
 
             Box(modifier = modifier) {
                 Box(
@@ -308,12 +360,15 @@ fun PlayerBackdrop(
                                 val phaseMs = meshPhaseMs.longValue
                                 val darkCenterX = meshPingPong(phaseMs, 20000L, 1.0f, 1.4f)
                                 val darkCenterY = meshPingPong(phaseMs, 16000L, 1.0f, 1.5f)
-                                val darkRadiusScale = meshPingPong(phaseMs, 12000L, 0.5f, 0.7f)
+                                val darkRadiusScale = meshPingPong(phaseMs, 12000L, 0.42f, 0.78f)
+                                val darkAlpha = meshPingPong(phaseMs, 12000L, 0.42f, 0.75f)
                                 drawSingleHueMesh(
                                     fill = fillColor,
                                     darkBlob = darkBlob,
                                     darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
-                                    darkRadius = baseSize * darkRadiusScale
+                                    darkRadius = baseSize * darkRadiusScale,
+                                    darkAlpha = darkAlpha,
+                                    brushCache = blobBrushCache
                                 )
                             }
                     )
